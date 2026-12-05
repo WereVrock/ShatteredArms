@@ -72,24 +72,29 @@ html.touch-ui .menu-panel { box-sizing: border-box; padding-top: 8px; padding-bo
 }
 
 /* --- battle HUD ------------------------------------------------------ */
-html.touch-ui #topBar button { min-height: 40px; min-width: 40px; }
-html.touch-ui #topBar #helpButton { min-width: 40px; }
+/* Compact: the battlefield matters more than big buttons. */
+html.touch-ui #topBar { gap: 4px; }
+html.touch-ui #topBar button { min-height: 32px; min-width: 34px; padding: 2px 8px; font-size: 12px; }
 
-html.touch-ui .cmd-btn { min-width: 46px; min-height: 42px; justify-content: center; }
+html.touch-ui .cmd-btn { min-width: 36px; min-height: 32px; padding: 3px 6px; justify-content: center; }
+html.touch-ui .cmd-btn svg { width: 18px; height: 18px; }
 
-html.touch-ui .army-bar-tool-btn { min-width: 32px; min-height: 30px; }
+html.touch-ui .army-bar-tool-btn { min-width: 28px; min-height: 28px; }
 /* A drag on a card reorders it, as on the PC. */
 html.touch-ui .army-card { touch-action: none; }
 
-html.touch-ui #pauseIndicator { top: 100px; }
+html.touch-ui #pauseIndicator { top: 80px; }
+
+/* Below the touch toolbar, which it would otherwise sit behind. */
+html.touch-ui .power-balance { top: 77px !important; zoom: 0.6; }
 
 html.touch-ui .fs-toggle {
-  top: 56px;
+  top: 46px;
   bottom: auto !important;
   right: auto !important;
   left: 8px;
-  width: 40px !important;
-  height: 40px !important;
+  width: 32px !important;
+  height: 32px !important;
   /* Below the unit info panel, which it would otherwise cover. */
   z-index: 25 !important;
 }
@@ -100,12 +105,12 @@ html.touch-ui .fs-toggle {
   right: 8px;
   z-index: 21;
   display: flex;
-  gap: 5px;
+  gap: 4px;
 }
 
 .touch-toolbar button {
-  width: 46px;
-  height: 44px;
+  width: 38px;
+  height: 32px;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -118,17 +123,18 @@ html.touch-ui .fs-toggle {
   font-family: system-ui, sans-serif;
 }
 
-.touch-toolbar span { font-size: 17px; line-height: 1.1; }
-.touch-toolbar small { font-size: 9px; letter-spacing: 0.4px; }
+.touch-toolbar span { font-size: 13px; line-height: 1.1; }
+.touch-toolbar small { font-size: 8px; letter-spacing: 0.3px; }
 .touch-toolbar button.on { background: #6a3fa0; border-color: #a283d8; }
 
 .touch-rotate-hint { display: none; }
 
 @media (orientation: portrait) and (max-width: 700px) {
   /* Second row: the top bar already fills a narrow screen. */
-  .touch-toolbar { top: 56px; }
-  html.touch-ui .fs-toggle { top: 108px; }
-  html.touch-ui #pauseIndicator { top: 160px; }
+  .touch-toolbar { top: 46px; }
+  html.touch-ui .fs-toggle { top: 84px; }
+  html.touch-ui .power-balance { top: 140px !important; }
+  html.touch-ui #pauseIndicator { top: 130px; }
 
   html.touch-ui #mainMenu.hidden ~ .touch-rotate-hint {
     display: block;

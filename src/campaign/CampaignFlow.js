@@ -717,7 +717,11 @@ _showChampionPicker(state) {
       case 'pick-initial': this._showInitialPicker(state); break;
       case 'pick-reward':  this._showRewardPicker(state); break;
       case 'pick-recover': this._showReinforcePicker(state); break;
-      case 'battle':       this.onStartBattle(state); break;
+      case 'battle':
+        // The camp and its checkbox would otherwise stay over the battle.
+        this._hideCamp();
+        this.onStartBattle(state);
+        break;
       case 'game-over':    this._showGameOver(state); break;
       default:             this.mainMenu.show(); break;
     }

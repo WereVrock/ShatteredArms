@@ -33,7 +33,7 @@ export class ArmyBarZoom {
       if (isFinite(n)) return clamp(n);
     } catch (e) { /* storage unavailable: use the default */ }
     // Phone screens are short: start with smaller cards there.
-    return isTouchDevice() ? 0.8 : 1;
+    return isTouchDevice() ? 0.7 : 1;
   }
 
   _save() {

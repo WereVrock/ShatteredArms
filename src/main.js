@@ -488,6 +488,16 @@ const campaignFlow = new CampaignFlow({
   exitDialog: campaignExitDialog
 });
 
+// A finished campaign battle stays built behind the reward / game-over
+// screens. Going from there to the main menu must reload, or the next battle
+// is built on top of it (two command bars, two simulations).
+let battleBuilt = false;
+const showMainMenu = menu.show.bind(menu);
+menu.show = () => {
+  if (battleBuilt) returnToMainMenu();
+  else showMainMenu();
+};
+
 const customBattleSetup = new CustomBattleSetup(menuElement, {
   onStart: (blueRoster, redRoster, playerTeamId, aiTierByTeamId, biome, ruinType) => {
     ActiveScenario.clear();
@@ -808,6 +818,7 @@ function launchCampaignBattle(state) {
 //     zone, hidden from the opponent, until both sides Ready or the timer
 //     expires.
 async function startScenario(scenario, onBattleEnded, mpOptions) {
+  battleBuilt = true;
   MusicManager.play('battle');
   // Show the loading overlay immediately, before any of the synchronous
   // scene + terrain work below runs. It stays up until the render loop
