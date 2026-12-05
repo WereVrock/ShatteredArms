@@ -14,7 +14,7 @@
 // v4 saves without those fields still load):
 // {
 //   phase, battleIndex, difficulty, gold, roster, aiRoster,
-//   rewardOptions, recoveredThisReward, lastBattleOutcome,
+//   rewardOptions, recoveredThisReward, upgradedThisReward, lastBattleOutcome,
 //   initialPickState, champion, mercenaryCaptain,
 //   campaignScore: number,          // running total
 //   battleScores: [{ battleIndex, score, won }],
@@ -138,6 +138,7 @@ export const CampaignState = {
       aiRoster: [],
       rewardOptions: null,
       recoveredThisReward: false,
+      upgradedThisReward: false,
       lastBattleOutcome: null,
       initialPickState: null,
       champion: null,

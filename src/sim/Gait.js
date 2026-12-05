@@ -84,7 +84,9 @@ export const Gait = {
     if (soldier.houndMode === 'attacking' || soldier.houndMode === 'rogue') {
       return Gait.runSpeedMult(soldier.unitTypeDef);
     }
-    if (soldier.gaitRunning) return Gait.runSpeedMult(soldier.unitTypeDef);
+    // herdRunSet: a chargob handler working on a beast runs even though its unit
+    // may not run (RunSystem clears gaitRunning for such units).
+    if (soldier.gaitRunning || soldier.herdRunSet === true) return Gait.runSpeedMult(soldier.unitTypeDef);
     const eff = soldier.effectiveMoveSpeed;
     return eff > 0 ? walkSpeed() / eff : 1;
   },

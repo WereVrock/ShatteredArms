@@ -54,6 +54,29 @@ import { computeBannerLift } from './BannerOcclusion.js';
 // to 2.0 to clear the ~1.7-tall soldier heads at any zoom or size.
 const SHIELD_BOTTOM_Y = 2.0;
 
+// Highest point of the view (NDC) a banner may reach.
+const SCREEN_TOP_LIMIT = 0.92;
+
+// World Y above (x, z) that projects onto SCREEN_TOP_LIMIT. Infinity when
+// the ground there is itself above the limit or behind the camera, or the
+// vertical never reaches it: such a unit is not on screen to be labelled.
+function maxVisibleY(camera, x, z, groundY) {
+  camera.updateMatrixWorld();
+  const v = camera.matrixWorldInverse.elements;
+  const p = camera.projectionMatrix.elements;
+  // Rows y and w of projection * view.
+  const row = r => [0, 1, 2, 3].map(c =>
+    p[r] * v[c * 4] + p[r + 4] * v[c * 4 + 1] + p[r + 8] * v[c * 4 + 2] + p[r + 12] * v[c * 4 + 3]);
+  const ry = row(1), rw = row(3);
+  const y0 = ry[0] * x + ry[2] * z + ry[3];
+  const w0 = rw[0] * x + rw[2] * z + rw[3];
+  const wGround = w0 + rw[1] * groundY;
+  if (wGround <= 0 || (y0 + ry[1] * groundY) / wGround >= SCREEN_TOP_LIMIT) return Infinity;
+  const denom = ry[1] - SCREEN_TOP_LIMIT * rw[1];
+  if (denom <= 1e-6) return Infinity;
+  return (SCREEN_TOP_LIMIT * w0 - y0) / denom;
+}
+
 // Occlusion-lift smoothing and chain-visibility hysteresis. See
 // BannerOcclusion.js for the lift itself and _updateEntry for how these
 // are applied.
@@ -473,10 +496,27 @@ export class UnitOverlayView {
         entry._chainActive = false;
       }
 
-      const spriteLocalY =
+      const sprite = entry.billboard.sprite;
+      const wantedY =
         SHIELD_BOTTOM_Y + entry.billboard.getAnchorOffset()
         + entry._currentLift;
-      entry.billboard.sprite.position.y = spriteLocalY;
+      // A banner lifted over trees (or simply high up near the top of the
+      // view) is pulled back so all of it stays on screen. It then cannot
+      // clear the occluder, so it is drawn on top instead.
+      const topY = maxVisibleY(camera, anchorX, anchorZ, groundY) - groundY;
+      const billboard = entry.billboard;
+      // Pushed down into the view at close zoom, it must not cover the unit.
+      const fit = wantedY > topY - billboard.getFullHeight() * 0.5
+        ? ShieldBillboard.closeRangeRatio(camera.position.distanceTo(entry.group.position))
+        : 1;
+      billboard.fit(fit);
+      const half = sprite.scale.y * 0.5;
+      const spriteLocalY = Math.min(wantedY, Math.max(half, topY - half));
+      sprite.position.y = spriteLocalY;
+      const clamped = spriteLocalY < wantedY - 0.05;
+      sprite.material.depthTest = !clamped;
+      sprite.renderOrder = clamped ? 3 : 0;
+      const shownLift = Math.max(0, entry._currentLift - (wantedY - spriteLocalY));
 
       // Chain. Shown only when the banner has been lifted above the
       // default floating position — the default banner needs no visible
@@ -491,7 +531,7 @@ export class UnitOverlayView {
           (chainTargetOpacity - entry._chainOpacity) * rate;
         if (entry._chainOpacity > 0.01) {
           entry.chain.visible = true;
-          entry.chain.scale.y = SHIELD_BOTTOM_Y + entry._currentLift;
+          entry.chain.scale.y = SHIELD_BOTTOM_Y + shownLift;
           entry.chain.material.opacity = entry._chainOpacity;
         } else {
           entry.chain.visible = false;

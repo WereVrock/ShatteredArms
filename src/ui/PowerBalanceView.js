@@ -57,6 +57,7 @@ export class PowerBalanceView {
     this.readout = new PowerReadoutView();
 
     this.root = document.createElement('div');
+    this.root.className = 'power-balance';
     this.root.style.cssText = [
       'position:fixed',
       'top:34px',

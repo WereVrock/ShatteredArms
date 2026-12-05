@@ -56,6 +56,9 @@ import { AIDebugLog } from './AIDebugLog.js';
 import { unitTypeOf, centerTowardUnit, isFragile } from './behaviorUtils.js';
 import { TerrainSense } from './TerrainSense.js';
 import { RunDirector } from './RunDirector.js';
+import { CrossingAdvance } from './CrossingAdvance.js';
+import { HoundDirector } from './HoundDirector.js';
+import { AIProfiler } from './AIProfiler.js';
 
 export class TeamAI {
   // valiantDefence: see BattleAssessment's constructor doc. Scenario-level
@@ -397,13 +400,22 @@ tick() {
     const t = this.tickCounter - this._cadencePhase;
     if (t >= 0) {
       if (t % AIConfig.assessmentIntervalTicks === 0) {
+        const _tA = AIProfiler.t();
         this._updateAssessment();
+        AIProfiler.add('assessment', _tA);
       }
       if (t % decisionInterval === 0) {
+        const _tD = AIProfiler.t();
         this._decide();
+        HoundDirector.update(this.teamUnits,
+          this.allUnits.filter(u => u.teamId !== this.teamId));
+        AIProfiler.mark('unitLoop');
+        AIProfiler.add('DECIDE total', _tD);
       }
       if (t % AIConfig.focusFireReassessTicks === 0) {
+        const _tF = AIProfiler.t();
         this._updateFocusFire();
+        AIProfiler.add('focusFire', _tF);
       }
     }
     this.tickCounter++;
@@ -648,6 +660,7 @@ tick() {
   }
 
   _decide() {
+    AIProfiler.begin();
     const enemyUnits = this.allUnits.filter(
       u => u.teamId !== this.teamId && !u.isDefeated()
     );
@@ -752,10 +765,12 @@ tick() {
       this._lastEffectiveCombatantCount = currentCombatants;
     }
 
+    AIProfiler.mark('stance');
     const contexts = this.formation
       ? this.formation.computeContexts(this.teamUnits, enemyUnits)
       : null;
 
+    AIProfiler.mark('contexts');
     const allSoldiers = this._allSoldiersOfBothSides(enemyUnits);
     const ownFallbackPoint = this._computeOwnFallbackPoint();
     const teamAnchor = this._computeTeamAnchor();
@@ -907,7 +922,9 @@ tick() {
       contexts
     );
 
+    AIProfiler.mark('worldCtx+alarms');
     this._updateReserveDeployment(contexts, enemyUnits);
+    AIProfiler.mark('reserve');
 
     // Single shared team objective for this decision cycle. Every
     // subsystem below (line concentration, cavalry, focus fire) consults
@@ -917,6 +934,7 @@ tick() {
       this.teamUnits, enemyUnits, this.formation, this.teamId, this.tickCounter, worldCtx.terrain
     );
     this._currentObjectiveUnit = objectiveUnit; // exposed for _updateFocusFire
+    AIProfiler.mark('winPlanner');
 
     // Stage B plan layer: advance or create a team plan BEFORE per-unit
     // logic. A plan's objective overrides WinPlanner's — the plan scheduler
@@ -946,6 +964,7 @@ tick() {
     };
     planWorldCtx.terrain = this.terrain || null;
     this._currentPlan = this.planScheduler.update(this._currentPlan, planWorldCtx);
+    AIProfiler.mark('planScheduler');
     if (this._currentPlan && this._currentPlan.objectiveUnitId) {
       const planObj = enemyUnits.find(u => u.id === this._currentPlan.objectiveUnitId);
       if (planObj && !planObj.isDefeated()) {
@@ -954,6 +973,7 @@ tick() {
     }
 
     const weakPointTargets = this._assignWeakPointBias(contexts, enemyUnits, objectiveUnit);
+    AIProfiler.mark('weakPoint');
 
     // Archer support pairing. Runs before the unit loop so every cav
     // and every archer reads this cycle's assignment when its own
@@ -971,8 +991,10 @@ tick() {
     // unit's group-member entry so FlankerBehavior can read a group
     // leader's live intent without TeamAI reaching back into itself — see
     // _cavalryGroupsWithIntents.
+    AIProfiler.mark('archerSupport');
     const axis = this.formation ? this.formation.getLineAxis(this.teamUnits, enemyUnits) : null;
     const cavalryGroupsByUnitId = this._cavalryGroupsWithIntents(axis);
+    AIProfiler.mark('cavGroups');
 
     // A2: one coordinated reinforcement resolution per decision cycle.
     // Replaces the previous per-unit greedy _reinforcementOverride, which
@@ -986,6 +1008,7 @@ tick() {
     for (const unit of this.teamUnits) {
       if (unit.isDefeated()) continue;
 
+      AIProfiler.markOnce('reinforce');
       const intent = this.intents.get(unit.id);
       this._syncMeleeTracking(unit, intent);
 
@@ -1158,7 +1181,9 @@ tick() {
       if (!order) {
         if (isCavalry) {
           const group = cavalryGroupsByUnitId.get(unit.id) || null;
+          const _tC = AIProfiler.t();
           order = behavior.decide(unit, enemyUnits, context, intent, this.assessment, worldCtx, group, this._currentObjectiveUnit);
+          AIProfiler.add('. behavior:cavalry', _tC);
         } else if (isRanged) {
           // Ranged units return typed decisions ({ focus | move | hold }),
           // dispatched through the ranged-specific path. Focus decisions
@@ -1169,12 +1194,16 @@ tick() {
           // via TeamAI.onVolleyFired. Hold decisions do nothing. All of
           // that is handled inside _dispatchRangedDecision; the rest of
           // the loop is skipped for ranged units.
+          const _tR = AIProfiler.t();
           const decision = behavior.decide(unit, enemyUnits, context, intent, this.assessment, worldCtx);
+          AIProfiler.add('. behavior:ranged', _tR);
           this._dispatchRangedDecision(unit, intent, decision, enemyUnits);
           continue;
         } else {
           const wpTarget = weakPointTargets.get(unit.id) || null;
+          const _tL = AIProfiler.t();
           order = behavior.decide(unit, enemyUnits, context, intent, this.assessment, worldCtx, wpTarget);
+          AIProfiler.add('. behavior:line', _tL);
         }
       }
 
@@ -1901,17 +1930,27 @@ _unitIsInCombat(unit) {
   // issued orders should gate the log on the return value so a skipped
   // cycle is silent.
   _issueOrderIfChanged(unit, intent, x, z, facing) {
+    // Attacking across water or ridges: march at the enemy instead.
+    if (this.terrain && this._stance === 'offence') {
+      const enemies = this.allUnits.filter(u => u.teamId !== this.teamId);
+      if (CrossingAdvance.apply(unit, intent, x, z, enemies, this.terrain, this._cycleCtx)) return false;
+    }
+
     // Goals inside deep water, walls or big rocks are moved to the nearest free
     // ground first, so the same-order comparison below sees the real goal.
     if (this.terrain) {
+      const _tG = AIProfiler.t();
       const g = TerrainSense.freeGoal(this.terrain, x, z);
+      AIProfiler.add('. freeGoal', _tG);
       x = g.x;
       z = g.z;
     }
     // Run decision. Before the same-order filter below, so a unit whose
     // destination is unchanged still stops running when the enemy gets close
     // or its stamina drops.
+    const _tRun = AIProfiler.t();
     unit.setRunEnabled(RunDirector.forMove(unit, intent, x, z, this._cycleCtx));
+    AIProfiler.add('. runDirector', _tRun);
 
     const SAME_ORDER_DIST = 0.5;
     const SAME_ORDER_FACING_RAD = 0.1;
@@ -1928,7 +1967,9 @@ _unitIsInCombat(unit) {
       }
     }
 
+    const _tI = AIProfiler.t();
     unit.issueMoveOrder(x, z, facing);
+    AIProfiler.add('. issueMoveOrder', _tI);
     intent.lastIssuedX = x;
     intent.lastIssuedZ = z;
     intent.lastIssuedFacing = facing;

@@ -7,6 +7,7 @@ import { CrewPairing } from './CrewPairing.js';
 import { HoundPack } from './HoundPack.js';
 import { CrewFormation } from './CrewFormation.js';
 import { ChargobPack } from './ChargobPack.js';
+import { Officers } from './Officers.js';
 
 // Builds a Unit with soldiers arranged in a grid formation. isUndead is set
 // once on the Unit and passed down to every soldier — whole-unit trait, not
@@ -17,6 +18,8 @@ import { ChargobPack } from './ChargobPack.js';
 // the caller's spacing argument, so every scenario builder gets the right
 // grid without knowing about per-type spacing. Unit.getFormationSpacing
 // reads the same field, so spawn positions and later re-layouts agree.
+//
+// Officers (see Officers.js) are built on top of the requested size.
 //
 // Race unit-size: a unit type's RACE may declare unitSizeMultiplier (see
 // RaceConfig.js). When present, createGridUnit expands the rows x cols
@@ -44,10 +47,12 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     // so a scenario-deployed unit starts in the shape it will fight in —
     // no post-deploy reformation.
     const sizeMult = raceOf(unitTypeDef).unitSizeMultiplier;
-    const totalSoldiers = Math.max(1, Math.round(rows * cols * sizeMult));
+    const size = Math.max(1, Math.round(rows * cols * sizeMult));
+    const officers = Officers.plan(unitTypeDef, size, isUndead);
+    const totalSoldiers = size + officers.length;
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
-        id, teamId, unitTypeDef, originX, originZ, facing, count: totalSoldiers, spacing, isUndead
+        id, teamId, unitTypeDef, originX, originZ, facing, count: totalSoldiers, spacing, isUndead, officers
       });
     }
     const baseCols = Math.max(1, Math.ceil(totalSoldiers / rows));
@@ -80,6 +85,7 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
 
     unit.formationOrigin = { x: originX, z: originZ };
     unit.finalizeFormationOffsets(effectiveCols);
+    Officers.attach(unit, officers);
     ChargobPack.attach(unit);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
@@ -97,17 +103,19 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
   // explicit number (typically a surviving soldier count read back from the
   // extraction record) and doubling it would be wrong. A goblin unit
   // deployed at 30 survivors deploys with 30 goblins.
-static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, count, spacing: requestedSpacing, isUndead }) {
+static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, count: size, spacing: requestedSpacing, isUndead, officerLevel }) {
     const spacing = unitTypeDef.formationSpacing ?? requestedSpacing;
     const unit = new Unit({ id, teamId, formationFacing: facing, isUndead });
-    if (count <= 0) {
+    if (size <= 0) {
       unit.formationOrigin = { x: originX, z: originZ };
       return unit;
     }
+    const officers = Officers.plan(unitTypeDef, size, isUndead, officerLevel);
+    const count = size + officers.length;
 
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
-        id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, isUndead
+        id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, isUndead, officers
       });
     }
 
@@ -149,6 +157,7 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
     // rather than setting the fields manually keeps every caller on the
     // same code path.
     unit.finalizeFormationOffsets(cols);
+    Officers.attach(unit, officers);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
     ChargobPack.attach(unit);
@@ -158,7 +167,7 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
   // Crew-served units (goblin megabowman): soldiers are laid out as cells,
   // one shooter + one carrier per cell (see CrewFormation). `unit` is the
   // empty Unit the caller already created.
-  static _createCrewUnit(unit, { id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, isUndead }) {
+  static _createCrewUnit(unit, { id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, isUndead, officers }) {
     unit.formationOrigin = { x: originX, z: originZ };
     if (count <= 0) return unit;
 
@@ -170,6 +179,7 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
 
     const cols = FormationFactory.columnsForCount(count, unitTypeDef);
     unit.finalizeFormationOffsets(cols);
+    Officers.attach(unit, officers);
     CrewPairing.assignInitialRoles(unit);
 
     const cos = Math.cos(facing);

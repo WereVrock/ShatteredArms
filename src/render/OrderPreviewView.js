@@ -63,6 +63,22 @@ export class OrderPreviewView {
     // independent lifetimes, and sharing a pool would let any one of
     // them hide another's markers mid-frame.
     this._destinationMarkers = [];
+
+    // Every chevron shares ONE geometry, and each pool shares its materials.
+    // Before, each marker owned a geometry and a material, so a big army grew
+    // thousands of GPU objects that were never released.
+    this._ghostGeo = null;
+    const ghostMat = (color) => new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+      depthTest: false
+    });
+    this._matPreview = ghostMat(0xffffff);
+    this._matFlash = ghostMat(0xffffff);
+    this._matDestSelected = ghostMat(0x4a9eff);
+    this._matDestOther = ghostMat(0x88ddff);
   }
 
   show(x, z, facing) {
@@ -108,7 +124,7 @@ export class OrderPreviewView {
   // preview facing so the player can read which way each rank will point.
   showGhostSlots(slots, facing = 0) {
     while (this.ghostMarkers.length < slots.length) {
-      this.ghostMarkers.push(this._createGhostMarker());
+      this.ghostMarkers.push(this._createGhostMarker(this._matPreview));
     }
       for (let i = 0; i < this.ghostMarkers.length; i++) {
         const marker = this.ghostMarkers[i];
@@ -147,7 +163,7 @@ export class OrderPreviewView {
     if (markers.length > 0) this._clearGhostFlash();
 
     while (this._destinationMarkers.length < markers.length) {
-      const m = this._createGhostMarker();
+      const m = this._createGhostMarker(this._matDestOther);
       m.visible = false;
       this._destinationMarkers.push(m);
     }
@@ -168,9 +184,9 @@ export class OrderPreviewView {
         // can change while Ctrl is held (clicking with Ctrl held still
         // goes through the normal selection path) and the reveal must
         // follow it without a pool rebuild.
-        marker.material.color.setHex(
-          spec.selected ? 0x4a9eff : 0x88ddff
-        );
+        marker.material = spec.selected
+          ? this._matDestSelected
+          : this._matDestOther;
       } else {
         marker.visible = false;
       }
@@ -240,7 +256,7 @@ export class OrderPreviewView {
   // persistent formation-drag preview).
   _spawnGhostFlash(slots, facing) {
     while (this._ghostFlashPool.length < slots.length) {
-      const m = this._createGhostMarker();
+      const m = this._createGhostMarker(this._matFlash);
       m.visible = false;
       this._ghostFlashPool.push(m);
     }
@@ -316,27 +332,19 @@ _createUnitRing() {
   // with its tip at +Y; the 'YXZ' rotation order lays it flat (X +90° maps
   // shape +Y to world +Z) and then spins it by mesh.rotation.y — matching the
   // codebase convention that forward = (sin(facing), cos(facing)).
-_createGhostMarker(colorHex = 0xffffff) {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0.16);
-    shape.lineTo(-0.13, -0.12);
-    shape.lineTo(0, -0.04);
-    shape.lineTo(0.13, -0.12);
-    shape.closePath();
-
-    const geo = new THREE.ShapeGeometry(shape);
-    // depthTest: false so a ghost marker on a hill or behind a tree is
-    // still visible — the marker's entire purpose is to show WHERE the
-    // unit is going, so hiding it behind terrain defeats it. Same choice
-    // as the selection rings and range circle.
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.75,
-      side: THREE.DoubleSide,
-      depthTest: false
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+_createGhostMarker(material) {
+    if (!this._ghostGeo) {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0.16);
+      shape.lineTo(-0.13, -0.12);
+      shape.lineTo(0, -0.04);
+      shape.lineTo(0.13, -0.12);
+      shape.closePath();
+      this._ghostGeo = new THREE.ShapeGeometry(shape);
+    }
+    // depthTest is off on the shared materials so a marker on a hill or
+    // behind a tree stays visible.
+    const mesh = new THREE.Mesh(this._ghostGeo, material);
     mesh.rotation.order = 'YXZ';
     mesh.rotation.x = Math.PI / 2;
     mesh.renderOrder = 12;

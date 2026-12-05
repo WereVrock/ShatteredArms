@@ -141,6 +141,18 @@ export async function runScenario(scenario, options = {}) {
       for (const e of meleeEvts) _countMeleeEvent(e, stats);
       for (const e of rangedEvts) _countRangedEvent(e, stats);
 
+      // Optional scenario hook: sees the sim and this tick's events, may log
+      // (goes through BatchLogger) and may issue orders.
+      if (typeof scenario.onTick === 'function') {
+        scenario.onTick({
+          sim,
+          tick: ticks,
+          meleeEvents: meleeEvts,
+          rangedEvents: rangedEvts,
+          log: (m) => BatchLogger.push(null, m)
+        });
+      }
+
       // Sample routing state once per tick. Cheap -- a walk of units and
       // soldiers -- and it is the only way to see routing from the headless
       // output, since routing does not emit a combat event.
@@ -191,6 +203,9 @@ export async function runScenario(scenario, options = {}) {
       BatchLogger.push(null, `  elapsed: ${ticks} ticks (${seconds}s)`);
       BatchLogger.push(null, `  result: ${winner ? winner.toUpperCase() + ' WIN' : 'TIMEOUT (no winner)'}`);
       BatchLogger.push(null, `  health: ${_formatHealth(stats)}`);
+    }
+    if (typeof scenario.onEnd === 'function') {
+      scenario.onEnd({ sim, ticks, log: (m) => BatchLogger.push(null, m) });
     }
     BatchLogger.push(null, '');
 

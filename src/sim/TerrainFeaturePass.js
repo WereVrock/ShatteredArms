@@ -25,6 +25,9 @@
 import { TerrainType } from '../config/TerrainConfig.js';
 import { BiomeList } from '../config/BiomeConfig.js';
 import { BiomeFeatures, BiomeHeightFeatures } from '../config/BiomeFeatures.js';
+import { CombatConfig } from '../config/CombatConfig.js';
+
+const DEFAULT_FOCUS = { a: { x: 0, z: -40 }, b: { x: 0, z: 40 } };
 
 const CELLS_PER_FEATURE_CAP = 1500;
 
@@ -141,6 +144,12 @@ function placePond(terrain, rng, region, cells, spec) {
   // Falls back to the full cell list if the filter empties (a biome that
   // fills only an edge region would otherwise place nothing).
   let anchors = cells;
+  if (spec.insideField) {
+    const radius = pickRange(spec.radius, rng);
+    const spot = fieldPondSpot(terrain, rng, radius);
+    if (spot) paintPond(terrain, spot.x, spot.z, spot.radius, spec);
+    return;
+  }
   if (spec.minEdgeDistance) {
     const md = spec.minEdgeDistance;
     const filtered = [];
@@ -180,12 +189,57 @@ function placePond(terrain, rng, region, cells, spec) {
     if (!overlaps) { start = candidate; break; }
   }
   if (!start) return;
+  paintPond(terrain, start.x, start.z, radius, spec);
+}
+
+// A pond spot inside the playable field. The first one always lies between
+// the two armies (terrain.armyFocus); later ones are scattered over the
+// field, clear of both armies. Null when no free spot was found.
+function fieldPondSpot(terrain, rng, wanted) {
+  const mb = CombatConfig.mapBounds;
+  const focus = terrain.armyFocus || DEFAULT_FOCUS;
+  const ponds = terrain._pondPositions || [];
+  const inside = (x, z, r) => {
+    const m = r * 1.9 + 6;
+    return x > mb.minX + m && x < mb.maxX - m && z > mb.minZ + m && z < mb.maxZ - m;
+  };
+
+  if (ponds.length === 0) {
+    const dx = focus.b.x - focus.a.x, dz = focus.b.z - focus.a.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    // Never so big that its water reaches either army.
+    const radius = Math.min(wanted, Math.max(7, (dist * 0.5 - 14) / 1.3));
+    const side = (rng() - 0.5) * 30;
+    return {
+      x: (focus.a.x + focus.b.x) * 0.5 - (dz / dist) * side,
+      z: (focus.a.z + focus.b.z) * 0.5 + (dx / dist) * side,
+      radius
+    };
+  }
+
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const x = mb.minX + rng() * (mb.maxX - mb.minX) * 1;
+    const z = mb.minZ + rng() * (mb.maxZ - mb.minZ) * 1;
+    // Keep the extra oases within sight of the battle.
+    if (Math.hypot(x, z) > 240 || !inside(x, z, wanted)) continue;
+    if (Math.hypot(x - focus.a.x, z - focus.a.z) < wanted * 1.4 + 28) continue;
+    if (Math.hypot(x - focus.b.x, z - focus.b.z) < wanted * 1.4 + 28) continue;
+    if (ponds.some(p => Math.hypot(x - p.x, z - p.z) < (p.radius + wanted) * 2.2)) continue;
+    return { x, z, radius: wanted };
+  }
+  return null;
+}
+
+function paintPond(terrain, x, z, radius, spec) {
+  const start = { x, z };
 
   // Optional grass ring, applied BEFORE the water layers so the water
   // overwrites the centre. Used by Oasis where the surrounding ground
   // is pure sand and the ring gives the pond a lush green halo.
   if (spec.grassRing) {
     paintConditional(terrain, start.x, start.z, radius * 1.9, TerrainType.GRASS, DRY_GROUND);
+    // The road stops at the greenery and goes on beyond it.
+    (terrain.roadGaps || (terrain.roadGaps = [])).push({ x, z, r: radius * 1.65 });
   }
 
   paintConditional(terrain, start.x, start.z, radius * 1.3, TerrainType.MUD, DRY_GROUND);
@@ -623,6 +677,9 @@ function placeDuneRidge(terrain, rng, region, cells, spec) {
         }
         if (GRASS_LIKE.has(cellT) || cellT === TerrainType.SAND) {
           terrain.types[idx] = TerrainType.SAND;
+          // Remembered so the cursor tooltip can call it a dune.
+          if (!terrain.duneMask) terrain.duneMask = new Uint8Array(terrain.types.length);
+          terrain.duneMask[idx] = 1;
         }
       }
 
@@ -688,7 +745,10 @@ function runPlacers(terrain, { rng, region, biomeGrid }, featuresByBiome, placer
       const placer = placerTable[kind];
       if (!placer) continue;
       const spec = features[kind];
-      const count = effectiveCount(spec.count, cells.length, rng);
+      // Field-bound features count per map, not per biome area.
+      const count = spec.insideField
+        ? rollCount(spec.count, rng)
+        : effectiveCount(spec.count, cells.length, rng);
       for (let i = 0; i < count; i++) {
         placer(terrain, rng, region, cells, spec);
       }

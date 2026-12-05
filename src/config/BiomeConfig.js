@@ -261,9 +261,9 @@ const oasis = {
 // grassland. Palms and shrubs scatter across the beach.
 const seaside = {
   id: 'seaside', index: 11, displayName: 'Seaside',
-  relief: 0.35, roadChance: 0.5, wallChance: 0,
+  relief: 0.35, roadChance: 0.75, wallChance: 0,
   ground: [
-    { type: T.SAND,          field: 'dry',    min: 0.30 },
+    { type: T.SAND,          field: 'dry',    min: 0.66 },
     { type: T.FOREST_FLOOR,  field: 'forest', min: 0.72 },
     { type: T.MUD,           field: 'wet',    min: 0.80 }
   ],
@@ -275,11 +275,9 @@ const seaside = {
 };
 
 // Volcanic Caldera: black basalt ground, red ash sky, tall steep
-// relief (volcanic cones). No water — same reasoning as highland: the
-// steep relief makes any lake level a pit, and the biome reads better
-// as pure black rock than as "hot water in a black field". The dead-
-// tree tree mix (BiomeTreeMix) keeps the few trees this biome allows
-// consistent with the theme.
+// relief. No water: the volcano, lava lakes and lava streams come from
+// sim/TerrainLavaPass.js. The dead-tree mix (BiomeTreeMix) keeps the few
+// trees this biome allows consistent with the theme.
 //
 // defaultGround: ROCKY so cells not covered by SAND or MUD fall
 // through to hardened basalt instead of the GRASS default. Trees only

@@ -91,6 +91,7 @@ export const AutoCampaignPlayer = {
 
       state.rewardOptions = generateRewards(state.roster, null);
       state.recoveredThisReward = false;
+      state.upgradedThisReward = false;
       AutoCampaignShopper.shopAfterWin(state);
     }
 

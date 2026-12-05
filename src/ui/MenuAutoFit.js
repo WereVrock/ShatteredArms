@@ -14,6 +14,9 @@
 // the stylesheet can switch the list to two columns before measuring.
 //
 // Pure UI: reads layout and writes styles only.
+import { isTouchDevice } from '../input/TouchDevice.js';
+
+const TOUCH_MARGIN = 8;
 
 const VIEWPORT_MARGIN = 16;
 const SIDEBAR_RESERVE = 260;   // 16px gutter + 220px sidebar + 24px air
@@ -76,8 +79,16 @@ export class MenuAutoFit {
     if (!(rect.width > 0) || !(rect.height > 0)) return;
 
     const sideReserve = sidebar ? SIDEBAR_RESERVE : VIEWPORT_MARGIN;
-    const availW = window.innerWidth - 2 * sideReserve;
-    const availH = window.innerHeight - 2 * VIEWPORT_MARGIN;
+    let availW = window.innerWidth - 2 * sideReserve;
+    let availH = window.innerHeight - 2 * VIEWPORT_MARGIN;
+    if (isTouchDevice()) {
+      // A phone cannot spare a sidebar's width on both sides: mobile.css
+      // moves the panel beside the sidebar (landscape) or below it.
+      const side = sidebar ? sidebar.getBoundingClientRect() : null;
+      const portrait = window.innerHeight > window.innerWidth;
+      availW = window.innerWidth - 2 * TOUCH_MARGIN - (side && !portrait ? side.right : 0);
+      availH = window.innerHeight - 2 * TOUCH_MARGIN - (side && portrait ? side.bottom : 0);
+    }
 
     let scale = Math.min(1, availW / rect.width, availH / rect.height);
     if (!Number.isFinite(scale)) return;

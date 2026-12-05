@@ -1,6 +1,7 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobPack } from './ChargobPack.js';
 import { ChargobHandlers } from './ChargobHandlers.js';
+import { ChargobBody } from './ChargobBody.js';
 
 // Goading beasts into a charge. The player's "charge" button sets
 // unit.chargobWanted: how many beasts are still to be sent. For every wanted
@@ -30,8 +31,8 @@ function herdFacing(unit) {
 // True when no other beast of the line stands at the point behind `b`.
 function rearClear(b, line) {
   const c = CombatConfig.chargob;
-  const rx = b.pos.x - Math.sin(b.facing) * c.pokeDistance;
-  const rz = b.pos.z - Math.cos(b.facing) * c.pokeDistance;
+  const rx = b.pos.x - Math.sin(b.facing) * ChargobBody.pokeDistance(c);
+  const rz = b.pos.z - Math.cos(b.facing) * ChargobBody.pokeDistance(c);
   const r2 = c.pokeClearRadius * c.pokeClearRadius;
   for (let i = 0; i < line.length; i++) {
     const o = line[i];
@@ -146,7 +147,8 @@ export const ChargobPoke = {
     const c = CombatConfig.chargob;
     const need = c.pokersPerBeast;
     const needTicks = Math.max(1, Math.round(c.pokeSeconds * CombatConfig.tickRateHz));
-    const reachSq = c.pokeReach * c.pokeReach;
+    const reachEff = c.pokeReach + (ChargobBody.pokeDistance(c) - c.pokeDistance);
+    const reachSq = reachEff * reachEff;
     const busy = unit._busyHandlers;
 
     for (let j = 0; j < jobs.length; j++) {
@@ -169,8 +171,8 @@ export const ChargobPoke = {
       const beast = byId.get(job.beastId);
       const sf = Math.sin(beast.facing);
       const cf = Math.cos(beast.facing);
-      const rearX = beast.pos.x - sf * c.pokeDistance;
-      const rearZ = beast.pos.z - cf * c.pokeDistance;
+      const rearX = beast.pos.x - sf * ChargobBody.pokeDistance(c);
+      const rearZ = beast.pos.z - cf * ChargobBody.pokeDistance(c);
 
       fillPokers(unit, job, rearX, rearZ, need);
 
@@ -178,13 +180,19 @@ export const ChargobPoke = {
       for (let k = 0; k < job.pokerIds.length; k++) {
         const p = byId.get(job.pokerIds[k]);
         p.herdAnchorId = null;
-        ChargobHandlers.run(p);
         const lat = (k - (job.pokerIds.length - 1) / 2) * c.pokeSpacing;
         const tx = rearX + cf * lat;
         const tz = rearZ - sf * lat;
+        const pdx = tx - p.pos.x;
+        const pdz = tz - p.pos.z;
+        ChargobHandlers.tug(p, Math.sqrt(pdx * pdx + pdz * pdz));
         ChargobHandlers.steer(p.pos.x, p.pos.z, tx, tz, _obst, _wp);
-        p.formationSlot.x = _wp.x;
-        p.formationSlot.z = _wp.z;
+        ChargobHandlers.keepPointOff(_wp, unit._herd?.enemies);
+        // A herded beast keeps moving, often faster than a goblin walks: the
+        // goader matches its pace and closes the gap on top of that.
+        const pace = beast.currentSpeed
+          + Math.min(c.pokeCatchUpSpeed, Math.sqrt(pdx * pdx + pdz * pdz) * 2);
+        ChargobHandlers.walkTo(p, _wp.x, _wp.z, pace);
 
         const rx = p.pos.x - beast.pos.x;
         const rz = p.pos.z - beast.pos.z;

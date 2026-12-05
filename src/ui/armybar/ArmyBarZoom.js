@@ -2,6 +2,8 @@
 // localStorage persistence; no DOM. The view multiplies its fitted layout by
 // `value` (see ArmyBarView._applyLayout).
 
+import { isTouchDevice } from '../../input/TouchDevice.js';
+
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 2;
 const ZOOM_STEP = 0.1;
@@ -30,7 +32,8 @@ export class ArmyBarZoom {
       const n = parseFloat(localStorage.getItem(this.storageKey));
       if (isFinite(n)) return clamp(n);
     } catch (e) { /* storage unavailable: use the default */ }
-    return 1;
+    // Phone screens are short: start with smaller cards there.
+    return isTouchDevice() ? 0.7 : 1;
   }
 
   _save() {

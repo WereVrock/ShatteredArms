@@ -22,7 +22,7 @@ export const BiomeTint = {
   // Muted highland green — thin, cold, wind-beaten.
   highland:  { tree: { hue: 0.24, hueRange: 0.05, sat: 0.35, lit: 0.20, litRange: 0.07 } },
   // Dark, low-saturation. Drowned roots.
-  marsh:     { tree: { hue: 0.21, hueRange: 0.05, sat: 0.35, lit: 0.15, litRange: 0.06 } },
+  marsh:     { tree: { hue: 0.21, hueRange: 0.05, sat: 0.42, lit: 0.09, litRange: 0.05 } },
   // Same dry yellow as steppes — a desert tree looks like a dry scrub.
   arid:      { tree: { hue: 0.13, hueRange: 0.04, sat: 0.35, lit: 0.32, litRange: 0.08 } },
   // Dull, dusty — a dead city has dead trees.

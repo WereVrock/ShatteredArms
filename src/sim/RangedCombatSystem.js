@@ -136,7 +136,8 @@ export class RangedCombatSystem {
       const dist = this._distance(attacker, defender);
       // Per-unit max range: a goblin archer's effective range is shorter
       // than a human archer's. See getRangedRange.
-      const maxRange = getRangedRange(attacker.unitTypeDef);
+      const slack = attacker.crewFireActive ? (CombatConfig.crew?.shooterRangeSlack ?? 0) : 0;
+      const maxRange = getRangedRange(attacker.unitTypeDef) + slack;
       if (dist < CombatConfig.rangedMinRange || dist > maxRange) continue;
 
       let arr = shootersByUnit.get(attacker.unitId);

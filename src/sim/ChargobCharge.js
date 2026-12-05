@@ -3,13 +3,10 @@ import { Property } from '../config/Properties.js';
 
 // Charge mechanics of one chargob beast (see ChargobPack for the pack).
 //
-// A beast starts charging for one of four reasons, recorded in
-// beast.chargePending until ChargobSystem calls start():
-//   'through' - it rolled a charge-through while fighting (afterAttack)
-//   'poke'    - three handlers goaded it (ChargobPoke)
-//   'wild'    - too few handlers are left to hold the beasts (ChargobSystem)
-//   'panic'   - its panic reached the charge threshold (ChargobSystem); it
-//               runs in the direction it is looking
+// A beast starts charging for one of two reasons:
+//   'poke'    - three handlers goaded it (ChargobPoke, beast.chargePending
+//               until ChargobSystem calls start())
+//   'wild'    - nobody holds it: abandoned, or no handler left (ChargobSystem)
 //
 // The moment a beast starts charging it LEAVES its unit for good
 // (beast.beastDetached): nobody controls it, it is no longer selected, drawn
@@ -65,35 +62,17 @@ function steerDirection(beast, grid) {
 }
 
 export const ChargobCharge = {
-  // Charge-through chance of one attack: throughMinChance at full HP, rising
-  // to throughMaxChance as the beast loses HP.
-  throughChance(beast) {
-    const c = CombatConfig.chargob;
-    const lost = beast.maxHp > 0 ? 1 - Math.max(0, beast.hp) / beast.maxHp : 0;
-    return c.throughMinChance + (c.throughMaxChance - c.throughMinChance) * Math.min(1, lost);
-  },
-
   // Called by CombatResolutionSystem right after a beast resolved an attack.
   // `events` is the system's event list, `fromIndex` where this attack's
   // events start.
   afterAttack(attacker, events, fromIndex) {
-    if (!attacker.isAlive()) return;
-
-    if (attacker.chargeActive) {
-      if (attacker.chargeHasHit) return;
-      for (let i = fromIndex; i < events.length; i++) {
-        const e = events[i];
-        if (e.type === 'hit' && e.attackerId === attacker.id) {
-          ChargobCharge.markHit(attacker);
-          return;
-        }
+    if (!attacker.isAlive() || !attacker.chargeActive || attacker.chargeHasHit) return;
+    for (let i = fromIndex; i < events.length; i++) {
+      const e = events[i];
+      if (e.type === 'hit' && e.attackerId === attacker.id) {
+        ChargobCharge.markHit(attacker);
+        return;
       }
-      return;
-    }
-
-    if (attacker.chargeSpent || attacker.chargePending) return;
-    if (Math.random() < ChargobCharge.throughChance(attacker)) {
-      attacker.chargePending = 'through';
     }
   },
 

@@ -194,9 +194,11 @@ function buildConicalHelm(bodyColor) {
 // metal helms in the same palette. Distinctly different silhouette from
 // the conical helm: the shoulder is lower and rounder, and the tip leans
 // forward slightly (the profile's last point is offset by X).
+const HOOD_LIFT = 0.065;
+
 function buildHood(bodyColor) {
   const group = new THREE.Group();
-  const geo = cachedGeometry('helmet.hood.geo.v3', () => {
+  const geo = cachedGeometry('helmet.hood.geo.v4', () => {
     const profile = [
       new THREE.Vector2(HEAD_R + 0.050, HEAD_Y + 0.000),
       new THREE.Vector2(HEAD_R + 0.045, HEAD_Y + 0.050),
@@ -205,7 +207,8 @@ function buildHood(bodyColor) {
       new THREE.Vector2(0.015, HEAD_Y + 0.300),
       new THREE.Vector2(0.000, HEAD_Y + 0.330)
     ];
-    return new THREE.LatheGeometry(profile, 10);
+    // Worn pushed back, so the face shows from the battle camera above.
+    return new THREE.LatheGeometry(profile, 10).translate(0, HOOD_LIFT, 0);
   });
   group.add(new THREE.Mesh(geo, helmetMaterial(bodyColor, 0.8)));
   return group;

@@ -2,6 +2,7 @@ import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobPanic } from './ChargobPanic.js';
 import { ChargobTurn } from './ChargobTurn.js';
+import { ChargobBody } from './ChargobBody.js';
 
 // What moves a beast of the herd. A beast never walks on its own will; every
 // tick its velocity is the sum of
@@ -27,23 +28,40 @@ import { ChargobTurn } from './ChargobTurn.js';
 // stands and fights.
 //
 // The result is stored in beast.herdVx / herdVz (world units per second) and
-// applied by apply() after FacingSystem (ChargobSystem.afterFacing). The beast
-// turns towards its way at beastTurnRate (ChargobTurn), never instantly.
+// applied by apply() after FacingSystem (ChargobSystem.afterFacing).
+//
+// A BEAST NEVER WALKS SIDEWAYS OR BACKWARDS: apply() first turns the beast
+// towards the direction of its velocity (ChargobTurn, rate-limited) and moves
+// it only ALONG ITS FACING. While the facing is still more than walkAlignDeg
+// (default 35) away from the wanted direction the beast turns on the spot.
+//
 // herdResist (enemy push + walk home) is read by ChargobHandlerAI to decide
 // how many handlers a beast needs.
 
 const _buf = [];
+const DEG = Math.PI / 180;
 
-function pushPower(n) {
+// Old diminishing curve: 1, 1.5, 1.75 ... times pushForce. Used by pulls too.
+function basePower(n) {
   if (n <= 0) return 0;
   return CombatConfig.chargob.pushForce * (2 - Math.pow(2, 1 - n));
+}
+
+// Push of a handler LINE of n handlers: the curve above plus the line's own
+// strength (a flat base once at least one handler pushes, plus a share per
+// extra handler). Also what ChargobHandlerAI uses to decide how many handlers
+// a beast needs.
+function pushPower(n) {
+  if (n <= 0) return 0;
+  const c = CombatConfig.chargob;
+  return basePower(n) + (c.linePushBase || 0) + (c.linePushPerHandler || 0) * (n - 1);
 }
 
 export const ChargobForces = {
   pushPower,
 
   pullPower(n) {
-    return CombatConfig.chargob.pullForceMult * pushPower(n);
+    return CombatConfig.chargob.pullForceMult * basePower(n);
   },
 
   // A calm beast in melee stays where it is and fights. Panicked, strayed and
@@ -57,12 +75,48 @@ export const ChargobForces = {
   // Per tick for every beast of `line`.
   update(unit, line, grid) {
     for (let i = 0; i < line.length; i++) ChargobForces._compute(unit, line[i], grid);
+    ChargobForces._carry(line);
+  },
+
+  // Beasts inside the herd get no handler (handlers push from outside only).
+  // They move with the nearest driven beast within chainRadius: same velocity,
+  // so the herd moves as one block. Repeated a few times so it spreads row by
+  // row from the pushed beasts inwards.
+  _carry(line) {
+    const c = CombatConfig.chargob;
+    const r2 = c.chainRadius * c.chainRadius;
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = false;
+      for (let i = 0; i < line.length; i++) {
+        const b = line[i];
+        if (b.herdHandled || !(b.herdNeed || b.beastStray)) continue;
+        if (ChargobForces.fightsHere(b)) continue;
+        let best = null;
+        let bestD = r2;
+        for (let j = 0; j < line.length; j++) {
+          const o = line[j];
+          if (o === b || !o.herdHandled) continue;
+          if (o.herdVx === 0 && o.herdVz === 0) continue;
+          const dx = o.pos.x - b.pos.x;
+          const dz = o.pos.z - b.pos.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bestD) { bestD = d2; best = o; }
+        }
+        if (!best) continue;
+        b.herdVx = best.herdVx;
+        b.herdVz = best.herdVz;
+        b.herdHandled = true;
+        changed = true;
+      }
+      if (!changed) break;
+    }
   },
 
   _compute(unit, b, grid) {
     const c = CombatConfig.chargob;
     const dt = 1 / CombatConfig.tickRateHz;
 
+    b.herdHandled = false;
     if (ChargobForces.fightsHere(b)) {
       b.herdVx = 0;
       b.herdVz = 0;
@@ -113,8 +167,13 @@ export const ChargobForces = {
     b.herdResist = eMag + hMag;
 
     // --- handlers ---
-    const pr2 = c.pushRange * c.pushRange;
-    const pl2 = c.pullRange * c.pullRange;
+    // Handlers stand at least a body length away (ChargobBody.standDistance),
+    // so the ranges grow by the same amount.
+    const bonus = ChargobBody.rangeBonus(c);
+    const pr = c.pushRange + bonus;
+    const pl = c.pullRange + bonus;
+    const pr2 = pr * pr;
+    const pl2 = pl * pl;
     const gdx = b.herdTx - b.pos.x;
     const gdz = b.herdTz - b.pos.z;
     const gl = Math.sqrt(gdx * gdx + gdz * gdz);
@@ -149,10 +208,18 @@ export const ChargobForces = {
       if (!wantsMove || d < 0.01) continue;
       const ux = dx / d;
       const uz = dz / d;
-      if (gl > 0.01 && (ux * gx + uz * gz) < 0.2) continue;
+      if (gl > 0.01 && (ux * gx + uz * gz) < (b.herdMode === 'side' ? -0.2 : 0.2)) continue;
       pushN++;
       pushX += ux;
       pushZ += uz;
+    }
+
+    b.herdHandled = pushN > 0 || pullN > 0;
+
+    // A pulled beast ignores push that opposes the pull direction.
+    if (pullN > 0 && pushN > 0) {
+      const pll = Math.sqrt(pullX * pullX + pullZ * pullZ);
+      if (pll > 1e-6 && (pushX * pullX + pushZ * pullZ) / pll < 0) pushN = 0;
     }
 
     let vx = 0;
@@ -207,16 +274,23 @@ export const ChargobForces = {
       b.herdVz = 0;
       return;
     }
-    const speed = base * Math.min(c.maxDriveFrac, mag);
+    // A beast that is only pushed must not outrun the walking handlers: they
+    // would drop out of pushRange and the push would stutter.
+    const cap = pullN > 0
+      ? c.maxDriveFrac
+      : Math.min(c.maxDriveFrac, typeof c.maxPushDriveFrac === 'number' ? c.maxPushDriveFrac : c.maxDriveFrac);
+    const speed = base * Math.min(cap, mag);
     b.herdVx = vx / mag * speed;
     b.herdVz = vz / mag * speed;
   },
 
-  // After FacingSystem: moves the beasts by their velocity of this tick and
-  // turns them towards their way (rate-limited).
+  // After FacingSystem: turns the beasts towards their way (rate-limited) and
+  // moves them ALONG THEIR FACING by the speed of this tick. A beast that
+  // does not yet look the right way turns on the spot.
   apply(unit) {
     const c = CombatConfig.chargob;
     const dt = 1 / CombatConfig.tickRateHz;
+    const align = (typeof c.walkAlignDeg === 'number' ? c.walkAlignDeg : 35) * DEG;
     const companions = unit.companions;
     for (let i = 0; i < companions.length; i++) {
       const b = companions[i];
@@ -237,12 +311,20 @@ export const ChargobForces = {
         b.disengageGraceTicksLeft = CombatConfig.disengage.graceTicks;
       }
 
-      b.pos.x += vx * dt;
-      b.pos.z += vz * dt;
-      b.movedThisTick = true;
-      b.currentSpeed = Math.sqrt(vx * vx + vz * vz);
-      ChargobTurn.turn(b, Math.atan2(vx, vz), c.beastTurnRate);
+      // Turn first, walk only along the facing.
+      const rest = ChargobTurn.turn(b, Math.atan2(vx, vz), c.beastTurnRate);
       b.beastKeepFacing = b.facing;
+      if (rest > align) {
+        b.currentSpeed = 0;
+        continue;
+      }
+
+      const speed = Math.sqrt(vx * vx + vz * vz) * Math.cos(rest);
+      const step = speed * dt;
+      b.pos.x += Math.sin(b.facing) * step;
+      b.pos.z += Math.cos(b.facing) * step;
+      b.movedThisTick = true;
+      b.currentSpeed = speed;
     }
   }
 };

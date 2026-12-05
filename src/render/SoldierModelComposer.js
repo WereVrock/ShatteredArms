@@ -355,7 +355,8 @@ function attachStaticLegs(body, bodyVariant) {
   // body's per-instance material so the legs HP-tint in lockstep with
   // the torso. `noShadow` matches the individual leg meshes — legs are
   // already excluded from the shadow pass.
-  const staticLegsMesh = new THREE.Mesh(poseGeometries[0], body.userData.baseMaterial);
+  const staticLegsMesh = new THREE.Mesh(poseGeometries[0],
+    body.userData.legMaterial || body.userData.baseMaterial);
   staticLegsMesh.userData.noShadow = true;
 
   // Rig for SoldierInstancer: lets it draw this mesh as thigh/shin parts
@@ -460,7 +461,11 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null) {
         // Goblin war hound (see UnitTypes.goblinHound). Riderless by
         // design — the empty body path above makes the hound model the
         // soldier's entire visual.
-        horseBase = SoldierMeshFactory.createHoundBase();
+        horseBase = SoldierMeshFactory.createHoundBase(color);
+      } else if (unitTypeDef.mountType === 'chargob') {
+        // Chargob beast (see UnitTypes.goblinChargobBeast). Riderless: the
+        // model is the soldier's whole visual. Team colour feeds its bands.
+        horseBase = SoldierMeshFactory.createChargobBeast(color);
       } else if (unitTypeDef.mountType === 'beast') {
         horseBase = SoldierMeshFactory.createBeastMount();
       } else if (isSkeleton) {

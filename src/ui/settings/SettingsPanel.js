@@ -253,7 +253,46 @@ _showGraphics() {
         { value: '1.25', label: '125% (sharper)' }
       ]
     );
+    // "Auto" is not part of the fixed list above: it hands the scale over to
+    // SceneSetup's adaptive controller (see AUTO_SCALE_LEVELS there).
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    autoOpt.textContent = 'Auto (adaptive)';
+    this._renderScaleSelect._select.insertBefore(
+      autoOpt, this._renderScaleSelect._select.firstChild);
+    this._renderScaleSelect.title =
+      'Auto keeps native sharpness and only lowers the resolution while ' +
+      'the frame rate is struggling, then raises it again.';
     this._panel.appendChild(this._renderScaleSelect);
+
+    this._weatherSelect = this._buildSelectRow(
+      'Weather particles',
+      'weatherQuality',
+      [
+        { value: 'full', label: 'Full' },
+        { value: 'low',  label: 'Light' },
+        { value: 'off',  label: 'Off' }
+      ]
+    );
+    this._weatherSelect.title =
+      'Snow, sand, ash, mist and marsh-bug particles. Light uses fewer, ' +
+      'smaller particles; Off removes them. Takes effect immediately.';
+    this._panel.appendChild(this._weatherSelect);
+
+    this._anisoSelect = this._buildSelectRow(
+      'Texture filtering',
+      'textureAnisotropy',
+      [
+        { value: 'max', label: 'Best' },
+        { value: '4',   label: '4x' },
+        { value: '2',   label: '2x' },
+        { value: '1',   label: 'Off' }
+      ]
+    );
+    this._anisoSelect.title =
+      'Sharpness of the ground texture at shallow viewing angles. Lower ' +
+      'values are cheaper on the GPU.';
+    this._panel.appendChild(this._anisoSelect);
 
     this._antialiasToggle = this._buildToggleRow(
       'Anti-aliasing (restart to apply)',
@@ -361,6 +400,20 @@ _showGraphics() {
       'Off: the army bar updates every frame. On: 10 times a second ' +
       '(faster, highlights may lag up to 0.1 s).';
     this._panel.appendChild(this._hudRefreshToggle);
+
+    this._animRateSelect = this._buildSelectRow(
+      'Soldier animation rate',
+      'animationRate',
+      [
+        { value: 'full', label: 'Every frame' },
+        { value: 'auto', label: 'Auto' },
+        { value: 'half', label: 'Every 2nd frame' }
+      ]
+    );
+    this._animRateSelect.title =
+      'How often soldier poses and weapon animations are updated. Auto ' +
+      'drops to every 2nd frame only while the frame rate is low.';
+    this._panel.appendChild(this._animRateSelect);
 
     this._panel.appendChild(this._buildBackRow(
       () => this._showGraphics(),
@@ -612,6 +665,9 @@ _showGameplay() {
     this._shadowRefreshToggle = null;
     this._spearChecksToggle = null;
     this._hudRefreshToggle = null;
+    this._weatherSelect = null;
+    this._anisoSelect = null;
+    this._animRateSelect = null;
     this._musicEnabledToggle = null;
     this._musicVolumeRow = null;
   }
@@ -1280,6 +1336,9 @@ _showGameplay() {
     if (this._moraleBarToggle)  this._moraleBarToggle._checkbox.checked  = s.showMoraleBar !== false;
     if (this._fatigueBarToggle) this._fatigueBarToggle._checkbox.checked = s.showFatigueBar !== false;
     if (this._instancedToggle) this._instancedToggle._checkbox.checked = s.instancedRendering !== false;
+    if (this._weatherSelect) this._weatherSelect._select.value = s.weatherQuality || 'full';
+    if (this._anisoSelect) this._anisoSelect._select.value = String(s.textureAnisotropy || 'max');
+    if (this._animRateSelect) this._animRateSelect._select.value = s.animationRate || 'auto';
     if (this._antialiasToggle) this._antialiasToggle._checkbox.checked = !!s.antialias;
     if (this._shadowRefreshToggle) this._shadowRefreshToggle._checkbox.checked = s.reducedShadowRefresh !== false;
     if (this._spearChecksToggle) this._spearChecksToggle._checkbox.checked = s.reducedSpearChecks !== false;

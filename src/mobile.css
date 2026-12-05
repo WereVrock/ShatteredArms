@@ -1,0 +1,155 @@
+/* Phone and tablet layout. Every rule hangs off html.touch-ui (set by
+   ui/TouchUi.js on touch devices only), so the PC layout is never affected. */
+
+html.touch-ui,
+html.touch-ui body {
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html.touch-ui #renderCanvas { touch-action: none; }
+html.touch-ui button { touch-action: manipulation; }
+
+/* --- menus: scroll instead of clipping ------------------------------- */
+html.touch-ui #mainMenu {
+  overflow: auto;
+  align-items: safe center;
+  justify-content: safe center;
+}
+
+html.touch-ui .menu-panel { box-sizing: border-box; padding-top: 8px; padding-bottom: 8px; }
+
+/* The main menu is positioned with inline !important styles (MainMenu.js),
+   so only properties it leaves alone (zoom, min-width) can override it. */
+@media (max-height: 520px) {
+  html.touch-ui .menu-brand,
+  html.touch-ui .menu-divider { display: none; }
+  html.touch-ui .menu-brand-panel { zoom: 0.65; }
+  html.touch-ui .main-menu-panel .menu-card { padding: 8px 12px; }
+  html.touch-ui .main-menu-panel .menu-card-desc { display: none; }
+  html.touch-ui .menu-title { font-size: 20px; }
+  html.touch-ui .menu-subtitle { margin-bottom: 10px; }
+}
+
+@media (orientation: portrait) and (max-width: 700px) {
+  html.touch-ui .main-menu-panel { min-width: 100%; }
+  html.touch-ui .main-menu-panel::before { content: ''; flex: 0 0 120px; }
+  html.touch-ui .menu-brand-panel { zoom: 0.65; }
+  html.touch-ui .menu-brand,
+  html.touch-ui .menu-divider { display: none; }
+  html.touch-ui .menu-panel[data-dense="true"] .menu-list:not(.horizontal) { grid-template-columns: 1fr; }
+  html.touch-ui .menu-list.horizontal { gap: 8px; }
+}
+
+/* --- campaign: roster sidebar --------------------------------------- */
+@media (orientation: landscape) and (max-height: 520px) {
+  /* Stops above the version badge in the bottom corner. */
+  html.touch-ui .campaign-info {
+    top: 8px;
+    left: 8px;
+    width: 160px;
+    max-height: calc(100vh - 52px);
+    padding: 8px;
+    transform: none;
+  }
+  html.touch-ui #mainMenu:has(.campaign-info) { box-sizing: border-box; padding-left: 178px; }
+}
+
+@media (orientation: portrait) and (max-width: 700px) {
+  /* A strip across the top instead of a column. */
+  html.touch-ui .campaign-info {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-height: 150px;
+    transform: none;
+  }
+  html.touch-ui #mainMenu:has(.campaign-info) { box-sizing: border-box; padding-top: 166px; }
+}
+
+/* --- battle HUD ------------------------------------------------------ */
+/* Compact: the battlefield matters more than big buttons. */
+html.touch-ui #topBar { gap: 4px; }
+html.touch-ui #topBar button { min-height: 32px; min-width: 34px; padding: 2px 8px; font-size: 12px; }
+
+html.touch-ui .cmd-btn { min-width: 36px; min-height: 32px; padding: 3px 6px; justify-content: center; }
+html.touch-ui .cmd-btn svg { width: 18px; height: 18px; }
+
+html.touch-ui .army-bar-tool-btn { min-width: 28px; min-height: 28px; }
+/* A drag on a card reorders it, as on the PC. */
+html.touch-ui .army-card { touch-action: none; }
+
+html.touch-ui #pauseIndicator { top: 80px; }
+
+/* Below the touch toolbar, which it would otherwise sit behind. */
+html.touch-ui .power-balance { top: 77px !important; zoom: 0.6; }
+
+html.touch-ui .fs-toggle {
+  top: 46px;
+  bottom: auto !important;
+  right: auto !important;
+  left: 8px;
+  width: 32px !important;
+  height: 32px !important;
+  /* Below the unit info panel, which it would otherwise cover. */
+  z-index: 25 !important;
+}
+
+.touch-toolbar {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 21;
+  display: flex;
+  gap: 4px;
+}
+
+.touch-toolbar button {
+  width: 38px;
+  height: 32px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #eee;
+  background: rgba(20, 30, 45, 0.82);
+  border: 1px solid #3a4a5e;
+  border-radius: 6px;
+  font-family: system-ui, sans-serif;
+}
+
+.touch-toolbar span { font-size: 13px; line-height: 1.1; }
+.touch-toolbar small { font-size: 8px; letter-spacing: 0.3px; }
+.touch-toolbar button.on { background: #6a3fa0; border-color: #a283d8; }
+
+.touch-rotate-hint { display: none; }
+
+@media (orientation: portrait) and (max-width: 700px) {
+  /* Second row: the top bar already fills a narrow screen. */
+  .touch-toolbar { top: 46px; }
+  html.touch-ui .fs-toggle { top: 84px; }
+  html.touch-ui .power-balance { top: 140px !important; }
+  html.touch-ui #pauseIndicator { top: 130px; }
+
+  html.touch-ui #mainMenu.hidden ~ .touch-rotate-hint {
+    display: block;
+    position: fixed;
+    top: 190px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 12;
+    width: max-content;
+    max-width: 90vw;
+    padding: 5px 12px;
+    color: #f0e8d0;
+    background: rgba(20, 30, 45, 0.8);
+    border-radius: 4px;
+    font: 12px system-ui, sans-serif;
+    pointer-events: none;
+  }
+}

@@ -43,6 +43,24 @@ function regionFor(units) {
   };
 }
 
+// Centres of the two armies, or null with fewer than two teams. Teams are
+// ordered by id so multiplayer peers agree.
+function armyFocusFor(units) {
+  const sums = new Map();
+  for (const u of units) {
+    for (const s of u.soldiers) {
+      if (!s.isAlive()) continue;
+      let t = sums.get(u.teamId);
+      if (!t) sums.set(u.teamId, t = { x: 0, z: 0, n: 0 });
+      t.x += s.pos.x; t.z += s.pos.z; t.n++;
+    }
+  }
+  const teams = [...sums.keys()].sort();
+  if (teams.length < 2) return null;
+  const centre = id => { const t = sums.get(id); return { x: t.x / t.n, z: t.z / t.n }; };
+  return { a: centre(teams[0]), b: centre(teams[1]) };
+}
+
 // Pure sim-side terrain construction (no rendering). Deterministic for a
 // given seed, preset, biome and unit positions, so multiplayer peers that
 // feed in the same inputs get identical terrain.
@@ -68,7 +86,8 @@ export function buildBattleTerrain({ units, seed, preset, biome = 'auto', ruinTy
     maxZ: Math.max(mb.maxZ, region.maxZ)
   };
   const terrain = TerrainGenerator.generate({
-    seed, preset, biome, ruinType, region, bounds
+    seed, preset, biome, ruinType, region, bounds,
+    armyFocus: armyFocusFor(units)
   });
   const _tB = performance.now();
   // Nav grid build is DEFERRED to the first findPath() call. With the 5x

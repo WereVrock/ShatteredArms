@@ -1,6 +1,7 @@
 // ===== SceneSetup.js =====
 import * as THREE from 'three';
 import { GrassField } from './GrassField.js';
+import { HorizonView } from './HorizonView.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { viewRangeFor, clampZoom, zoomStepScale } from './ViewRange.js';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
@@ -23,6 +24,34 @@ const SHADOW_UPDATE_HZ = 30;
 // frame: it re-draws every caster. The interval grows to twice the
 // smoothed frame time, capped here (10 Hz).
 const SHADOW_MAX_INTERVAL_MS = 100;
+
+// Every battle builds a new renderer on the same canvas, so on the same GL
+// context. The pixel-store flags the previous one left behind must be cleared
+// first: three.js creates its empty 3D textures at start-up, and WebGL
+// rejects that upload while FLIP_Y or PREMULTIPLY_ALPHA is still on.
+const contextByCanvas = new WeakMap();
+
+function resetPixelStore(gl) {
+  if (!gl) return;
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+}
+
+// Adaptive resolution ("Auto" in Settings -> Graphics -> Resolution).
+// The scale steps down one level when the smoothed frame time stays above
+// AUTO_SLOW_MS for AUTO_DOWN_AFTER_MS, and steps back up after the frame
+// time has stayed under AUTO_FAST_MS for AUTO_UP_AFTER_MS. A failed upgrade
+// (downgrade shortly after) doubles the wait before the next attempt so the
+// scale does not oscillate. Each change reallocates the drawing buffer, so
+// changes are deliberately rare.
+const AUTO_SCALE_LEVELS = [1, 0.85, 0.72, 0.6, 0.5];
+const AUTO_SLOW_MS = 20;
+const AUTO_FAST_MS = 17.6;
+const AUTO_DOWN_AFTER_MS = 1000;
+const AUTO_UP_AFTER_MS = 5000;
+const AUTO_SETTLE_MS = 1500;
+const AUTO_UP_DELAY_MIN_MS = 15000;
+const AUTO_UP_DELAY_MAX_MS = 120000;
 
 // Shadow map resolution per quality tier, exposed via settings.shadowQuality.
 // Each step down halves texel count on each axis (quarter the area and fill
@@ -103,10 +132,12 @@ export class SceneSetup {
 
     // MSAA can only be chosen when the WebGL context is created, so the
     // Graphics setting takes effect on the next battle start (Restart).
+    resetPixelStore(contextByCanvas.get(canvas));
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: !!(options.settings && options.settings.antialias)
     });
+    contextByCanvas.set(canvas, this.renderer.getContext());
     // Cap the device pixel ratio at 1.5 so a 4K/high-DPR display does not
     // silently quadruple fill cost. applySettings may further scale this
     // by the user's renderScale setting; _appliedPixelRatio tracks the
@@ -177,6 +208,8 @@ export class SceneSetup {
     this._skirtTrees = null;
     this._skirtRocks = null;
     this._skirtPositions = null;
+
+    this.horizon = null;
 
     // Terrain region from the last applyTerrain call. Used by
     // _updateViewRange to anchor fog to the actual generated terrain
@@ -250,7 +283,10 @@ applySettings(settings) {
     // so the backing store is resized while the on-screen size stays put
     // — exactly what a resolution scale should do. Skipped when unchanged
     // so a redundant applySettings call does not churn the context.
-    const scale = parseFloat(settings.renderScale) || 1;
+    this._resolutionAuto = settings.renderScale === 'auto';
+    const scale = this._resolutionAuto
+      ? this._autoScaleValue()
+      : (parseFloat(settings.renderScale) || 1);
     const targetPixelRatio = Math.min(window.devicePixelRatio, 1.5) * scale;
     if (targetPixelRatio !== this._appliedPixelRatio) {
       this.renderer.setPixelRatio(targetPixelRatio);
@@ -299,6 +335,7 @@ applySettings(settings) {
     // records the settings object so the helper can read textureOn on a
     // biome change without a second argument.
     this._lastSettings = settings;
+    this._applyAnisotropy(settings);
     this._refreshGroundMaterial();
   }
 
@@ -404,6 +441,11 @@ applySettings(settings) {
     const ground = new THREE.Mesh(geo, mat);
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
+    // Drawn LAST among opaque objects (default renderOrder is 0). The terrain
+    // surface covers the ground almost everywhere; drawn first, the ground is
+    // fully lit and then overdrawn. Drawn last, the depth test rejects those
+    // fragments before the shader runs. The final image is identical.
+    ground.renderOrder = 1;
     this.scene.add(ground);
     this.ground = ground;
   }
@@ -718,6 +760,15 @@ applySettings(settings) {
       this._terrainRegion = null;
     }
     if (this.grassField) this.grassField.applyTerrain(terrain);
+    // The terrain surface already receives the soldier shadows and covers the
+    // whole shadow frustum, so the base plane underneath never shows a shadow.
+    // Without terrain (menus, tests) the plane keeps receiving them.
+    if (this.ground) this.ground.receiveShadow = !terrain;
+    // With terrain the flat base plane is replaced by the horizon apron and
+    // backdrop (the plane would cut across carved sea beds).
+    if (this.horizon) { this.horizon.dispose(); this.horizon = null; }
+    if (terrain) this.horizon = new HorizonView(this.scene, terrain);
+    if (this.ground) this.ground.visible = !terrain;
     this._updateFieldEdgeHeights(terrain);
     // Skirt is DISABLED. TerrainConfig.region.minHalfExtent was raised so
     // the terrain itself extends 120 units past CombatConfig.mapBounds —
@@ -939,7 +990,13 @@ _createGroundTexture() {
         c.width = spriteSize;
         c.height = spriteSize;
         const cx = c.getContext('2d');
-        cx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
+        const soft = cx.createRadialGradient(
+          MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, 0,
+          MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS);
+        soft.addColorStop(0, `rgba(${rr}, ${gg}, ${bb}, 1)`);
+        soft.addColorStop(0.45, `rgba(${rr}, ${gg}, ${bb}, 0.75)`);
+        soft.addColorStop(1, `rgba(${rr}, ${gg}, ${bb}, 0)`);
+        cx.fillStyle = soft;
         cx.beginPath();
         cx.arc(MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, 0, Math.PI * 2);
         cx.fill();
@@ -972,7 +1029,7 @@ _createGroundTexture() {
     // Mottling pass. Same patch count and radius distribution as before,
     // same alpha, same colour gradient — just sampled through the sprite
     // lookup instead of rebuilt per patch.
-    ctx.globalAlpha = 0.28;
+    ctx.globalAlpha = 0.36;
     const patches = 5500;
     for (let i = 0; i < patches; i++) {
       const x = rng() * SIZE;
@@ -985,34 +1042,30 @@ _createGroundTexture() {
     }
     ctx.globalAlpha = 1;
 
-    // Fine single-pixel speckle so the texture still has texture at close
-    // zoom instead of reading as smooth blobs. Single pixels cannot cross
-    // an edge, so no wraparound is needed here — the pixel is either fully
-    // inside or fully outside.
-    //
-    // Written via ImageData rather than 24,000 fillRect(x, y, 1, 1) calls.
-    // Each fillRect pays full canvas-API overhead for a single pixel; the
-    // compositing here is three multiplies per touched pixel in a tight
-    // loop, and the whole pass collapses to one getImageData/putImageData
-    // round-trip on the full 1024² buffer.
-    const speckles = 24000;
-    const img = ctx.getImageData(0, 0, SIZE, SIZE);
-    const data = img.data;
-    const A = 0.35;
-    const INV = 1 - A;
-    for (let i = 0; i < speckles; i++) {
-      const x = (rng() * SIZE) | 0;
-      const y = (rng() * SIZE) | 0;
-      const v = rng();
-      const rr = 0x2a + v * 0x30;
-      const gg = 0x3a + v * 0x40;
-      const bb = 0x1a + v * 0x20;
-      const idx = (y * SIZE + x) * 4;
-      data[idx]     = data[idx]     * INV + rr * A;
-      data[idx + 1] = data[idx + 1] * INV + gg * A;
-      data[idx + 2] = data[idx + 2] * INV + bb * A;
+    // Short blade strokes so the ground still has a grain at close zoom.
+    // One path per shade; strokes near an edge are repeated on the far side.
+    const BLADE_COLOURS = ['#6f8844', '#566e35', '#34471f', '#283a18'];
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.4;
+    for (const colour of BLADE_COLOURS) {
+      ctx.strokeStyle = colour;
+      ctx.beginPath();
+      for (let i = 0; i < 2600; i++) {
+        const x = rng() * SIZE;
+        const y = rng() * SIZE;
+        const dx = (rng() - 0.5) * 5;
+        const dy = -3 - rng() * 6;
+        for (const ox of edgeOffsets(x, 10)) {
+          for (const oy of edgeOffsets(y, 10)) {
+            ctx.moveTo(x + ox, y + oy);
+            ctx.lineTo(x + ox + dx, y + oy + dy);
+          }
+        }
+      }
+      ctx.stroke();
     }
-    ctx.putImageData(img, 0, 0);
+    ctx.globalAlpha = 1;
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
@@ -1020,7 +1073,7 @@ _createGroundTexture() {
     // 8 tiles across the 600-unit ground plane → each tile is 75 world
     // units. The seam fix means tiling is not visible regardless.
     tex.repeat.set(GROUND_EXTENT / 75, GROUND_EXTENT / 75);
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.anisotropy = this._anisotropyFor(this._lastSettings);
     // Guarded because colorSpace was renamed in three.js r152. Older
     // builds simply leave the texture in the default space, which is fine
     // for a hand-authored colour map.
@@ -1097,6 +1150,10 @@ _updateCameraTransform() {
     else if (this.camera.position.x > camMaxX) this.camera.position.x = camMaxX;
     if (this.camera.position.z < camMinZ) this.camera.position.z = camMinZ;
     else if (this.camera.position.z > camMaxZ) this.camera.position.z = camMaxZ;
+
+    // Never inside a mountain behind the target.
+    const floor = ActiveTerrain.heightAt(this.camera.position.x, this.camera.position.z) + 4;
+    if (this.camera.position.y < floor) this.camera.position.y = floor;
 
     this.camera.lookAt(tx, gy, tz);
 
@@ -1208,8 +1265,10 @@ zoomCamera(amount) {
       }
       const farCornerDist = Math.sqrt(maxD2);
 
-      fog.near = farCornerDist * 0.6 * s;
-      fog.far = farCornerDist * 1.15 * s;
+      // Never past the far plane: the world must melt into the fog before
+      // it is clipped, or the cut shows as a hard edge against the sky.
+      fog.far = Math.min(farCornerDist * 1.15 * s, this.camera.far * 0.97);
+      fog.near = Math.min(farCornerDist * 0.6 * s, fog.far * 0.45);
     }
   }
 
@@ -1217,6 +1276,108 @@ zoomCamera(amount) {
   // throttled refresh in render() then re-renders the shadow map.
   markShadowsStale() {
     this._shadowStale = true;
+  }
+
+  // --- texture filtering -----------------------------------------------------
+
+  // Resolves settings.textureAnisotropy ('max' | '4' | '2' | '1') to a value
+  // the GPU supports. Missing / unknown values mean the maximum (no loss).
+  _anisotropyFor(settings) {
+    const max = this.renderer.capabilities.getMaxAnisotropy();
+    const v = settings ? settings.textureAnisotropy : undefined;
+    const n = (v === undefined || v === 'max') ? max : parseInt(v, 10);
+    return Math.max(1, Math.min(max, n || 1));
+  }
+
+  // Applies a changed anisotropy to the ground texture, which the terrain
+  // surface samples as well. Skipped when unchanged; a change re-uploads the
+  // 1024x1024 canvas once (three.js applies filtering params on upload).
+  _applyAnisotropy(settings) {
+    const tex = this._groundTexture;
+    if (!tex) return;
+    const a = this._anisotropyFor(settings);
+    if (tex.anisotropy === a) return;
+    tex.anisotropy = a;
+    tex.needsUpdate = true;
+  }
+
+  // --- adaptive resolution ---------------------------------------------------
+
+  // Called by main.js at the very start of each frame. Lets render() measure
+  // how much of the frame went into work BEFORE drawing (sim tick, view sync,
+  // UI) as opposed to waiting on the GPU.
+  beginFrame() {
+    this._frameStartMs = performance.now();
+  }
+
+  // True when the frame time is dominated by CPU work done before drawing.
+  // Lowering the resolution cannot help then, so Auto resolution ignores it.
+  _frameIsCpuBound(frameMs) {
+    const work = this._workMsEma;
+    return work !== undefined && work > frameMs * 0.5;
+  }
+
+  _autoScaleValue() {
+    return AUTO_SCALE_LEVELS[this._autoLevel || 0];
+  }
+
+  _applyAutoLevel(level, now) {
+    this._autoLevel = level;
+    this._autoSlowSince = 0;
+    this._autoFastSince = 0;
+    this._autoSettleUntil = now + AUTO_SETTLE_MS;
+    const pr = Math.min(window.devicePixelRatio, 1.5) * AUTO_SCALE_LEVELS[level];
+    if (pr !== this._appliedPixelRatio) {
+      this.renderer.setPixelRatio(pr);
+      this._appliedPixelRatio = pr;
+    }
+  }
+
+  // Called once per render() when the Resolution setting is 'Auto'. Uses the
+  // smoothed frame time render() already tracks.
+  _tickAutoResolution(now) {
+    if (!this._resolutionAuto) {
+      this._autoSlowSince = 0;
+      this._autoFastSince = 0;
+      return;
+    }
+    const ema = this._frameMsEma;
+    if (ema === undefined) return;
+    // Right after a change the buffer reallocation hitch inflates the frame
+    // time; ignore it so one change cannot trigger the next.
+    if (now < (this._autoSettleUntil || 0)) return;
+
+    const level = this._autoLevel || 0;
+    const maxLevel = AUTO_SCALE_LEVELS.length - 1;
+    const cpuBound = this._frameIsCpuBound(ema);
+
+    if (ema > AUTO_SLOW_MS && !cpuBound) {
+      this._autoFastSince = 0;
+      if (!this._autoSlowSince) this._autoSlowSince = now;
+      if (level < maxLevel && now - this._autoSlowSince >= AUTO_DOWN_AFTER_MS) {
+        let upDelay = this._autoUpDelay || AUTO_UP_DELAY_MIN_MS;
+        // Downgrade right after an upgrade: the upgrade was too optimistic.
+        if (this._autoUpgradedAt && now - this._autoUpgradedAt < 10000) {
+          upDelay = Math.min(AUTO_UP_DELAY_MAX_MS, upDelay * 2);
+        }
+        this._autoUpDelay = upDelay;
+        this._autoUpBlockedUntil = now + upDelay;
+        this._applyAutoLevel(level + 1, now);
+      }
+      return;
+    }
+    this._autoSlowSince = 0;
+
+    if (level > 0 && (ema < AUTO_FAST_MS || cpuBound)) {
+      if (!this._autoFastSince) this._autoFastSince = now;
+      if (now - this._autoFastSince >= AUTO_UP_AFTER_MS &&
+          now >= (this._autoUpBlockedUntil || 0)) {
+        this._autoUpgradedAt = now;
+        this._applyAutoLevel(level - 1, now);
+      }
+    } else {
+      this._autoFastSince = 0;
+    }
   }
 
   _handleResize() {
@@ -1269,6 +1430,12 @@ render() {
         : this._frameMsEma + (dt - this._frameMsEma) * 0.1;
     }
     this._lastRenderMs = now;
+    if (this._frameStartMs !== undefined) {
+      const work = Math.min(200, now - this._frameStartMs);
+      this._workMsEma = this._workMsEma === undefined
+        ? work
+        : this._workMsEma + (work - this._workMsEma) * 0.1;
+    }
     const minIntervalMs = Math.min(
       SHADOW_MAX_INTERVAL_MS,
       Math.max(1000 / SHADOW_UPDATE_HZ, (this._frameMsEma || 0) * 2)
@@ -1279,6 +1446,8 @@ render() {
       this._lastShadowUpdateMs = now;
     }
 
+    this._tickAutoResolution(now);
+    if (this.horizon) this.horizon.update(this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 }

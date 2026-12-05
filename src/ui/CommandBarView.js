@@ -81,11 +81,24 @@ const ICON_ORDERLY = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidde
   <rect x="15" y="16" width="4" height="4" fill="currentColor"/>
 </svg>`;
 
-// Run toggle: a running figure. Also used by the crew run button.
-const ICON_RUN = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-  <circle cx="15" cy="4.5" r="2.2" fill="currentColor"/>
-  <path d="M13 8 L9 12 L12 14 L10 20 M13 8 L16 12 L19 11 M12 14 L16 16 L16 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+// Run toggle, showing the current gait as a pair of boots: both flat on the
+// ground when walking, kicked up with speed lines when running.
+const BOOT = 'M0 0 H4.5 V5 L8.5 6.2 Q10 6.8 10 8.5 V9.5 H0 Z';
+function boot(transform) {
+  return `<path d="${BOOT}" transform="${transform}" fill="currentColor"/>`;
+}
+const WALK_FEET = boot('translate(1.5 5)') + boot('translate(12.5 8)')
+  + `<path d="M1 20.5 H23" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`;
+const RUN_FEET = boot('translate(5.5 12.5) rotate(38 4 5)') + boot('translate(13 4) rotate(-28 4 5)')
+  + `<path d="M1.5 4 H10 M3.5 8 H9.5 M1 21.5 H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`;
+// Marks the crew run button, which can sit next to the ordinary one.
+const CREW_MARK = `<rect x="18.5" y="0" width="5" height="4.5" fill="currentColor"/>`;
+
+function gaitIcon(running, crew = false) {
+  return `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  ${running ? RUN_FEET : WALK_FEET}${crew ? CREW_MARK : ''}
 </svg>`;
+}
 
 // Recall hounds: a paw print.
 const ICON_HOUND = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
@@ -306,14 +319,14 @@ export class CommandBarView {
       SettingsStore.set('rushMode', !s.rushMode);
     });
 
-    this._runBtn = this._buildButton('Run: Off', ICON_RUN, () => {
+    this._runBtn = this._buildButton('Run: Off', gaitIcon(false), () => {
       if (this._runBtn.disabled) return;
       this._setRun(!this._runActive);
     });
 
     // Crew run button. Replaces the Run button for crew-served units; hidden
     // unless a crew unit is selected.
-    this._crewBtn = this._buildButton('Leave carrier', ICON_RUN, () => {
+    this._crewBtn = this._buildButton('Leave carrier', gaitIcon(false, true), () => {
       if (this._crewBtn.disabled) return;
       this._setCrewDontWait(!this._crewToggleActive);
     });
@@ -563,6 +576,7 @@ export class CommandBarView {
     this._runBtn.title = active
       ? 'Run: On — units run on move orders. Tires troops faster; spearmen raise their spears.'
       : 'Run: Off — units walk';
+    this._runBtn.innerHTML = gaitIcon(active);
     this._runBtn.classList.toggle('run-on', active);
   }
 
@@ -606,6 +620,7 @@ export class CommandBarView {
     }
     if (toggleActive !== this._lastCrewToggleActive) {
       this._crewBtn.classList.toggle('run-on', toggleActive);
+      this._crewBtn.innerHTML = gaitIcon(toggleActive, true);
       this._crewBtn.title = toggleActive
         ? 'Leave carrier: On — the shooters run ahead, the carriers follow on foot'
         : 'Leave carrier: Off — the whole unit moves at the carriers\' pace';

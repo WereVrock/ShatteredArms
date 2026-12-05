@@ -1,0 +1,71 @@
+// ===== OfficerConfig.js =====
+// Unit officers: captains and lieutenants. Skeleton units have none.
+// Shielded and unshielded variants share their names. Data only.
+//
+// Officers are EXTRA soldiers on top of the unit's size. The roster never
+// counts them: every battle starts with the full set for the unit's upgrade
+// level. Rules: sim/Officers.js, sim/MoraleSystem.js (death shock and
+// shatter), campaign/OfficerOutcome.js (after the battle).
+
+export const OfficerStats = {
+  captain: {
+    label: 'Captain',
+    hpMult: 1.5,
+    damageMult: 1.2,
+    moraleBonus: 20,
+    // One-off morale loss of every soldier in the unit when this officer dies.
+    deathShock: 45
+  },
+  lieutenant: {
+    label: 'Lieutenant',
+    hpMult: 1.3,
+    damageMult: 1.1,
+    moraleBonus: 10,
+    deathShock: 30
+  }
+};
+
+// Officers by upgrade level: not upgraded, x2, x3.
+export const OFFICER_RANKS = [
+  ['lieutenant'],
+  ['captain', 'lieutenant'],
+  ['captain', 'lieutenant', 'lieutenant']
+];
+
+// [captain, first lieutenant, second lieutenant]
+const NAMES = {
+  spearman: ['Aldric', 'Berna', 'Osric'],
+  shortSpearman: ['Corvin', 'Dilan', 'Maren'],
+  swordsman: ['Edric', 'Ferah', 'Willem'],
+  archer: ['Garran', 'Hazel', 'Selin'],
+  horsemen: ['Isolde', 'Kerem', 'Roderic'],
+  goblinSwordsman: ['Snik', 'Rattle', 'Wort'],
+  eliteGoblinSwordsman: ['Grub', 'Vorka', 'Skiv'],
+  goblinSlave: ['Chain', 'Mudge', 'Nettle'],
+  goblinSpearman: ['Nib', 'Gorm', 'Sprat'],
+  eliteGoblinSpearman: ['Skarn', 'Ulga', 'Drizz'],
+  goblinShortSpearman: ['Fizz', 'Brak', 'Yip'],
+  eliteGoblinShortSpearman: ['Zagra', 'Krell', 'Vix'],
+  hobgoblinSwordsman: ['Drogan', 'Mazga', 'Urok'],
+  goblinWarlordRetinue: ['Thuk', 'Ragna', 'Bogrum'],
+  goblinArcher: ['Twig', 'Pox', 'Needle'],
+  eliteGoblinArcher: ['Sirka', 'Nurk', 'Hesk'],
+  goblinMegabowman: ['Boomer', 'Gidge', 'Clank'],
+  goblinHoundHandler: ['Yazga', 'Leash', 'Muzzle'],
+  goblinChargob: ['Goad', 'Hobb', 'Prod'],
+};
+
+// Officer definitions { rank, name } of a unit type at an upgrade level, or
+// an empty list for types without any (companions such as hounds and beasts).
+export function officersFor(typeDef, level = 0) {
+  const id = typeDef && typeDef.id;
+  if (!id) return [];
+  const names = NAMES[id] || NAMES[id.replace(/NoShield$/, '')];
+  if (!names) return [];
+  const ranks = OFFICER_RANKS[Math.max(0, Math.min(OFFICER_RANKS.length - 1, level))];
+  let lieutenants = 0;
+  return ranks.map(rank => ({
+    rank,
+    name: rank === 'captain' ? names[0] : names[1 + lieutenants++]
+  }));
+}

@@ -1,4 +1,6 @@
 // ===== MoraleSystem.js =====
+import { Officers } from './Officers.js';
+import { OfficerStats } from '../config/OfficerConfig.js';
 import { MoraleConfig } from '../config/MoraleConfig.js';
 import { soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
@@ -14,9 +16,10 @@ const SCAN_GATE_HALF_EXTENT = 10;
 // Runs once per sim tick, after combat. Reads each soldier's local situation
 // and updates their morale, entering / leaving 'routing' at the thresholds.
 //
-// Per-soldier (not per-unit) so reactions vary with local situation: a soldier
-// whose unit has taken casualties but who is standing safely behind the line
-// holds, while a soldier on the exposed flank of the same unit breaks.
+// Morale is per soldier, so it varies with the local situation. Who breaks
+// depends on Property.SELFISH_ROUT: with it, each soldier routs and rallies
+// alone; without it (the default), the unit's soldiers do so together, once
+// enough of them have broken or recovered (_resolveGroupRouts).
 //
 // Uses the shared SpatialGrid for the nearby-soldier queries. One query per
 // soldier per tick, cell size 2.0, radius 2 cells ≈ 4 world units.
@@ -60,6 +63,9 @@ export class MoraleSystem {
     // fresh array each time (2000 arrays/tick). The buffer is only read
     // within one _updateSoldier call, so reuse is safe.
     this._nearbyBuf = [];
+
+    // unitId -> soldiers without SELFISH_ROUT, rebuilt every tick.
+    this._groups = new Map();
 
     // Neighbour-scan gate (see ProximityMap.js). `proximity` is injected by
     // BattleSimulation; null keeps the full scan for every soldier.
@@ -142,6 +148,10 @@ export class MoraleSystem {
       for (const s of allSoldiers) s.lastMoraleBreakdown = null;
     }
 
+    this._groups.clear();
+
+    this._resolveOfficerLosses(unitsById);
+
     for (const soldier of allSoldiers) {
       if (!soldier.isAlive()) continue;
 
@@ -178,6 +188,8 @@ export class MoraleSystem {
       this._updateSoldier(soldier, unitsById, aliveByUnit, debugHistoryEnabled, wipedThisTick);
     }
 
+    this._resolveGroupRouts(unitsById, aliveByUnit);
+
     // Auto-shatter: if every living soldier on a team is routing at the
     // same moment, the whole army has broken. All routers become shattered
     // — the battle ends as soon as their escape completes, and they cannot
@@ -186,6 +198,40 @@ export class MoraleSystem {
 
     this._previousAliveByUnit = aliveByUnit;
     this._tick++;
+  }
+
+  // Officers (see Officers.js). A fallen officer costs every soldier of the
+  // unit a large one-off amount of morale. With no officer (and no living
+  // commander) left the unit shatters at once. The first pass only notes who
+  // has already fallen, so a resumed battle does not pay for them again.
+  _resolveOfficerLosses(unitsById) {
+    const first = !this._officersSeen;
+    this._officersSeen = true;
+    for (const unit of unitsById.values()) {
+      if (!unit.officers) continue;
+      let shock = 0;
+      for (const s of unit.officers) {
+        if (s.officerFallSeen || !Officers.hasFallen(s)) continue;
+        s.officerFallSeen = true;
+        if (!first) shock += OfficerStats[s.officer.rank].deathShock;
+      }
+      const leaderless = Officers.report(unit).leaderless;
+      if (!leaderless && shock === 0) continue;
+      let shattered = 0;
+      for (const s of unit.soldiers) {
+        if (!s.isAlive() || s.isThrall || s.unitTypeDef.noMorale === true) continue;
+        s.morale -= shock;
+        if (leaderless && s.state !== 'shattered') {
+          s.morale = Math.min(0, s.morale);
+          this._breakSoldier(s, true);
+          shattered++;
+        }
+      }
+      if (shattered > 0) {
+        AIDebugLog.log('morale', this._tick,
+          `SHATTER-UNIT unit=${unit.id} count=${shattered} reason=no-officers`);
+      }
+    }
   }
 
   // Team-wide pass. For each team: if it has at least one living soldier
@@ -422,6 +468,8 @@ export class MoraleSystem {
     let enemyRoutingNearby = false;
 
     const routRadiusSq = cfg.routCheckRadius * cfg.routCheckRadius;
+    const flankRadiusSq = cfg.flankCheckRadius * cfg.flankCheckRadius;
+    let flankedFound = false;
 
     for (const other of nearby) {
       if (other === soldier) continue;
@@ -454,6 +502,10 @@ export class MoraleSystem {
         }
       } else {
         enemyStrength += other.effectiveMass;
+        if (!flankedFound && dSq <= flankRadiusSq &&
+            this._isFlanked(soldier, other, cfg.flankAngleDeg)) {
+          flankedFound = true;
+        }
         if (dSq < nearestEnemyDistSq) {
           nearestEnemyDistSq = dSq;
           nearestEnemy = other;
@@ -476,26 +528,10 @@ export class MoraleSystem {
       }
     }
 
-    // --- Flanked ---
-    if (nearestEnemy !== null) {
-      const flankRadiusSq = cfg.flankCheckRadius * cfg.flankCheckRadius;
-      let flanked = false;
-      for (const other of nearby) {
-        if (other === soldier) continue;
-        if (!other.isAlive()) continue;
-        if (other.teamId === soldier.teamId) continue;
-        const dx = other.pos.x - soldier.pos.x;
-        const dz = other.pos.z - soldier.pos.z;
-        if (dx * dx + dz * dz > flankRadiusSq) continue;
-        if (this._isFlanked(soldier, other, cfg.flankAngleDeg)) {
-          flanked = true;
-          break;
-        }
-      }
-      if (flanked) {
-        delta -= cfg.flankPenaltyPerTick;
-        b.flanked = -cfg.flankPenaltyPerTick;
-      }
+    // --- Flanked --- (tested inside the neighbour loop above)
+    if (flankedFound) {
+      delta -= cfg.flankPenaltyPerTick;
+      b.flanked = -cfg.flankPenaltyPerTick;
     }
 
     // allyRout propagates a rout to non-routing soldiers. Skipped for
@@ -614,6 +650,15 @@ export class MoraleSystem {
       };
     }
 
+    // Soldiers without SELFISH_ROUT change state as a unit, after everyone's
+    // morale for this tick is known.
+    if (!soldierHasProperty(soldier, Property.SELFISH_ROUT)) {
+      let group = this._groups.get(soldier.unitId);
+      if (!group) this._groups.set(soldier.unitId, group = []);
+      group.push(soldier);
+      return;
+    }
+
     // --- State transitions ---
     //
     // Rally threshold scales with the soldier's RACE ceiling
@@ -645,22 +690,13 @@ export class MoraleSystem {
     // of its men does not reform in the field" reading.
     //
     // See MoraleConfig.rallyThreshold for the absolute base value.
-    const rallyThreshold =
-      cfg.rallyThreshold * (soldier.baseMaxMorale / cfg.maxMorale);
+    const rallyThreshold = this._rallyThresholdFor(soldier);
 
     if (!soldier.isRouting && soldier.morale <= 0) {
       // Devoted bodyguards (champion Retinue tier 2) never break while
-      // their champion still stands AND still fights. The gate is on the
-      // champion ROUTING, not merely being alive: once the Warlord breaks
-      // and runs, the guard's composure breaks with them and they can
-      // rout normally. A dead champion also releases the gate.
-      //
-      // Morale is clamped to a floor of 1 so the soldier does not sit at 0
-      // and re-trigger this check every tick.
-      if (soldier.cannotRoutWhileChampionLives
-          && soldier.championRef
-          && soldier.championRef.isAlive()
-          && !soldier.championRef.isRouting) {
+      // their champion still stands AND still fights.
+      if (this._isHeldByChampion(soldier)) {
+        // Clamped to 1 so the soldier does not sit at 0 and re-trigger.
         soldier.morale = Math.max(1, soldier.morale);
         soldier.justKilled = false;
         return;
@@ -669,45 +705,116 @@ export class MoraleSystem {
       // A fresh rout. Increment the per-battle counter, then decide
       // whether this break is a rout or a shatter.
       soldier.routCountThisBattle = (soldier.routCountThisBattle || 0) + 1;
-
-      let shouldShatter = false;
-      if (soldier.routCountThisBattle === 2) {
-        // Second break: 30% rout, 70% shatter.
-        if (Math.random() >= cfg.shatter.secondRoutRoutChance) {
-          shouldShatter = true;
-        }
-      } else if (soldier.routCountThisBattle >= 3) {
-        // Third-or-later break: always shatter.
-        shouldShatter = true;
-      }
+      let shouldShatter = this._rollRepeatShatter(soldier.routCountThisBattle);
       // Strength-floor check: if the unit is already below the shatter
       // threshold at the moment of breaking, shatter regardless of
       // rout count.
       if (this._shouldShatterForStrength(soldier, unitsById, aliveByUnit)) {
         shouldShatter = true;
       }
-
-      soldier.isRouting = true;
-      this._fastScanOk = false;
-      soldier.targetId = null;
-      soldier.fleeDirection = { x: 0, z: 0 };
+      this._breakSoldier(soldier, shouldShatter);
       if (shouldShatter) {
-        soldier.state = 'shattered';
         AIDebugLog.log('morale', this._tick,
           `SHATTER soldier=${soldier.id} unit=${soldier.unitId} reason=rout#${soldier.routCountThisBattle} morale=${soldier.morale.toFixed(1)}`);
       } else {
-        soldier.state = 'routing';
         AIDebugLog.moraleRout(this._tick, soldier, b);
       }
     } else if (soldier.isRouting &&
                soldier.state !== 'shattered' &&
                soldier.morale >= rallyThreshold) {
       // Rally is only valid for routing (not shattered) soldiers.
-      soldier.isRouting = false;
-      soldier.state = 'idle';
-      soldier.fleeDirection = { x: 0, z: 0 };
+      this._rallySoldier(soldier);
       AIDebugLog.moraleRally(this._tick, soldier, b);
     }
+  }
+
+  // Unit-wide rout, rally and shatter for soldiers without SELFISH_ROUT.
+  _resolveGroupRouts(unitsById, aliveByUnit) {
+    const cfg = MoraleConfig.groupRout;
+    for (const [unitId, members] of this._groups) {
+      let routing = 0;
+      let recovered = 0;
+      let broken = 0;
+      let routCount = 0;
+      for (const s of members) {
+        routCount = Math.max(routCount, s.routCountThisBattle || 0);
+        if (s.isRouting) {
+          routing++;
+          if (s.morale >= this._rallyThresholdFor(s)) recovered++;
+        } else if (s.morale <= 0) {
+          if (this._isHeldByChampion(s)) s.morale = 1;
+          else broken++;
+        }
+      }
+
+      if (routing === 0) {
+        if (broken < members.length * cfg.breakFraction || broken === 0) continue;
+        routCount++;
+        const shatter = this._rollRepeatShatter(routCount) ||
+          this._shouldShatterForStrength(members[0], unitsById, aliveByUnit);
+        for (const s of members) {
+          if (this._isHeldByChampion(s)) continue;
+          s.routCountThisBattle = routCount;
+          s.morale = Math.min(0, s.morale);
+          this._breakSoldier(s, shatter);
+        }
+        AIDebugLog.log('morale', this._tick,
+          `${shatter ? 'SHATTER' : 'ROUT'}-UNIT unit=${unitId} rout#${routCount} broken=${broken}/${members.length}`);
+      } else if (recovered >= routing * cfg.rallyFraction) {
+        for (const s of members) {
+          if (!s.isRouting) continue;
+          const floor = this._rallyThresholdFor(s) * cfg.stragglerMoraleFraction;
+          s.morale = Math.max(s.morale, Math.min(s.maxMorale, floor));
+          this._rallySoldier(s);
+        }
+        AIDebugLog.log('morale', this._tick,
+          `RALLY-UNIT unit=${unitId} recovered=${recovered}/${routing}`);
+      } else if (routing < members.length) {
+        // Anyone still standing in a broken unit (a guard whose champion has
+        // now fled) runs with it. Not a new rout of the unit.
+        for (const s of members) {
+          if (s.isRouting || this._isHeldByChampion(s)) continue;
+          s.routCountThisBattle = routCount;
+          s.morale = Math.min(0, s.morale);
+          this._breakSoldier(s, false);
+        }
+      }
+    }
+  }
+
+  // Rally threshold of a soldier: see the long note in _updateSoldier.
+  _rallyThresholdFor(soldier) {
+    return MoraleConfig.rallyThreshold * (soldier.baseMaxMorale / MoraleConfig.maxMorale);
+  }
+
+  // The gate is on the champion ROUTING, not merely being alive: once the
+  // Warlord breaks and runs, the guard's composure breaks with them. A dead
+  // champion also releases it.
+  _isHeldByChampion(soldier) {
+    return !!(soldier.cannotRoutWhileChampionLives
+      && soldier.championRef
+      && soldier.championRef.isAlive()
+      && !soldier.championRef.isRouting);
+  }
+
+  // Second break: 30% rout, 70% shatter. Third and later: always shatter.
+  _rollRepeatShatter(routCount) {
+    if (routCount === 2) return Math.random() >= MoraleConfig.shatter.secondRoutRoutChance;
+    return routCount >= 3;
+  }
+
+  _breakSoldier(soldier, shatter) {
+    soldier.isRouting = true;
+    this._fastScanOk = false;
+    soldier.targetId = null;
+    soldier.fleeDirection = { x: 0, z: 0 };
+    soldier.state = shatter ? 'shattered' : 'routing';
+  }
+
+  _rallySoldier(soldier) {
+    soldier.isRouting = false;
+    soldier.state = 'idle';
+    soldier.fleeDirection = { x: 0, z: 0 };
   }
 
   // True if the soldier's unit has fallen below the faction strength

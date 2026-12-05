@@ -43,6 +43,8 @@
 
 import { UnitClass } from './UnitClasses.js';
 import { Property } from './Properties.js';
+import { CombatConfig } from './CombatConfig.js';
+import { RunConfig } from './RunConfig.js';
 
 // breakoffRange: world-units distance from the block's live march target
 // (destination point for a move order, enemy unit center for an attack
@@ -226,29 +228,6 @@ const goblinSwordsmanNoShield = withoutShield(
   'Swordsman (No Shield)',
   'bandedHelm'
 );
-
-// Elite goblin swordsman. Same mechanics as the common goblin swordsman
-// — a purely VISUAL variant. bodyVariant 'goblinElite' selects the
-// team-coloured livery body in SoldierModelComposer (currently aliased
-// to the common goblin body, since no distinct elite mesh builder
-// exists in SoldierMeshFactory). The description's "clean kit" refers
-// to that team-colour livery; swapping in a dedicated elite body later
-// is a one-line change in the composer's body-selection branch.
-const eliteGoblinSwordsman = {
-  ...goblinSwordsman,
-  id: 'eliteGoblinSwordsman',
-  displayName: 'Elite Swordsman',
-  bodyVariant: 'goblinElite',
-  // Still under development: kept out of the campaign on both sides.
-  // Absent means available. Custom battles and multiplayer are unaffected.
-  campaignPlayerAvailable: false,
-  campaignAiAvailable: false,
-  // Campaign pools (rewards, initial picks, shop) skip types with this set
-  // to false. Absent means available. Custom battles and multiplayer are
-  // not affected.
-  campaignAvailable: false,
-  description: 'A goblin swordsman in clean kit — team-colour crest and tunic. Visual variant of the common goblin swordsman — same mechanics.'
-};
 
 // Goblin spearman. Same weapon mechanics as the human spearman — the race
 // layer supplies the fragility (hpMultiplier 0.7), swarm size
@@ -467,6 +446,70 @@ const goblinArcher = goblinOf(archer, 'goblinArcher', 'Archer', {
   excludesProperties: [Property.DIRTY_FIGHTING]
 });
 
+// Elite goblins: veterans of the same stock. All of them have normal
+// discipline, +10% damage and HP, and lose EXPENDABLE (their rout spreads
+// panic normally). The race-side numbers go through raceModifiers (see
+// RaceConfig.raceOf), so sim, price, score and UI read the same values.
+const ELITE_MODIFIERS = { damageMult: 1.1, hpMult: 1.1 };
+
+// Extra baseHp that comes out as +10 HP after goblin 0.7 x elite 1.1.
+const ELITE_SPEAR_BASE_HP = 13;
+
+function eliteOf(base, id, displayName, { excludes = [], modifiers = {}, ...overrides } = {}) {
+  return {
+    ...base,
+    id,
+    displayName,
+    discipline: 'normal',
+    bodyVariant: 'goblinElite',
+    raceModifiers: { ...ELITE_MODIFIERS, ...modifiers },
+    excludesProperties: [...(base.excludesProperties || []), Property.EXPENDABLE, ...excludes],
+    ...overrides
+  };
+}
+
+// Elite swordsman: does not tire fast, and runs 10% faster.
+const eliteGoblinSwordsman = eliteOf(goblinSwordsman, 'eliteGoblinSwordsman', 'Elite Swordsman', {
+  excludes: [Property.FAST_TIRING],
+  fatigueDrainMultiplier: 1.0,
+  runSpeedMult: RunConfig.infantryRunMult * 1.1,
+  description: 'Veteran goblin swordsman. Hits and endures better than the rabble, holds formation, runs faster and does not tire early. His rout is not shrugged off by others.'
+});
+
+// Elite spearmen: +10 HP and +10 morale on top of the elite bonus. The long
+// spear gives up dirty fighting (no frontal penalty, no flank bonus either);
+// the short spear keeps it.
+function eliteSpearOf(base, id, displayName, overrides) {
+  return eliteOf(base, id, displayName, {
+    modifiers: { maxMoraleAdd: 0.10 },
+    baseHp: base.baseHp + ELITE_SPEAR_BASE_HP,
+    ...overrides
+  });
+}
+
+const eliteGoblinSpearman = eliteSpearOf(goblinSpearman, 'eliteGoblinSpearman', 'Elite Long Spearman', {
+  excludes: [Property.DIRTY_FIGHTING],
+  description: 'Veteran goblin spearman. Fights straight-up with no frontal penalty, and is tougher and steadier than the rabble.'
+});
+const eliteGoblinShortSpearman = eliteSpearOf(goblinShortSpearman, 'eliteGoblinShortSpearman', 'Elite Short Spearman', {
+  description: 'Veteran goblin short spearman. Fights dirty: stronger on the flank and rear, weaker head-on. Tougher and steadier than the rabble.'
+});
+
+// Elite archer: full human bow range; scatter between the goblin 3.6 and the
+// human 1.8.
+const eliteGoblinArcher = eliteOf(goblinArcher, 'eliteGoblinArcher', 'Elite Archer', {
+  rangedRange: CombatConfig.rangedRange,
+  rangedAccuracy: 2.6,
+  description: 'Veteran goblin archer. Shoots as far as a human, though less accurately, and holds formation.'
+});
+
+const eliteGoblinSwordsmanNoShield = withoutShield(
+  eliteGoblinSwordsman, 'eliteGoblinSwordsmanNoShield', 'Elite Swordsman (No Shield)', 'bandedHelm');
+const eliteGoblinSpearmanNoShield = withoutShield(
+  eliteGoblinSpearman, 'eliteGoblinSpearmanNoShield', 'Elite Long Spearman (No Shield)', 'roundCap');
+const eliteGoblinShortSpearmanNoShield = withoutShield(
+  eliteGoblinShortSpearman, 'eliteGoblinShortSpearmanNoShield', 'Elite Short Spearman (No Shield)', 'bandedHelm');
+
 // Goblin megabowman. A crew-served crossbow: two goblins per weapon, a
 // CARRIER (rendered with the slave body) and a SHOOTER. Only a shooter with
 // a living carrier nearby fires (see CrewPairing, RangedCombatSystem).
@@ -675,7 +718,7 @@ const goblinChargobBeast = {
   fatigueDrainMultiplier: 0.3,
   bodyVariant: 'riderlessBeast',
   mounted: true,
-  mountType: 'beast',
+  mountType: 'chargob',
   runSpeedMult: 1.6,
   noMorale: true,
   chargobBeast: true,
@@ -717,19 +760,25 @@ export const UnitTypes = {
   goblinSwordsman,
   goblinSwordsmanNoShield,
   eliteGoblinSwordsman,
+  eliteGoblinSwordsmanNoShield,
   goblinSlave,
 
   goblinSpearman,
   goblinSpearmanNoShield,
+  eliteGoblinSpearman,
+  eliteGoblinSpearmanNoShield,
 
   goblinShortSpearman,
   goblinShortSpearmanNoShield,
+  eliteGoblinShortSpearman,
+  eliteGoblinShortSpearmanNoShield,
 
   hobgoblinSwordsman,
   goblinWarlordRetinue,
 
   archer,
   goblinArcher,
+  eliteGoblinArcher,
   goblinMegabowman,
   goblinHoundHandler,
   goblinHound,

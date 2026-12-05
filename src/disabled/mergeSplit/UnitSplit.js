@@ -20,7 +20,7 @@
 //     CampaignArmy.placeNew).
 
 import { unmergedSize } from './UnitMerge.js';
-import { HoundRoster } from './HoundRoster.js';
+import { HoundRoster } from '../../campaign/HoundRoster.js';
 
 export const SplitMode = Object.freeze({
   BASE: 'base',

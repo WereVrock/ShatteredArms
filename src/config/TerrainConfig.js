@@ -9,32 +9,35 @@ export const TerrainType = Object.freeze({
   FOREST_FLOOR: 5,
   ROCKY: 6,
   DEEP_WATER: 7,
-  ROAD_STONE: 8        // cobbled road / bridge surface
+  ROAD_STONE: 8,       // cobbled road / bridge surface
+  VOLCANO: 9           // the volcano's steep cone
 });
 
 // Indexed by TerrainType. foot/mounted are WALK-gait speed multipliers.
 // Other gaits derive from them via GAIT_EXPONENT (see below).
 // blocked: impassable cell. grassy: grass tufts may grow here (render only).
 // color/alpha: overlay colour painted over the base ground texture.
+// sink: how deep bodies are drawn into this ground (render only).
 //
 // The two water entries are the LAKE BED colour, not the water: the water
 // itself is a separate transparent mesh (TerrainWaterView) drawn on top.
 export const TerrainTypes = [
   { name: 'grass',         foot: 1.00, mounted: 1.00, blocked: false, grassy: true,  color: [0x3f, 0x55, 0x28], alpha: 0 },
   { name: 'road',          foot: 1.12, mounted: 1.25, blocked: false, grassy: false, color: [0x8a, 0x77, 0x57], alpha: 0.92 },
-  { name: 'mud',           foot: 0.55, mounted: 0.40, blocked: false, grassy: false, color: [0x4e, 0x3b, 0x28], alpha: 0.94 },
-  { name: 'sand',          foot: 0.80, mounted: 0.70, blocked: false, grassy: false, color: [0xb8, 0xa4, 0x70], alpha: 0.92 },
-  { name: 'shallow water', foot: 0.50, mounted: 0.40, blocked: false, grassy: false, color: [0x4a, 0x5c, 0x58], alpha: 0.95 },
-  { name: 'forest floor',  foot: 0.80, mounted: 0.65, blocked: false, grassy: true,  color: [0x2d, 0x40, 0x1e], alpha: 0.80 },
-  { name: 'rocky ground',  foot: 0.70, mounted: 0.55, blocked: false, grassy: false, color: [0x6e, 0x6a, 0x62], alpha: 0.88 },
+  { name: 'mud',           sink: 0.19,  foot: 0.60, mounted: 0.58, blocked: false, grassy: false, color: [0x4e, 0x3b, 0x28], alpha: 0.94 },
+  { name: 'sand',          sink: 0.12,  foot: 0.82, mounted: 0.80, blocked: false, grassy: false, color: [0xb8, 0xa4, 0x70], alpha: 0.92 },
+  { name: 'shallow water', foot: 0.50, mounted: 0.40, blocked: true,  grassy: false, color: [0x4a, 0x5c, 0x58], alpha: 0.95 },
+  { name: 'forest floor',  foot: 0.80, mounted: 0.74, blocked: false, grassy: true,  color: [0x2d, 0x40, 0x1e], alpha: 0.80 },
+  { name: 'rocky ground',  foot: 0.72, mounted: 0.68, blocked: false, grassy: false, color: [0x6e, 0x6a, 0x62], alpha: 0.88 },
   { name: 'deep water',    foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x1f, 0x33, 0x3e], alpha: 0.97 },
-  { name: 'stone road',    foot: 1.15, mounted: 1.30, blocked: false, grassy: false, color: [0x9a, 0x94, 0x88], alpha: 0.95 }
+  { name: 'stone road',    foot: 1.15, mounted: 1.30, blocked: false, grassy: false, color: [0x9a, 0x94, 0x88], alpha: 0.95 },
+  { name: 'volcano',       foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x2c, 0x23, 0x22], alpha: 0.96 }
 ];
 
 // Gait -> exponent applied to the terrain multiplier. A terrain with walk
 // multiplier m gives m^exponent for that gait, so rough ground hurts a
 // runner more than a walker. Add new gaits here.
-export const GAIT_EXPONENT = { walk: 1.0, run: 1.5 };
+export const GAIT_EXPONENT = { walk: 1.0, run: 1.2 };
 
 export const ObstacleKind = Object.freeze({
   TREE: 0, ROCK: 1, WALL: 2,
@@ -110,7 +113,7 @@ export const TerrainConfig = {
   // shiftFormation: true moves a whole unit to the nearest spot where every
   // soldier is free (the old behaviour, which relocated big units up to
   // maxShift away). Off by default: slots and soldiers are placed individually.
-  placement: { margin: 0.15, shiftFormation: false, shiftStep: 3, maxShift: 60, nudgeStep: 0.5, maxNudge: 30 },
+  placement: { margin: 0.15, shiftFormation: false, shiftStep: 3, maxShift: 60, nudgeStep: 0.5, maxNudge: 80 },
 
   // Obstacle bucket size for collision queries.
   obstacleBucketSize: 8,
@@ -125,16 +128,37 @@ export const TerrainConfig = {
     //   factor = exp(-k * (|slope + offset| - offset))
     // slope = rise / run along the direction of travel.
     toblerK: 2.2,
-    toblerKMounted: 3.2,
+    toblerKMounted: 2.4,
     toblerOffset: 0.05,
     // Floor raised from 0.2 to 0.4 so an extreme slope cannot turn
     // a unit into a crawl, but typical hills still differentiate.
-    minSpeedFactor: 0.4,
+    minSpeedFactor: 0.5,
+    // Floor on (ground surface x slope), so mud on a hillside cannot stack
+    // into a crawl (cavalry used to drop to a tenth of their pace).
+    minGroundFactor: 0.48,
     maxSpeedFactor: 1.2,
     // Walking fatigue multiplier while climbing: 1 + slope * factor, capped.
     // Slope 0.3 -> 3.4x. Raise the factor to make hills more exhausting.
     climbFatigueFactor: 8,
     climbFatigueCap: 5
+  },
+
+  // Heat (desert and volcanic biomes). Fatigue drains faster and idle
+  // recovery is slower, except within oasisRadiusMult x radius of a pond.
+  heat: { biomes: ['arid', 'oasis', 'volcanic'], drainMult: 1.7, regenMult: 0.55, oasisRadiusMult: 2.6 },
+
+  // The volcano of volcanic maps. distance: from the middle of the battle
+  // to the peak, off to one flank. blockShare / craterShare of the radius.
+  // See TerrainLavaPass.
+  volcano: {
+    radius: 64, height: 54, distance: [150, 180],
+    blockShare: 0.72, craterShare: 0.17, craterDepth: 9
+  },
+
+  // Impassable rock ridges along the steepest slopes. See TerrainRidgePass.
+  ridge: {
+    minSlope: 0.34, slopePercentile: 0.975, maxRidges: 12, spacing: 38,
+    minLength: 10, maxLength: 30, step: 2.0, fieldExtent: 470, armyClearance: 28
   },
 
   tree: { collisionRadius: 0.32, trunkHeight: 2.2 },

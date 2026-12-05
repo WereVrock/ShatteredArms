@@ -48,6 +48,7 @@ import { BattleResultView } from './ui/BattleResultView.js';
 import { UnitInfoPanel } from './ui/UnitInfoPanel.js';
 import { CheatPanelController } from './cheats/CheatPanelController.js';
 import { isCheatUser } from './cheats/CheatAccess.js';
+import { CheatKeyAction } from './cheats/CheatKeyAction.js';
 import { HelpPanel } from './ui/HelpPanel.js';
 import { FpsCounter } from './ui/FpsCounter.js';
 import { PowerBalanceView } from './ui/PowerBalanceView.js';
@@ -60,12 +61,17 @@ import { HostController } from './net/HostController.js';
 import { GuestController } from './net/GuestController.js';
 import { VersionBadge } from './ui/VersionBadge.js';
 import { FullscreenButton } from './ui/FullscreenButton.js';
+import { TouchUi, TouchToolbar } from './ui/TouchUi.js';
+import { TouchControls } from './input/TouchControls.js';
+import { isTouchDevice } from './input/TouchDevice.js';
 import { TickProfiler } from './sim/TickProfiler.js';
 import { FrameDiagnostics } from './render/FrameDiagnostics.js';
 import { MainMenuBattleView } from './render/MainMenuBattleView.js';
 import { MenuBattleToggle } from './ui/MenuBattleToggle.js';
 import { TerrainSession } from './session/TerrainSession.js';
 import { setupBattleTerrain } from './session/BattleTerrainSetup.js';
+import { singleBiomeIdFor } from './sim/BiomeField.js';
+import { TerrainHoverTip } from './ui/TerrainHoverTip.js';
 import { LoadingScreen } from './ui/LoadingScreen.js';
 import { MusicManager } from './audio/MusicManager.js';
 
@@ -306,6 +312,7 @@ document.addEventListener('contextmenu', (e) => {
 });
 
 UiFontScale.init();
+TouchUi.init();
 
 // Background music. Registers the first-gesture unlocker and starts
 // loading music/manifest.json in the background. No track plays until
@@ -482,6 +489,16 @@ const campaignFlow = new CampaignFlow({
   },
   exitDialog: campaignExitDialog
 });
+
+// A finished campaign battle stays built behind the reward / game-over
+// screens. Going from there to the main menu must reload, or the next battle
+// is built on top of it (two command bars, two simulations).
+let battleBuilt = false;
+const showMainMenu = menu.show.bind(menu);
+menu.show = () => {
+  if (battleBuilt) returnToMainMenu();
+  else showMainMenu();
+};
 
 const customBattleSetup = new CustomBattleSetup(menuElement, {
   onStart: (blueRoster, redRoster, playerTeamId, aiTierByTeamId, biome, ruinType) => {
@@ -803,6 +820,7 @@ function launchCampaignBattle(state) {
 //     zone, hidden from the opponent, until both sides Ready or the timer
 //     expires.
 async function startScenario(scenario, onBattleEnded, mpOptions) {
+  battleBuilt = true;
   MusicManager.play('battle');
   // Show the loading overlay immediately, before any of the synchronous
   // scene + terrain work below runs. It stays up until the render loop
@@ -916,7 +934,9 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   // global appears; leave it false and ordinary play is completely
   // silent. Nothing outside the block reads either the wrappers or the
   // window global, so gating the IIFE on the flag is sufficient.
-  const RENDER_DIAG_ENABLED = false;
+  // Open the game with ?diag appended to the URL to turn the profiler on.
+  // Without the parameter this stays false and play is completely silent.
+  const RENDER_DIAG_ENABLED = new URLSearchParams(window.location.search).has('diag');
   if (RENDER_DIAG_ENABLED) {
     const frameDiag = FrameDiagnostics.attach({
       sceneSetup,
@@ -1406,19 +1426,25 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     mpSeed: mp ? mp.terrainSeed : null,
     snapshotSeed: snapshotTerrain ? snapshotTerrain.seed : null
   });
+  // The 'auto' mosaic only comes from Custom Battle (it sets terrainBiome
+  // itself); every other battle gets one biome picked by the seed. A saved
+  // battle keeps the biome it was fought on (old saves were all 'auto').
+  const terrainBiome = snapshotTerrain
+    ? (snapshotTerrain.biome || 'auto')
+    : (scenario.terrainBiome || singleBiomeIdFor(terrainSeed));
   const battleTerrain = setupBattleTerrain({
     simulation,
     sceneSetup,
     units,
     zones: terrainClearZones,
-    biome: scenario.terrainBiome || 'auto',
+    biome: terrainBiome,
     ruinType: scenario.terrainRuinType || 'random',
     seed: terrainSeed,
     preset: terrainPreset
   });
   const terrainView = battleTerrain.view;
   SnapshotCodec.setTerrainMeta(battleTerrain.terrain
-    ? { seed: terrainSeed, preset: terrainPreset }
+    ? { seed: terrainSeed, preset: terrainPreset, biome: terrainBiome }
     : null);
 
   // Resume-from-snapshot: if the campaign builder attached a mid-battle
@@ -1475,6 +1501,32 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     orderPreviewView,
     deploymentPhase || mpDeploymentPhase
   );
+
+  if (!isTouchDevice()) {
+    new TerrainHoverTip(canvas, (e) => orderDragController._groundPickFromEvent(e));
+  }
+
+  if (isTouchDevice()) {
+    new TouchControls({
+      canvas,
+      sceneSetup,
+      selectionController,
+      orderDragController,
+      toolbar: new TouchToolbar(selectionController),
+      onUnitInfo: (unit) => unitInfoPanel.open(unit),
+      onTouch: () => unitInfoPanel.close()
+    });
+  }
+
+  // Cheat C key action (single-player, "wv" profile). attach() resets the
+  // selection to Nothing, so it can only be armed through the cheat panel.
+  CheatKeyAction.attach({
+    simulation,
+    playerTeamId: scenario.playerTeamId,
+    enabled: () => battleActive && !mp && isCheatUser() && !cheatController.isOpen(),
+    pickGround: (clientX, clientY) =>
+      orderDragController._groundPickFromEvent({ clientX, clientY })
+  });
 
   // --- Multiplayer controllers (networked) ---
   let mpHost = null;
@@ -1812,6 +1864,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     const _tA = _diagLoopTimings ? performance.now() : 0;
 
     fpsCounter.update(now);
+    sceneSetup.beginFrame();
 
     const frameDelta = (now - lastFrameTime) / 1000;
     lastFrameTime = now;

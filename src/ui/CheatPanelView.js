@@ -99,6 +99,17 @@ const STYLE_TEXT = `
   }
   .cheat-btn:hover:not(:disabled) { background: #3a7248; }
   .cheat-btn:disabled { opacity: 0.4; cursor: not-allowed; border-color: #384050; background: #2a2f3a; }
+  .cheat-select {
+    flex: 0 0 auto;
+    max-width: 260px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    font-family: inherit;
+    font-size: 12.5px;
+    background: #2a2f3a;
+    color: #eef2f8;
+    border: 1px solid #4a8a5a;
+  }
   .cheat-footer {
     padding: 10px 20px 14px;
     border-top: 1px solid #2a3544;
@@ -187,7 +198,33 @@ export class CheatPanelView {
     this.root.appendChild(panel);
   }
 
+  // Row with a dropdown. Reports the choice through config.onRun(id, value).
+  _buildSelectRow(item) {
+    const row = el('div', 'cheat-row');
+    const text = el('div', 'cheat-row-text');
+    text.appendChild(el('div', 'cheat-row-label', item.label));
+    text.appendChild(el('div', 'cheat-row-desc', item.description));
+    row.appendChild(text);
+
+    const select = el('select', 'cheat-select');
+    for (const opt of item.options) {
+      const o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      if (opt.value === item.value) o.selected = true;
+      select.appendChild(o);
+    }
+    select.addEventListener('change', () => {
+      if (!this._config) return;
+      const message = this._config.onRun(item.id, select.value);
+      if (this._statusEl) this._statusEl.textContent = message || '';
+    });
+    row.appendChild(select);
+    return row;
+  }
+
   _buildRow(item) {
+    if (item.type === 'select') return this._buildSelectRow(item);
     const row = el('div', 'cheat-row');
     const text = el('div', 'cheat-row-text');
     text.appendChild(el('div', 'cheat-row-label', item.label));

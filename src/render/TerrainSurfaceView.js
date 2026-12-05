@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { TerrainTypes } from '../config/TerrainConfig.js';
 import { BiomeList } from '../config/BiomeConfig.js';
 import { BiomeVisuals, TERRAIN_TYPE_KEY } from '../config/BiomeVisuals.js';
-import { hash2, vnoise } from '../sim/TerrainNoise.js';
+import { vnoise } from '../sim/TerrainNoise.js';
+import {
+  buildDetailTexture, buildSurfaceMaskTexture, buildEmberMaskTexture
+} from './TerrainDetailTextures.js';
 
 // Pixels per terrain cell, per axis, in the colour overlay texture.
 // The INITIAL battle-load build uses this smaller value so the first
@@ -20,38 +23,10 @@ const GROUND_UV_SPAN = 6000;
 // Terrain cells per chunk edge. See the previous version of this file — the
 // chunk grid is what makes frustum culling work on the terrain mesh.
 const CHUNK_CELLS = 48;
-// Detail grain UV multiplier. Terrain uv spans 0..(2000/6000)=0.333, so
-// 2000 here gives ~667 tiles across the 2000-unit buffer extent, ~3 world
-// units per tile. Tunable, purely visual.
-const DETAIL_UV_SCALE = 2000.0;
+// World units covered by one repeat of the detail texture, per pattern.
+const TILE = { grain: 7.0, ripple: 6.5, blotch: 15.0, rock: 9.5, cobble: 3.6 };
 
 function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
-// Small tiling grain texture. Sampled with a high-frequency UV multiply in
-// the merged shader below to give sand / mud / rocky patches the fine
-// within-cell texture the overlay alone cannot provide.
-function buildDetailTexture() {
-  const SIZE = 64;
-  const data = new Uint8Array(SIZE * SIZE * 4);
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      const i = (y * SIZE + x) * 4;
-      const fine = hash2(x, y, 42);
-      const coarse = hash2(x >> 2, y >> 2, 43);
-      const v = Math.min(255, Math.max(0,
-        Math.round((fine * 0.55 + coarse * 0.45) * 255)
-      ));
-      data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
-    }
-  }
-  const tex = new THREE.DataTexture(data, SIZE, SIZE, THREE.RGBAFormat);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return tex;
-}
 
 // The displaced ground: a heightfield mesh over the generated region,
 // split into CHUNK_CELLS×CHUNK_CELLS tiles. Each chunk is ONE mesh with
@@ -92,6 +67,8 @@ export class TerrainSurfaceView {
     this._overlayUniform = null;
 
     const detailTex = buildDetailTexture();
+    const maskTex = buildSurfaceMaskTexture(terrain, ix0, iz0, cx, cz);
+    const emberTex = buildEmberMaskTexture(terrain, ix0, iz0, cx, cz);
 
     // White 1x1 placeholder, used when groundMaterial.map is null. Keeps
     // USE_MAP always on so a texture toggle does NOT trigger a shader
@@ -111,6 +88,10 @@ export class TerrainSurfaceView {
     mergedMat.onBeforeCompile = (shader) => {
       shader.uniforms.overlayMap = { value: this._overlayTex };
       shader.uniforms.detailTex = { value: detailTex };
+      shader.uniforms.maskTex = { value: maskTex };
+      shader.uniforms.emberTex = { value: emberTex };
+      // Beaches read as static noise with the full grain; calm them.
+      shader.uniforms.detailAmp = { value: this.terrain.dominantBiome === 'seaside' ? 0.1 : 0.24 };
       // Stable reference so upgradeOverlayTexture() can replace the
       // sampled texture in place.
       this._overlayUniform = shader.uniforms.overlayMap;
@@ -120,12 +101,12 @@ export class TerrainSurfaceView {
           #include <common>
           attribute vec2 overlayUv;
           varying vec2 vOverlayUv;
-          varying vec2 vDetailUv;
+          varying vec2 vGroundXZ;
         `)
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           vOverlayUv = overlayUv;
-          vDetailUv = uv * ${DETAIL_UV_SCALE.toFixed(1)};
+          vGroundXZ = position.xz;
         `);
 
       shader.fragmentShader = shader.fragmentShader
@@ -133,15 +114,64 @@ export class TerrainSurfaceView {
           #include <common>
           uniform sampler2D overlayMap;
           uniform sampler2D detailTex;
+          uniform sampler2D maskTex;
+          uniform sampler2D emberTex;
+          uniform float detailAmp;
           varying vec2 vOverlayUv;
-          varying vec2 vDetailUv;
+          varying vec2 vGroundXZ;
         `)
         .replace('#include <map_fragment>', `
           #include <map_fragment>
           vec4 ovCol = texture2D(overlayMap, vOverlayUv);
-          float detail = texture2D(detailTex, vDetailUv).r;
-          vec3 ovRgb = ovCol.rgb * (0.82 + detail * 0.36);
+          vec4 surf = texture2D(maskTex, vOverlayUv);
+          float grain = texture2D(detailTex, vGroundXZ / ${TILE.grain.toFixed(1)}).r;
+          float ripple = texture2D(detailTex, vGroundXZ / ${TILE.ripple.toFixed(1)}).g;
+          float blotch = texture2D(detailTex, vGroundXZ / ${TILE.blotch.toFixed(1)}).b;
+          float rock = texture2D(detailTex, vGroundXZ / ${TILE.rock.toFixed(1)}).a;
+          float cobble = texture2D(detailTex, vGroundXZ / ${TILE.cobble.toFixed(1)}).a;
+          vec3 ovRgb = ovCol.rgb * (1.0 + (grain - 0.5) * detailAmp);
+          vec4 emb = texture2D(emberTex, vOverlayUv);
+          float ember = emb.r;
+          // Sand: wind ripples.
+          ovRgb *= 1.0 + surf.g * (ripple - 0.5) * (0.1 + detailAmp);
+          // Mud: dark churned blotches with standing water in the lowest ones.
+          ovRgb *= 1.0 + surf.r * (blotch - 0.5) * 0.7;
+          float wet = surf.r * (1.0 - ember) * smoothstep(0.38, 0.30, blotch);
+          float rim = surf.r * (1.0 - ember) * smoothstep(0.47, 0.38, blotch) * (1.0 - wet);
+          ovRgb *= 1.0 - rim * 0.22;
+          ovRgb = mix(ovRgb, ovRgb * 0.5 + vec3(0.010, 0.014, 0.015) * (0.8 + grain * 0.4), wet * 0.85);
+          // Rocky ground and cobbled roads: stones with joints.
+          ovRgb *= mix(1.0, 0.66 + rock * 0.52, surf.b);
+          ovRgb *= mix(1.0, 0.58 + cobble * 0.62, surf.a);
           diffuseColor.rgb = mix(diffuseColor.rgb, ovRgb, ovCol.a);
+          // Open ground: broad lush and dry patches plus blade-sized grain,
+          // so meadows are never one flat colour.
+          float meadow = clamp(1.0 - surf.r - surf.g - surf.b - surf.a, 0.0, 1.0) * (1.0 - ember);
+          float broad = texture2D(detailTex, vGroundXZ / 83.0).b;
+          float patchy = texture2D(detailTex, vGroundXZ.yx / 31.0 + 0.37).b;
+          float tuft = texture2D(detailTex, vGroundXZ / 2.9).r;
+          diffuseColor.rgb *= 1.0 + meadow * ((broad - 0.5) * 0.42 + (tuft - 0.5) * 0.34);
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(1.30, 1.13, 0.78),
+            meadow * smoothstep(0.52, 0.72, patchy));
+          // Volcanic ground: thin glowing seams between the basalt plates,
+          // wider on the soft (mud) spots.
+          float seamTone = texture2D(detailTex, vGroundXZ / 11.0).a;
+          float seam = smoothstep(0.34, 0.10, seamTone);
+          float hot = smoothstep(0.56, 0.72, texture2D(detailTex, vGroundXZ / 47.0 + 0.19).b);
+          // Heat varies along a seam, so the net never looks stamped on.
+          float heat = smoothstep(0.30, 0.70, texture2D(detailTex, vGroundXZ / 6.1 + 0.53).r);
+          float glow = ember * seam * max(hot, surf.r * 0.85) * (0.2 + 0.8 * heat);
+          diffuseColor.rgb *= 1.0 - glow * 0.6;
+          // Runnels of lava down the volcano, broken into crust and melt.
+          float melt = emb.b * (0.35 + 0.65 * smoothstep(0.35, 0.65,
+            texture2D(detailTex, vGroundXZ / 9.0 + 0.71).r));
+          diffuseColor.rgb *= 1.0 - melt * 0.8;
+        `)
+        .replace('#include <emissivemap_fragment>', `
+          #include <emissivemap_fragment>
+          totalEmissiveRadiance += vec3(1.0, 0.23, 0.025) * glow * (0.55 + grain * 0.9);
+          totalEmissiveRadiance += vec3(1.0, 0.30, 0.03) * melt * (0.8 + grain * 0.7);
+          totalEmissiveRadiance += vec3(0.30, 0.055, 0.008) * emb.g * emb.g * (0.6 + grain * 0.6);
         `);
     };
 
@@ -153,7 +183,8 @@ export class TerrainSurfaceView {
       }
     };
 
-    this._disposables.push(mergedMat, this._overlayTex, detailTex, this._placeholderTex);
+    this._disposables.push(mergedMat, this._overlayTex, detailTex, maskTex, emberTex,
+      this._placeholderTex);
 
     for (let jz = 0; jz < cz; jz += CHUNK_CELLS) {
       const nz = Math.min(CHUNK_CELLS, cz - jz);
@@ -236,7 +267,18 @@ export class TerrainSurfaceView {
   // fast TEX_SCALE used at load time; upgradeOverlayTexture() passes the
   // higher TARGET_TEX_SCALE.
   _buildOverlayTexture(texScale = TEX_SCALE) {
+    const steps = this._overlaySteps(texScale);
+    let r = steps.next();
+    while (!r.done) r = steps.next();
+    return r.value;
+  }
+
+  // The same build as a generator that yields every few rows, so the
+  // upgrade can be spread over many frames. Returns the texture.
+  *_overlaySteps(texScale) {
     const t = this.terrain;
+    // Beach sand reads as static noise with the normal grain; calm it.
+    const grain = t.dominantBiome === 'seaside' ? 0.3 : 1;
     const W = this._cx * texScale;
     const H = this._cz * texScale;
     const data = new Uint8Array(W * H * 4);
@@ -249,18 +291,20 @@ export class TerrainSurfaceView {
     const tintA = new Uint8Array(cellCount);
 
     for (let iz = 0; iz < t.rows; iz++) {
+      if ((iz & 31) === 31) yield;
       for (let ix = 0; ix < t.cols; ix++) {
         const idx = iz * t.cols + ix;
         const type = t.types[idx];
         const def = TerrainTypes[type];
-        if (def.alpha === 0) continue;
-
-        let color = def.color;
-        let alpha = def.alpha;
         const biomeId = t.biomeGrid ? BiomeList[t.biomeGrid[idx]].id : null;
         const override = biomeId && BiomeVisuals[biomeId] &&
           BiomeVisuals[biomeId].ground &&
           BiomeVisuals[biomeId].ground[TERRAIN_TYPE_KEY[type]];
+        // Plain grass is see-through unless the biome repaints it.
+        if (def.alpha === 0 && !override) continue;
+
+        let color = def.color;
+        let alpha = def.alpha;
         if (override) {
           if (override.color) color = override.color;
           else if (Array.isArray(override)) color = override;
@@ -288,51 +332,76 @@ export class TerrainSurfaceView {
       }
     }
 
-    // Precompute jitter + shade at 1/4 resolution; reuse per 2x2 block.
-    // The jitter/shade fields are smooth noise, and one cell maps to
-    // texScale pixels, so sampling at 2-pixel blocks is visually
-    // identical while cutting the noise work 4x. The per-pixel grain
-    // hash stays per-pixel — that IS the fine texture.
+    // Border warp and large-scale shade are smooth noise, so one sample per
+    // 2x2 pixel block is enough (and cuts the noise work 4x).
     const JIT_BLOCK = 2;
     const jitW = Math.ceil(W / JIT_BLOCK);
     const jitH = Math.ceil(H / JIT_BLOCK);
-    const jitterX = new Float32Array(jitW * jitH);
-    const jitterZ = new Float32Array(jitW * jitH);
+    const warpX = new Float32Array(jitW * jitH);
+    const warpZ = new Float32Array(jitW * jitH);
     const shadeField = new Float32Array(jitW * jitH);
     for (let jy = 0; jy < jitH; jy++) {
+      if ((jy & 31) === 31) yield;
       for (let jx = 0; jx < jitW; jx++) {
-        const u = this._ix0 + (jx * JIT_BLOCK + 0.5) / texScale;
-        const v = this._iz0 + (jy * JIT_BLOCK + 0.5) / texScale;
+        const u = this._ix0 + (jx * JIT_BLOCK + 1) / texScale;
+        const v = this._iz0 + (jy * JIT_BLOCK + 1) / texScale;
         const off = jy * jitW + jx;
-        jitterX[off] = (vnoise(u * 0.9 + 13.1, v * 0.9, 7) - 0.5) * 1.4;
-        jitterZ[off] = (vnoise(u * 0.9, v * 0.9 + 71.7, 11) - 0.5) * 1.4;
-        shadeField[off] = 0.88 + vnoise(u * 3.1, v * 3.1, 3) * 0.24;
+        warpX[off] = (vnoise(u * 0.34 + 13.1, v * 0.34, 7) - 0.5) * 1.7 +
+          (vnoise(u * 0.9, v * 0.9 + 5.3, 8) - 0.5) * 0.45;
+        warpZ[off] = (vnoise(u * 0.34, v * 0.34 + 71.7, 11) - 0.5) * 1.7 +
+          (vnoise(u * 0.9 + 9.7, v * 0.9, 12) - 0.5) * 0.45;
+        shadeField[off] = 1 + ((vnoise(u * 0.13, v * 0.13, 3) - 0.5) * 0.2 +
+          (vnoise(u * 0.55, v * 0.55, 4) - 0.5) * 0.09) * grain;
       }
     }
 
+    // Each pixel blends the four cells around its (warped) position, so
+    // borders between ground types are soft curves rather than speckle.
+    const lastX = t.cols - 1;
+    const lastZ = t.rows - 1;
     for (let pz = 0; pz < H; pz++) {
-      const jy = pz >> 1;
-      const v = this._iz0 + (pz + 0.5) / texScale;
-      const jitterRow = jy * jitW;
+      if ((pz & 31) === 31) yield;
+      const jitterRow = (pz >> 1) * jitW;
+      const v = this._iz0 + (pz + 0.5) / texScale - 0.5;
       for (let px = 0; px < W; px++) {
-        const jx = px >> 1;
-        const jOff = jitterRow + jx;
-        const u = this._ix0 + (px + 0.5) / texScale;
-        const cx = clamp(Math.floor(u + jitterX[jOff]), 0, t.cols - 1);
-        const cz = clamp(Math.floor(v + jitterZ[jOff]), 0, t.rows - 1);
-        const cellIdx = cz * t.cols + cx;
+        const jOff = jitterRow + (px >> 1);
+        const u = this._ix0 + (px + 0.5) / texScale - 0.5;
+        const sx = u + warpX[jOff];
+        const sz = v + warpZ[jOff];
+        const fx0 = Math.floor(sx);
+        const fz0 = Math.floor(sz);
+        const x0 = clamp(fx0, 0, lastX);
+        const x1 = clamp(fx0 + 1, 0, lastX);
+        const row0 = clamp(fz0, 0, lastZ) * t.cols;
+        const row1 = clamp(fz0 + 1, 0, lastZ) * t.cols;
+        const c00 = row0 + x0, c10 = row0 + x1, c01 = row1 + x0, c11 = row1 + x1;
+        const a00 = tintA[c00], a10 = tintA[c10], a01 = tintA[c01], a11 = tintA[c11];
 
         const idx = (pz * W + px) * 4;
-        if (tintA[cellIdx] === 0) {
+        if ((a00 | a10 | a01 | a11) === 0) {
           data[idx] = grass[0]; data[idx + 1] = grass[1]; data[idx + 2] = grass[2]; data[idx + 3] = 0;
           continue;
         }
 
-        const shade = shadeField[jOff] + (hash2(px, pz, 5) - 0.5) * 0.08;
-        data[idx]     = Math.min(255, tintR[cellIdx] * shade);
-        data[idx + 1] = Math.min(255, tintG[cellIdx] * shade);
-        data[idx + 2] = Math.min(255, tintB[cellIdx] * shade);
-        data[idx + 3] = tintA[cellIdx];
+        let tx = sx - fx0;
+        let tz = sz - fz0;
+        tx = tx * tx * (3 - 2 * tx);
+        tz = tz * tz * (3 - 2 * tz);
+        // Colours weighted by alpha, so bare grass does not darken edges.
+        const w00 = a00 * (1 - tx) * (1 - tz);
+        const w10 = a10 * tx * (1 - tz);
+        const w01 = a01 * (1 - tx) * tz;
+        const w11 = a11 * tx * tz;
+        const sum = w00 + w10 + w01 + w11;
+        if (sum <= 0) {
+          data[idx] = grass[0]; data[idx + 1] = grass[1]; data[idx + 2] = grass[2]; data[idx + 3] = 0;
+          continue;
+        }
+        const k = shadeField[jOff] / sum;
+        data[idx]     = Math.min(255, (tintR[c00] * w00 + tintR[c10] * w10 + tintR[c01] * w01 + tintR[c11] * w11) * k);
+        data[idx + 1] = Math.min(255, (tintG[c00] * w00 + tintG[c10] * w10 + tintG[c01] * w01 + tintG[c11] * w11) * k);
+        data[idx + 2] = Math.min(255, (tintB[c00] * w00 + tintB[c10] * w10 + tintB[c01] * w01 + tintB[c11] * w11) * k);
+        data[idx + 3] = sum;
       }
     }
 
@@ -340,6 +409,7 @@ export class TerrainSurfaceView {
     tex.magFilter = THREE.LinearFilter;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.generateMipmaps = true;
+    tex.anisotropy = 4;
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     if (THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
@@ -353,11 +423,13 @@ export class TerrainSurfaceView {
   // render has shipped. Safe to call at any time: no-op when the shader
   // has not compiled yet, or when targetScale is not higher than the
   // current scale (never downgrades).
-  upgradeOverlayTexture(targetScale = TARGET_TEX_SCALE) {
+  // `run(steps)` drives the build generator and resolves with its result.
+  async upgradeOverlayTexture(targetScale, run) {
     if (!this._overlayUniform) return;   // shader not compiled yet
     if (targetScale <= this._currentTexScale) return;
 
-    const newTex = this._buildOverlayTexture(targetScale);
+    const newTex = await run(this._overlaySteps(targetScale));
+    if (this._meshes.length === 0) { newTex.dispose(); return; } // disposed
     const oldTex = this._overlayTex;
 
     this._overlayUniform.value = newTex;

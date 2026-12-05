@@ -15,14 +15,19 @@
 //      CrewPairing.canFire requires crewReady, so nothing fires while a
 //      shooter is still walking, and nothing walks while the pair fires.
 //   5. When the shooter has no target / the target leaves the range / a move
-//      order arrives (shooter no longer 'ranged'), the pair is released and
-//      goes back to following the formation.
+//      order arrives (shooter no longer 'ranged'), the pair is released,
+//      stands up (UNDEPLOY_TICKS, still not walking) and goes back to
+//      following the formation.
+// A pair keeps its firing spot while the aim stays within REAIM_ANGLE, so
+// retargeting between neighbouring enemies does not make it shuffle.
 //
 // Fields written on soldiers:
 //   carrier.crewPlanted            true while the carrier is deployed
 //   shooter.crewFireActive         true while the shooter has a firing spot
 //   shooter.crewFireSpotX / Z      the spot (world coordinates)
 //   shooter.crewReady              shooter stands on its spot
+//   shooter.crewAimAngle           direction the current spot was built from
+//   both.crewUndeployTicks         ticks left standing up after a release
 //
 // Runs from MovementSystem.update, after TargetingSystem has set the states.
 // Module-level scratch only; update() is not re-entrant.
@@ -40,6 +45,9 @@ const SPOT_EXIT = 0.45;
 // A shooter farther from its spot than this is not part of a working pair
 // (carrier lagging behind in "don't wait" mode): the pair does not deploy.
 const MAX_SETUP_DISTANCE = 8.0;
+const REAIM_ANGLE = 0.7; // radians
+// About as long as the view needs to raise a kneeling carrier.
+const UNDEPLOY_TICKS = 5;
 
 const NO_FIRE_STATES = new Set(['engaged', 'staggered', 'knockedDown', 'routing', 'shattered']);
 
@@ -70,23 +78,25 @@ function fireTarget(sh, byId, unitsById) {
   const dz = target.pos.z - sh.pos.z;
   const dist = Math.sqrt(dx * dx + dz * dz);
   if (dist < CombatConfig.rangedMinRange) return null;
-  if (dist > getRangedRange(sh.unitTypeDef)) return null;
+  const slack = sh.crewFireActive ? (CombatConfig.crew?.shooterRangeSlack ?? 0) : 0;
+  if (dist > getRangedRange(sh.unitTypeDef) + slack) return null;
   return target;
 }
 
 // Spot behind the carrier on the carrier -> target line, into _spot.
-function computeSpot(carrier, target) {
-  let dx = target.pos.x - carrier.pos.x;
-  let dz = target.pos.z - carrier.pos.z;
-  let len = Math.sqrt(dx * dx + dz * dz);
-  if (len < 1e-3) {
-    dx = Math.sin(carrier.facing);
-    dz = Math.cos(carrier.facing);
-    len = 1;
+function computeSpot(carrier, shooter, target) {
+  const dx = target.pos.x - carrier.pos.x;
+  const dz = target.pos.z - carrier.pos.z;
+  let angle = dx * dx + dz * dz < 1e-6 ? carrier.facing : Math.atan2(dx, dz);
+  const held = shooter.crewAimAngle;
+  if (shooter.crewFireActive === true && held !== undefined) {
+    const off = Math.atan2(Math.sin(angle - held), Math.cos(angle - held));
+    if (Math.abs(off) < REAIM_ANGLE) angle = held;
   }
+  shooter.crewAimAngle = angle;
   const gap = CombatConfig.crew?.pairGap ?? 0.7;
-  _spot.x = carrier.pos.x - (dx / len) * gap;
-  _spot.z = carrier.pos.z - (dz / len) * gap;
+  _spot.x = carrier.pos.x - Math.sin(angle) * gap;
+  _spot.z = carrier.pos.z - Math.cos(angle) * gap;
 }
 
 export const CrewFireControl = {
@@ -111,7 +121,7 @@ export const CrewFireControl = {
       const target = fireTarget(sh, byId, unitsById);
       if (!target) { clearShooter(sh); continue; }
 
-      computeSpot(carrier, target);
+      computeSpot(carrier, sh, target);
       const dx = _spot.x - sh.pos.x;
       const dz = _spot.z - sh.pos.z;
       const dist = Math.sqrt(dx * dx + dz * dz);
@@ -125,6 +135,8 @@ export const CrewFireControl = {
       // Carrier mirrors the shooter: same target, 'ranged' state (so its
       // cooldown ticks and the view draws), planted.
       carrier.crewPlanted = true;
+      carrier.crewUndeployTicks = 0;
+      sh.crewUndeployTicks = 0;
       carrier.state = 'ranged';
       carrier.targetId = sh.targetId;
       _touched.add(carrier.id);
@@ -133,7 +145,13 @@ export const CrewFireControl = {
     // Carriers that no shooter claimed this tick are released.
     for (let i = 0; i < allSoldiers.length; i++) {
       const s = allSoldiers[i];
-      if (s.crewPlanted === true && !_touched.has(s.id)) s.crewPlanted = false;
+      if (s.crewUndeployTicks > 0) s.crewUndeployTicks--;
+      if (s.crewPlanted === true && !_touched.has(s.id)) {
+        s.crewPlanted = false;
+        s.crewUndeployTicks = UNDEPLOY_TICKS;
+        const sh = s.crewPartnerId !== null ? byId.get(s.crewPartnerId) : null;
+        if (sh) sh.crewUndeployTicks = UNDEPLOY_TICKS;
+      }
     }
   }
 };

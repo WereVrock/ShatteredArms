@@ -52,7 +52,7 @@ const STORAGE_KEY = 'battle.settings.v1';
 const PRESETS = Object.freeze({
   ultraLow: {
     shadowQuality: 'none',
-    renderScale: '0.5',
+    renderScale: 'auto',
     groundTexture: false,
     grass: false,
     fieldEdge: false,
@@ -64,12 +64,14 @@ const PRESETS = Object.freeze({
     disableAnimations: true,
     antialias: false,
     soldierShadowRange: '40',
+    weatherQuality: 'off',
+    textureAnisotropy: '1',
     lodDistanceScale: '0.5',
     cullDistantObstacles: true
   },
   low: {
     shadowQuality: 'none',
-    renderScale: '0.5',
+    renderScale: 'auto',
     groundTexture: false,
     grass: false,
     fieldEdge: false,
@@ -81,12 +83,16 @@ const PRESETS = Object.freeze({
     disableAnimations: false,
     antialias: false,
     soldierShadowRange: '60',
+    weatherQuality: 'low',
+    textureAnisotropy: '2',
     lodDistanceScale: '0.7',
     cullDistantObstacles: true
   },
   medium: {
     shadowQuality: 'medium',
-    renderScale: '1',
+    weatherQuality: 'full',
+    textureAnisotropy: 'max',
+    renderScale: 'auto',
     groundTexture: true,
     grass: true,
     fieldEdge: true,
@@ -106,6 +112,8 @@ const PRESETS = Object.freeze({
   },
   max: {
     shadowQuality: 'high',
+    weatherQuality: 'full',
+    textureAnisotropy: 'max',
     renderScale: '1.25',
     groundTexture: true,
     grass: true,
@@ -142,7 +150,11 @@ const DEFAULTS = Object.freeze({
   // sharper edges on high-end hardware. Stored as a string to match the
   // <select> element's value type directly. Parsed with parseFloat at the
   // consumer (SceneSetup.applySettings).
-  renderScale: '1',
+  renderScale: 'auto',
+  // How often near soldiers run their full per-frame sync (pose, tint,
+  // weapon animation): 'full' = every frame, 'half' = every second frame,
+  // 'auto' = half only while the frame rate is low. Read by BattleRenderer.
+  animationRate: 'auto',
   groundTexture: true,
   grass: true,
   fieldEdge: true,
@@ -155,6 +167,14 @@ const DEFAULTS = Object.freeze({
   // turn it off since the fragment shader is a real fill-rate cost on
   // weak GPUs.
   waterEffects: true,
+  // Ambient weather particles (snow, sand, ash, mist, marsh bugs):
+  // 'full' = authored look, 'low' = fewer and smaller particles,
+  // 'off' = none. Read live by BattleRenderer.
+  weatherQuality: 'full',
+  // Anisotropic filtering of the ground texture (which the terrain surface
+  // also samples): 'max' = best, '4' | '2' | '1' = cheaper. Only visible at
+  // grazing angles. Read by SceneSetup.
+  textureAnisotropy: 'max',
   // When true, a right-click double-click commits its move order with
   // directMarch — soldiers walk straight to their new formation slots
   // instead of the block assembling en route. Read by

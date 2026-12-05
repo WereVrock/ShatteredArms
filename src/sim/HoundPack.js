@@ -34,6 +34,8 @@ export const HoundPack = {
 
     unit.companions.length = 0;
     for (const handler of unit.soldiers) {
+      // Officers lead; they keep no hounds of their own.
+      if (handler.officer) continue;
       for (let k = 0; k < cfg.perHandler; k++) {
         const hound = new Soldier({
           unitId: unit.id,
@@ -110,8 +112,9 @@ export const HoundPack = {
     const cfg = unit.soldiers[0]?.unitTypeDef.hounds;
     if (!cfg || !counts) return;
     const keep = new Map();
-    for (let i = 0; i < unit.soldiers.length; i++) {
-      keep.set(unit.soldiers[i].id, Math.max(0, Math.min(cfg.perHandler, counts[i] ?? cfg.perHandler)));
+    const handlers = unit.soldiers.filter(s => !s.officer);
+    for (let i = 0; i < handlers.length; i++) {
+      keep.set(handlers[i].id, Math.max(0, Math.min(cfg.perHandler, counts[i] ?? cfg.perHandler)));
     }
     unit.companions = unit.companions.filter(
       h => h.houndIndex < (keep.get(h.houndOwnerId) ?? cfg.perHandler)
@@ -147,7 +150,7 @@ export const HoundPack = {
     }
     const out = [];
     for (const handler of unit.soldiers) {
-      if (handler.state === 'dead') continue;
+      if (handler.officer || handler.state === 'dead') continue;
       out.push(HoundPack.regenerate(
         Math.min(cfg.perHandler, perOwner.get(handler.id) || 0), cfg.perHandler));
     }

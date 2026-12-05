@@ -13,6 +13,7 @@
 
 import { BATTLE_CHEATS } from './BattleCheats.js';
 import { RUN_CHEATS, RunCheats } from './RunCheats.js';
+import { CheatKeyAction, CHEAT_KEY_ACTION_ID } from './CheatKeyAction.js';
 import { CheatPanelView } from '../ui/CheatPanelView.js';
 import { CampaignState } from '../campaign/CampaignState.js';
 
@@ -35,7 +36,7 @@ export class CheatPanelController {
     this._voidScoring();
     this.view.show({
       getModel: () => this._buildModel(),
-      onRun: (id) => this._run(id),
+      onRun: (id, value) => this._run(id, value),
       onClose: () => {
         const cb = this._ctx ? this._ctx.onClose : null;
         this._ctx = null;
@@ -59,6 +60,7 @@ export class CheatPanelController {
         ? 'Cheat panel opened: this campaign run no longer scores.'
         : 'Not a campaign battle: there is no campaign score to void.',
       sections: [
+        CheatKeyAction.buildSection(),
         {
           title: 'Battle',
           items: BATTLE_CHEATS.map(c => ({
@@ -80,10 +82,12 @@ export class CheatPanelController {
     };
   }
 
-  _run(id) {
+  _run(id, value) {
     const ctx = this._ctx;
     if (!ctx) return '';
     try {
+      if (id === CHEAT_KEY_ACTION_ID) return CheatKeyAction.setAction(value);
+
       const battleCheat = BATTLE_CHEATS.find(c => c.id === id);
       if (battleCheat) return battleCheat.run(ctx.simulation, ctx.playerTeamId);
 

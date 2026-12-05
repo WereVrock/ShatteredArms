@@ -1,415 +1,353 @@
 // ===== src/render/mesh/HoundBuilder.js =====
-// ===== src/render/mesh/HoundBuilder.js =====
-// Goblin war hound: a low, gaunt quadruped with a wedge skull, red
-// glowing eyes, upper canines, and a row of bone spikes down the spine.
-// Used as a riderless mount for the goblinHound unit type.
+// Goblin war hound: a low, gaunt, hunched quadruped with a wedge skull, red
+// glowing eyes, canines and a drooping whip tail. Used as a riderless mount
+// for the goblinHound unit type (mountType: 'hound', bodyVariant
+// 'riderlessBeast'), so the whole visual lives in this builder.
 //
-// WHY A "MOUNT" AND NOT A "BODY"
-// The goblinHound is a companion creature (see UnitTypes.goblinHound) —
-// it is driven by HoundSystem, has no rider, no weapon, and no issued
-// gear. The composer already has a "riderless mount" path
-// (bodyVariant === 'riderlessBeast') that skips the body mesh and the
-// weapon entirely, and hands the whole visual weight to whatever
-// `mountType` builder the UnitType declares. Giving hounds their own
-// `mountType: 'hound'` therefore costs almost nothing: the hound model
-// slots into the existing path, gets the existing leg-pivot trot cycle
-// from SoldierView._applyHorseWalkCycle, and needs no changes to the
-// composer's body-handling or weapon-handling.
+// SHAPE
+// Rump, torso, neck and head are ONE smooth lofted surface (HoundShape).
+// Thigh masses, jaw, ears, tail and legs are smooth ellipsoids and tapered
+// tubes whose roots are buried in that surface, so nothing floats. Ribs,
+// countershading and the chest patch are vertex colour; flank welts lie in the
+// hide. The old bone
+// spikes were removed by request and stay removed.
 //
-// SIZE
-// At MOUNT_SCALE 1.4 the hound reads as a war-hound-sized creature:
-// roughly 1.5 world units nose-to-tail and ~0.55 world units tall at
-// the head. That is bigger than the live soldier's lower leg but
-// clearly shorter than a full-sized beast mount, matching the sim's
-// collisionRadius 0.35 and mass 0.25 (a heavy dog, not a warhorse).
+// LOD: all four tiers are the same shape at falling resolution.
+//   1 detailed, 2 medium, 3 simple (no small parts), 4 ultra (legs baked in).
 //
-// SILHOUETTE — what makes it "creepy" rather than "cute"
-//   - Hunched stance: chest Y is above haunch Y, and the neck arcs
-//     forward-and-up into the skull, so the head is carried LOW. Reads
-//     as predatory focus, not a relaxed pet.
-//   - Wedge skull with a heavy brow overhang. The brow casts a shadow
-//     across the eye sockets at any sun angle — the sockets never
-//     render flat-on.
-//   - Red glowing eyes (MeshBasicMaterial) inside near-black sockets.
-//     At battle zoom this is a red dot the camera almost doesn't
-//     register — but on close inspection it's a bright crimson eye.
-//   - Bone spikes down the spine: five cones of decreasing height from
-//     mid-back toward the tail. Same "not a farm animal" language the
-//     beast mount's ridge uses, sized for a dog's topline.
-//   - Prominent upper canines and lower fangs, mouth band visible
-//     between snout and jaw. The teeth sit IN FRONT of the mouth dark
-//     band (at the snout front), so even a closed-mouth frame reads
-//     as a snarl.
-//   - Laid-back pointed ears (a dog's warning cue).
-//   - Thin, drooping whip tail. A curled-over-the-back tail would read
-//     as a friendly retriever; a drooped tail reads as threat.
+// INDIVIDUALITY. A look is rolled from the soldier id (see rollHoundLook): one
+// of 4 coats, one feature (plain, pale chest scar patch, torn left ear, flank
+// scar) and an eye colour (red / orange / sick yellow). Geometry is cached per
+// (tier, coat, feature). Team gear (collar, armour, war paint, emblems) comes
+// from HoundWarKit.
 //
-// INTERFACE CONTRACT (must match HorseBuilder.createHorseBase and
-// BeastMountBuilder.createBeastMount):
-//   group.userData.horseLegs = { fl, fr, bl, br }  — leg pivots
-//   group.userData.riderMountHeight = <world Y for the rider's seat>
+// INTERFACE CONTRACT (same as HorseBuilder / BeastMountBuilder):
+//   group.userData.horseLegs = { fl, fr, bl, br }  — leg pivots (tiers 1-3)
+//   group.userData.riderMountHeight = 0.30 (unused: hounds are riderless)
 //   group.scale = 1.4
-//
-// `riderMountHeight` is provided even though the hound is riderless —
-// the composer sets `rider.position.y = horseBase.userData.riderMountHeight`
-// and a null value would leave a standing rider at Y=0, which is wrong
-// for any future case where a hound is (unusually) mounted. 0.30 is
-// the hound's shoulder height, which is the natural seat for a
-// hypothetical tiny rider.
-//
-// Geometries and materials are cached (see MeshCache.js) — every hound
-// in the game shares them.
+// Leg geometry is authored pivot-relative (paw bottom at Y = -0.24), pivots at
+// Y = 0.24 so the paws touch the ground.
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
-import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { mergeGeometries, mergeColoredGeometries, paint, partMatrix } from './MeshMerge.js';
+import { scaledMatrix, mountRng, weightedIndex } from './MountParts.js';
+import { densify, ringAt, REAR_APEX, NOSE_APEX, THIGHS, HOUND_SURFACE } from './HoundShape.js';
+import { surfaceAt } from './BeastWarPaint.js';
+import { addHoundKit } from './HoundWarKit.js';
 
 const MOUNT_SCALE = 1.4;
-
-// Seat height for a hypothetical rider. Not consumed by the current
-// hound units (they are riderless), but declared so the composer's
-// `rider.position.y = horseBase.userData.riderMountHeight ?? 0` path
-// lands the rider sensibly if a future type ever mounts one.
 const RIDER_MOUNT_HEIGHT = 0.30;
-
-// CapsuleGeometry is present in recent three.js builds. Detecting once
-// keeps the cached-geometry key stable across the session, same
-// convention BeastMountBuilder and HorseBuilder use.
-const HAS_CAPSULE = !!THREE.CapsuleGeometry;
-
-// --- body layout (unscaled local units) ---------------------------------
-//
-// Every dimension below is authored assuming MOUNT_SCALE 1.4 will be
-// applied to the whole group at the end. At 1.4 the numbers above give
-// the war-hound footprint described in the file header.
-
-const CHEST_Y = 0.26;       // barrel centre; top at 0.36
-const CHEST_Z = 0.06;
-const CHEST_RADIUS = 0.10;  // half-width of the chest
-const CHEST_CYL_LEN = 0.20; // cylindrical section of the chest capsule
-
-const HAUNCH_Y = 0.24;      // slight downturn from chest — subtle hunch
-const HAUNCH_Z = -0.16;
-const HAUNCH_RADIUS = 0.09;
-const HAUNCH_CYL_LEN = 0.14;
-
-// --- neck / head --------------------------------------------------------
-//
-// The neck is a tapered cylinder arcing forward-and-up from the chest
-// front. NECK_TILT is the pitch applied around X: 0.9 rad ≈ 51° tips
-// the top of the neck toward +Z (forward) and slightly up, matching a
-// hunting dog's forward gaze.
-
-const NECK_Y = 0.34;
-const NECK_Z = 0.26;
-const NECK_TILT_RAD = 0.9;
-const NECK_LEN = 0.20;
-
-const SKULL_Y = 0.40;
-const SKULL_Z = 0.40;
-const SKULL_W = 0.15;
-const SKULL_H = 0.12;
-const SKULL_D = 0.16;
-
-// Heavy brow ridge overhanging the eyes. Tilted slightly forward so its
-// front edge is LOWER than its back — the defensive-overhang read the
-// beast mount's brow uses, scaled down for a dog's skull.
-const BROW_Y = SKULL_Y + 0.04;
-const BROW_Z = SKULL_Z - 0.02;
-const BROW_W = SKULL_W + 0.01;
-const BROW_H = 0.04;
-const BROW_D = 0.06;
-
-// Snout: narrower and lower than the skull, protruding forward and
-// tipped slightly down. The narrowness is what carries the "wedge"
-// read — a box of the same width as the skull would read as a pig.
-const SNOUT_Y = SKULL_Y - 0.04;
-const SNOUT_Z = SKULL_Z + 0.12;
-const SNOUT_W = 0.09;
-const SNOUT_H = 0.09;
-const SNOUT_D = 0.14;
-
-// Lower jaw: hangs BELOW the snout with a visible gap. The gap is
-// filled by a dark mouth band (see dark mesh below) so the closed mouth
-// reads as a predator's jaw line rather than as two boxes with a
-// hole between them.
-const JAW_Y = SNOUT_Y - 0.06;
-const JAW_Z = SNOUT_Z;
-const JAW_W = 0.07;
-const JAW_H = 0.04;
-const JAW_D = 0.12;
-
-// --- tail ---------------------------------------------------------------
-//
-// Thin whip tail, drooping back-and-down from the haunch. TAIL_TILT is
-// the pitch that maps the cylinder's +Y end to a down-and-back world
-// direction: Rx(-2.0) takes (0,1,0) to (0, -0.416, -0.909), which is
-// "mostly back, slightly down". The thick end (rBottom) is the part
-// that emerges from the haunch; the thin end (rTop) is the tip.
-
-const TAIL_Y = 0.18;
-const TAIL_Z = -0.42;
-const TAIL_TILT_RAD = -2.0;
-const TAIL_LEN = 0.24;
-const TAIL_RADIUS_TOP = 0.010;    // tip
-const TAIL_RADIUS_BOT = 0.040;    // root
-
-// --- ears ---------------------------------------------------------------
-//
-// Small pointed cones laid back along the skull — the aggressive/threat
-// pose. Ears at the top corners of the skull, swept back and slightly
-// outward. A perked-up ear pose would read as "alert pet"; laid back
-// reads as "warning" or "attack".
-
-const EAR_RADIUS = 0.025;
-const EAR_LENGTH = 0.07;
-const EAR_X = 0.055;
-const EAR_Y = SKULL_Y + 0.05;
-const EAR_Z = SKULL_Z - 0.02;
-const EAR_TILT_X = -0.5;   // pitched back
-const EAR_TILT_Z = 0.3;    // splayed outward (mirrored on each side)
-
-// --- legs (thin, four-pivot) --------------------------------------------
-//
-// LEG_TOP_Y = LEG_LENGTH means the leg mesh's bottom lands exactly on
-// the ground plane when the mount is unscaled. Thin legs + a low body
-// give the hound its lean, predatory proportions. The pivots are
-// exposed under the same `horseLegs` key every mount uses, so the
-// shared trot-cycle code drives them without any hound-specific
-// branch.
-
 const LEG_TOP_Y = 0.24;
-const LEG_LENGTH = 0.24;
-const LEG_RADIUS_TOP = 0.024;
-const LEG_RADIUS_BOT = 0.018;
+const LEG_X = 0.072;
+const LEG_Z_FRONT = 0.122;
+const LEG_Z_BACK = -0.188;
 
 // --- palette ------------------------------------------------------------
-//
-// Dark blood red flesh — clearly red at battle zoom without being
-// cartoon-bright, and reads as menacing against any biome's ground
-// palette. Distinct from the beast mount's olive-brown (0x4a4a2a) and
-// from every human/goblin body: a hound on the field reads as its own
-// creature, not as a recoloured goblin.
-//
-// Bone (teeth) is the same near-white as the beast's tusks/horns so
-// the two "monstrous creature" models share a material family. Eye is
-// a saturated red used only on the tiny eye spheres.
-
-const FLESH_COLOR = 0x4a1010;
-const DARK_COLOR  = 0x080606;
+const DARK_COLOR  = 0x0c0808;
 const BONE_COLOR  = 0xd8d0b0;
-const EYE_COLOR   = 0xff2020;
+const CLAW_COLOR  = 0xb8ad88;
+const SCAR_COLOR  = 0xb89888;   // pale scar tissue (chest patch, flank scar)
 
-// ========================================================================
+// Coats. top/side/belly: countershaded body. rib: rib shading. jaw: lower jaw.
+// bristle: topline tufts. paw: lower legs and paws.
+export const HOUND_COATS = [
+  { name: 'blood', weight: 40, top: 0x350a0a, side: 0x4a1010, belly: 0x6e2a22, rib: 0x6a241e, jaw: 0x5a1c18, bristle: 0x1a0606, paw: 0x1c0808 },
+  { name: 'ember', weight: 20, top: 0x1a0606, side: 0x2a0c0a, belly: 0x4a1c18, rib: 0x461a14, jaw: 0x3a1210, bristle: 0x0c0404, paw: 0x0e0404 },
+  { name: 'rust',  weight: 20, top: 0x4a2410, side: 0x62301a, belly: 0x8a5236, rib: 0x86482e, jaw: 0x6a3a26, bristle: 0x2a1408, paw: 0x2a1408 },
+  { name: 'ashen', weight: 20, top: 0x40302c, side: 0x58443e, belly: 0x7e6a60, rib: 0x766258, jaw: 0x6a554c, bristle: 0x241a18, paw: 0x241a18 }
+];
+export const HOUND_EYES = [0xff2020, 0xff7a18, 0xc8e030];
 
-export function createHoundBase() {
-  const group = new THREE.Group();
+// feature: 0 plain, 1 chest scar patch, 2 torn left ear, 3 flank scar.
+export function rollHoundLook(seed) {
+  const r = mountRng(seed, 3);
+  const coat = weightedIndex(r, HOUND_COATS.map((c) => c.weight));
+  const feature = weightedIndex(r, [40, 20, 20, 20]);
+  const eye = weightedIndex(r, [60, 25, 15]);
+  return { coat, feature, eye };
+}
 
-  const fleshMat = cachedMaterial('hound.fleshMat', () =>
-    new THREE.MeshLambertMaterial({ color: FLESH_COLOR }));
-  const darkMat = cachedMaterial('hound.darkMat', () =>
-    new THREE.MeshLambertMaterial({ color: DARK_COLOR }));
-  const boneMat = cachedMaterial('hound.boneMat', () =>
-    new THREE.MeshLambertMaterial({ color: BONE_COLOR }));
-  // Eyes: MeshBasicMaterial so they render at full brightness regardless
-  // of sun/hemi contribution — a red dot that reads as a faint glow even
-  // in the darkest biome. No transparency, no depthWrite trickery: the
-  // eye spheres are small enough that the opaque-pass cost is zero.
-  const eyeMat = cachedMaterial('hound.eyeMat', () =>
-    new THREE.MeshBasicMaterial({ color: EYE_COLOR }));
+const DETAIL = {
+  1: { sub: 3, radial: 18, sw: 10, sh: 8, tube: 12, round: 8, legRound: 7, small: true, eyes: true },
+  2: { sub: 2, radial: 11, sw: 7, sh: 5, tube: 7, round: 6, legRound: 5, small: true, eyes: true },
+  3: { sub: 1, radial: 8, sw: 6, sh: 4, tube: 5, round: 4, legRound: 4, small: false, eyes: true },
+  4: { sub: 1, radial: 5, sw: 4, sh: 3, tube: 3, round: 3, legRound: 3, small: false, eyes: false }
+};
 
-  // --- flesh: chest + haunch + neck + skull + brow + snout + jaw + tail + ears
-  const bodyGeo = cachedGeometry(
-    `hound.bodyGeo.${HAS_CAPSULE ? 'cap' : 'cyl'}`,
-    () => {
-      const chestGeo = HAS_CAPSULE
-        ? new THREE.CapsuleGeometry(CHEST_RADIUS, CHEST_CYL_LEN, 4, 8)
-        : new THREE.CylinderGeometry(CHEST_RADIUS, CHEST_RADIUS, CHEST_CYL_LEN + CHEST_RADIUS * 2, 8);
-      const haunchGeo = HAS_CAPSULE
-        ? new THREE.CapsuleGeometry(HAUNCH_RADIUS, HAUNCH_CYL_LEN, 4, 8)
-        : new THREE.CylinderGeometry(HAUNCH_RADIUS, HAUNCH_RADIUS, HAUNCH_CYL_LEN + HAUNCH_RADIUS * 2, 8);
+const smooth = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
-      return mergeGeometries([
-        // Chest (barrel front) — laid along Z, so rotate 90° on X.
-        { geometry: chestGeo,
-          matrix: partMatrix(0, CHEST_Y, CHEST_Z, Math.PI / 2, 0, 0) },
-        // Haunch (rear) — same rotation, sits lower and further back.
-        { geometry: haunchGeo,
-          matrix: partMatrix(0, HAUNCH_Y, HAUNCH_Z, Math.PI / 2, 0, 0) },
-        // Neck — tapered cylinder tilted forward-up.
-        { geometry: new THREE.CylinderGeometry(0.06, 0.10, NECK_LEN, 6),
-          matrix: partMatrix(0, NECK_Y, NECK_Z, NECK_TILT_RAD, 0, 0) },
-        // Skull — wedge box.
-        { geometry: new THREE.BoxGeometry(SKULL_W, SKULL_H, SKULL_D),
-          matrix: partMatrix(0, SKULL_Y, SKULL_Z) },
-        // Brow — heavy overhang above the eyes.
-        { geometry: new THREE.BoxGeometry(BROW_W, BROW_H, BROW_D),
-          matrix: partMatrix(0, BROW_Y, BROW_Z, 0.15, 0, 0) },
-        // Snout — narrower than the skull, protruding forward and down.
-        { geometry: new THREE.BoxGeometry(SNOUT_W, SNOUT_H, SNOUT_D),
-          matrix: partMatrix(0, SNOUT_Y, SNOUT_Z, -0.15, 0, 0) },
-        // Lower jaw — hangs below the snout with a visible gap.
-        { geometry: new THREE.BoxGeometry(JAW_W, JAW_H, JAW_D),
-          matrix: partMatrix(0, JAW_Y, JAW_Z, 0.10, 0, 0) },
-        // Tail — thin whip, drooping back-and-down.
-        { geometry: new THREE.CylinderGeometry(
-            TAIL_RADIUS_TOP, TAIL_RADIUS_BOT, TAIL_LEN, 5),
-          matrix: partMatrix(0, TAIL_Y, TAIL_Z, TAIL_TILT_RAD, 0, 0) },
-        // Left ear (mirrored on the right below) — laid back, splayed out.
-        { geometry: new THREE.ConeGeometry(EAR_RADIUS, EAR_LENGTH, 4),
-          matrix: partMatrix(-EAR_X, EAR_Y, EAR_Z, EAR_TILT_X, 0, -EAR_TILT_Z) },
-        // Right ear.
-        { geometry: new THREE.ConeGeometry(EAR_RADIUS, EAR_LENGTH, 4),
-          matrix: partMatrix(EAR_X, EAR_Y, EAR_Z, EAR_TILT_X, 0, EAR_TILT_Z) }
-      ]);
+// Coat colour of a hide point. `up` is the vertical part of its normal.
+function coatColor(H, feature) {
+  const top = new THREE.Color(H.top), side = new THREE.Color(H.side), belly = new THREE.Color(H.belly);
+  const rib = new THREE.Color(H.rib), scar = new THREE.Color(SCAR_COLOR), dark = new THREE.Color(DARK_COLOR);
+  return (x, y, z, up, out) => {
+    out.copy(side);
+    if (up >= 0) out.lerp(top, smooth(0, 0.9, up));
+    else out.lerp(belly, smooth(0, 0.75, -up));
+    // Soft mottling.
+    out.multiplyScalar(0.93 + 0.07 * (Math.sin(x * 71 + z * 43) + Math.sin(y * 57 - z * 29)));
+    // Ribs: slanted soft bands on the flank.
+    const flank = smooth(0.055, 0.075, Math.abs(x)) * smooth(-0.03, 0.0, z) * smooth(0.15, 0.12, z)
+      * smooth(0.31, 0.28, y);
+    out.lerp(rib, flank * smooth(0.2, 0.9, Math.sin((z + y * 0.35) * 150)));
+    // Dark mask over the eyes and down the muzzle.
+    out.lerp(dark, 0.45 * smooth(0.40, 0.47, z) * smooth(0.1, 0.7, up));
+    if (feature === 1) {
+      const d = ((x / 0.06) ** 2) + (((y - 0.22) / 0.06) ** 2) + (((z - 0.21) / 0.05) ** 2);
+      out.lerp(scar, 0.85 * smooth(1.3, 0.6, d));
     }
-  );
-  group.add(new THREE.Mesh(bodyGeo, fleshMat));
+  };
+}
 
-  // --- bone: spine spikes + teeth -------------------------------------
-  //
-  // The spine ridge and teeth are the two "menacing" reads that survive
-  // to silhouette distance. Both bone-coloured, both rigidly attached,
-  // merged into one mesh so they cost one draw call in total.
-  const boneGeo = cachedGeometry('hound.boneGeo', () => {
-    const entries = [];
+function colorGeometry(geo, matrix, colorFn) {
+  if (matrix) geo.applyMatrix4(matrix);
+  geo.deleteAttribute('uv');
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const col = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    colorFn(pos.getX(i), pos.getY(i), pos.getZ(i), nor.getY(i), c);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return { geometry: geo };
+}
 
-    // Note: the previous build carried a row of five bone spikes down
-    // the spine. They were removed by request — the red flesh plus the
-    // teeth alone now carry the "creepy war hound" read, and the spikes
-    // were dominating the topline silhouette.
-
-    // Upper canines: two prominent fangs per side pointing down from
-    // the snout, plus a smaller inner pair. The big pair carries the
-    // "sabre-tooth hint" read; the small pair keeps the mouth line
-    // visually busy so it never resolves as a clean two-fang cartoon.
-    for (const side of [-1, 1]) {
-      // Big outer canine.
-      entries.push({
-        geometry: new THREE.ConeGeometry(0.012, 0.05, 4),
-        matrix: partMatrix(
-          side * 0.030,
-          SNOUT_Y - 0.06,
-          SNOUT_Z + 0.05,
-          Math.PI, 0, 0
-        )
-      });
-      // Small inner canine.
-      entries.push({
-        geometry: new THREE.ConeGeometry(0.008, 0.03, 4),
-        matrix: partMatrix(
-          side * 0.015,
-          SNOUT_Y - 0.06,
-          SNOUT_Z + 0.06,
-          Math.PI, 0, 0
-        )
-      });
-    }
-
-    // Lower fangs: one per side, pointing up from the lower jaw so the
-    // teeth interlock when the mouth is closed. Same trick real canines
-    // use — the teeth cross the mouth gap rather than meeting in a
-    // straight line, which reads as a "closed predator mouth" rather
-    // than a hinge.
-    for (const side of [-1, 1]) {
-      entries.push({
-        geometry: new THREE.ConeGeometry(0.010, 0.04, 4),
-        matrix: partMatrix(
-          side * 0.020,
-          JAW_Y + 0.04,
-          JAW_Z + 0.05,
-          0, 0, 0
-        )
-      });
-    }
-
-    return mergeGeometries(entries);
-  });
-  group.add(new THREE.Mesh(boneGeo, boneMat));
-
-  // --- dark: eye sockets + mouth band + nose tip ----------------------
-  //
-  // Eye sockets are the deepest-read "this is a monster" surface on the
-  // hound. They sit just BEHIND the brow ridge (BROW_Z 0.38 vs socket
-  // 0.475), so the brow physically occludes the upper part of each
-  // socket from most camera angles — the classic "eyes in shadow"
-  // predator read. The red glow spheres (below) sit inside these
-  // sockets and poke through the front face, giving the eye itself.
-  const darkGeo = cachedGeometry('hound.darkGeo', () =>
-    mergeGeometries([
-      // Left eye socket.
-      { geometry: new THREE.BoxGeometry(0.03, 0.025, 0.02),
-        matrix: partMatrix(-0.05, SKULL_Y + 0.02, SKULL_Z + 0.075) },
-      // Right eye socket.
-      { geometry: new THREE.BoxGeometry(0.03, 0.025, 0.02),
-        matrix: partMatrix(0.05, SKULL_Y + 0.02, SKULL_Z + 0.075) },
-      // Mouth band: fills the gap between snout underside and jaw top,
-      // so the profile reads as a closed predator's mouth rather than
-      // two boxes with air between them.
-      { geometry: new THREE.BoxGeometry(SNOUT_W - 0.015, 0.015, SNOUT_D - 0.01),
-        matrix: partMatrix(0, 0.33, SNOUT_Z) },
-      // Nose tip: a small dark block at the front of the snout.
-      { geometry: new THREE.BoxGeometry(0.04, 0.03, 0.03),
-        matrix: partMatrix(0, SNOUT_Y + 0.005, SNOUT_Z + 0.075) }
-    ])
-  );
-  group.add(new THREE.Mesh(darkGeo, darkMat));
-
-  // --- glowing red eyes -----------------------------------------------
-  //
-  // Two tiny spheres sitting INSIDE the dark sockets, poking just past
-  // the socket's front face. At battle zoom they read as two red dots;
-  // at close range they read as eyes. Deliberately small — a larger
-  // eye would look cartoonish and lose the "something watching from
-  // inside a skull" read.
-  const eyeGeo = cachedGeometry('hound.eyeGeo', () =>
-    mergeGeometries([
-      { geometry: new THREE.SphereGeometry(0.012, 4, 3),
-        matrix: partMatrix(-0.05, SKULL_Y + 0.02, SKULL_Z + 0.08) },
-      { geometry: new THREE.SphereGeometry(0.012, 4, 3),
-        matrix: partMatrix(0.05, SKULL_Y + 0.02, SKULL_Z + 0.08) }
-    ])
-  );
-  group.add(new THREE.Mesh(eyeGeo, eyeMat));
-
-  // --- four legs, each on a pivot (trot-cycle contract) --------------
-  //
-  // Front pivots under the chest, rear under the haunch. X spread is
-  // narrower than the horse's (a hound's gait is a straight-line trot,
-  // not a splay); Z positions sit just inside the barrel ends so the
-  // legs emerge from the body rather than from thin air.
-  //
-  // Same `horseLegs` key the beast and horse use — SoldierView's
-  // _applyHorseWalkCycle drives all three without a per-mount branch.
-  const legGeo = cachedGeometry('hound.legGeo', () =>
-    new THREE.CylinderGeometry(LEG_RADIUS_TOP, LEG_RADIUS_BOT, LEG_LENGTH, 5));
-
-  const horseLegs = {};
-  for (const lx of [-0.075, 0.075]) {
-    for (const lz of [-0.16, 0.12]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(lx, LEG_TOP_Y, lz);
-
-      const leg = new THREE.Mesh(legGeo, fleshMat);
-      leg.position.y = -LEG_LENGTH / 2;
-      pivot.add(leg);
-      group.add(pivot);
-
-      // End-first keying ('fl','fr','bl','br') so the view reads
-      // legs.fl / legs.fr / legs.bl / legs.br naturally. Reversing this
-      // order silently breaks the trot cycle — _horseLegs stays truthy
-      // but every read is undefined.
-      const end = lz > 0 ? 'f' : 'b';
-      const side = lx < 0 ? 'l' : 'r';
-      horseLegs[end + side] = pivot;
+// Smooth-normal skin over the body rings, closed at rump and nose.
+function loft(d, colorFn) {
+  const rings = densify(d.sub);
+  const R = rings.length, N = d.radial;
+  const pos = [], idx = [];
+  for (const [z, cy, rx, ry] of rings) {
+    for (let j = 0; j < N; j++) {
+      const a = (j / N) * Math.PI * 2;
+      pos.push(rx * Math.sin(a), cy + ry * Math.cos(a), z);
     }
   }
-  group.userData.horseLegs = horseLegs;
+  for (let i = 0; i < R - 1; i++) {
+    for (let j = 0; j < N; j++) {
+      const j2 = (j + 1) % N;
+      const a = i * N + j, b = i * N + j2, c = a + N, e = b + N;
+      idx.push(a, c, b, b, c, e);
+    }
+  }
+  const back = pos.length / 3;
+  pos.push(0, REAR_APEX[1], REAR_APEX[0]);
+  pos.push(0, NOSE_APEX[1], NOSE_APEX[0]);
+  for (let j = 0; j < N; j++) {
+    const j2 = (j + 1) % N;
+    idx.push(back, j, j2);
+    idx.push(back + 1, (R - 1) * N + j2, (R - 1) * N + j);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return colorGeometry(g, null, colorFn);
+}
 
-  // Scale up so a hound next to a soldier reads as a proper war dog,
-  // not a stray puppy.
+// Smooth tapered tube through `points` with one radius per point. `colorAt(u)`
+// gives the colour along it. The ends close to a point.
+function tube(points, radii, steps, round, colorAt) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+  const g = new THREE.TubeGeometry(curve, steps, 1, round, false);
+  const pos = g.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    curve.getPointAt(u, p);
+    const f = u * (radii.length - 1);
+    const k = Math.min(radii.length - 2, Math.floor(f));
+    const r = i === 0 || i === steps ? 0.0005 : radii[k] + (radii[k + 1] - radii[k]) * (f - k);
+    const c = colorAt(u);
+    for (let j = 0; j <= round; j++) {
+      const v = i * (round + 1) + j;
+      pos.setXYZ(v, p.x + (pos.getX(v) - p.x) * r, p.y + (pos.getY(v) - p.y) * r, p.z + (pos.getZ(v) - p.z) * r);
+      col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b;
+    }
+  }
+  g.deleteAttribute('uv');
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return { geometry: g };
+}
+
+const flat = (hex) => { const c = new THREE.Color(hex); return () => c; };
+const blend = (a, b, from, to) => {
+  const A = new THREE.Color(a), B = new THREE.Color(b), c = new THREE.Color();
+  return (u) => c.copy(A).lerp(B, smooth(from, to, u));
+};
+
+// Leg paths, pivot-relative. Hind legs carry the dog's backward hock.
+const FRONT_LEG = {
+  points: [[0, 0.030, 0], [0, -0.050, -0.012], [0, -0.110, -0.006], [0, -0.175, -0.002], [0, -0.222, 0.014]],
+  radii: [0.036, 0.029, 0.019, 0.015, 0.015]
+};
+const HIND_LEG = {
+  points: [[0, 0.030, 0], [0, -0.055, 0.030], [0, -0.118, -0.016], [0, -0.165, -0.030], [0, -0.222, 0.008]],
+  radii: [0.040, 0.032, 0.018, 0.015, 0.015]
+};
+
+// Entries of one leg, shifted to `at`.
+function legEntries(d, H, shape, at) {
+  const move = (p) => [p[0] + at[0], p[1] + at[1], p[2] + at[2]];
+  const out = [tube(shape.points.map(move), shape.radii, d.tube, d.legRound, blend(H.side, H.paw, 0.35, 0.7))];
+  const end = shape.points[shape.points.length - 1];
+  const paw = new THREE.SphereGeometry(1, d.sw, d.sh);
+  out.push({ geometry: paint(paw, H.paw), matrix: scaledMatrix(...move([0, -0.223, end[2] + 0.004]), 0.024, 0.017, 0.034) });
+  if (d.small && d.sw >= 10) {
+    for (const x of [-0.012, 0, 0.012]) {
+      const z = end[2] + 0.028;
+      out.push(tube([move([x, -0.222, z]), move([x, -0.228, z + 0.014]), move([x, -0.238, z + 0.019])],
+        [0.006, 0.004, 0.001], 3, 4, flat(CLAW_COLOR)));
+    }
+  }
+  return out;
+}
+
+function buildBody(tier, coat, feature) {
+  const d = DETAIL[tier];
+  const H = HOUND_COATS[coat];
+  const fur = coatColor(H, feature);
+  const e = [loft(d, fur)];
+  const ball = (x, y, z, rx, ry, rz, hex, tilt = 0, roll = 0) => e.push({
+    geometry: paint(new THREE.SphereGeometry(1, d.sw, d.sh), hex),
+    matrix: scaledMatrix(x, y, z, rx, ry, rz, tilt, 0, roll)
+  });
+
+  for (const s of [-1, 1]) {
+    for (const [x, y, z, rx, ry, rz] of THIGHS) {
+      e.push(colorGeometry(new THREE.SphereGeometry(1, d.sw, d.sh),
+        scaledMatrix(s * x, y, z, rx, ry, rz), fur));
+    }
+    // Ears: curved tapers rooted in the skull. A torn ear stops short.
+    const torn = feature === 2 && s === -1;
+    const ear = torn
+      ? [[s * 0.036, 0.425, 0.400], [s * 0.056, 0.462, 0.385], [s * 0.064, 0.478, 0.372]]
+      : [[s * 0.036, 0.425, 0.400], [s * 0.060, 0.470, 0.378], [s * 0.074, 0.494, 0.338]];
+    e.push(tube(ear, torn ? [0.026, 0.017, 0.009] : [0.026, 0.015, 0.001], d.tube, d.round, blend(H.side, DARK_COLOR, 0.2, 0.7)));
+  }
+
+  // Flank scar: raised welts lying in the hide (too thin for vertex colour).
+  if (feature === 3) {
+    for (const [dz, dt, len] of [[0, 0, 1], [-0.035, 0.22, 0.7]]) {
+      const welt = [-1, -0.5, 0, 0.5, 1].map((u) =>
+        surfaceAt(HOUND_SURFACE, 0.025 + dz + u * 0.075 * len, -1.40 - dt + u * 0.38, -0.001).p);
+      e.push(tube(welt, [0.001, 0.0048, 0.0055, 0.0045, 0.001], d.tube, 4, flat(SCAR_COLOR)));
+    }
+  }
+
+  // Lower jaw hinged inside the skull, with a dark mouth cavity above it.
+  e.push(tube([[0, 0.365, 0.385], [0, 0.331, 0.445], [0, 0.320, 0.515], [0, 0.322, 0.578]],
+    [0.030, 0.027, 0.020, 0.011], d.tube, d.round, flat(H.jaw)));
+  ball(0, 0.340, 0.495, 0.024, 0.010, 0.072, DARK_COLOR);
+  ball(0, 0.372, 0.606, 0.022, 0.017, 0.018, DARK_COLOR);
+
+  if (d.small) {
+    for (const s of [-1, 1]) {
+      // Heavy brow ridge over each eye socket.
+      ball(s * 0.037, 0.421, 0.454, 0.028, 0.013, 0.030, H.bristle, 0.25, s * -0.42);
+      ball(s * 0.045, 0.404, 0.463, 0.017, 0.013, 0.014, DARK_COLOR);
+      // Fangs, rooted in the gums.
+      const fang = (x, y0, z, len, r) => e.push(tube(
+        [[x, y0, z], [x * 1.05, y0 + len * 0.55, z + 0.004], [x * 1.05, y0 + len, z]],
+        [r, r * 0.7, 0.001], 4, 4, flat(BONE_COLOR)));
+      fang(s * 0.025, 0.355, 0.560, -0.040, 0.008);
+      fang(s * 0.027, 0.353, 0.520, -0.022, 0.006);
+      fang(s * 0.016, 0.322, 0.566, 0.028, 0.006);
+    }
+    // Bristle mane: overlapping tufts swept back along the topline.
+    const N = d.sw >= 10 ? 16 : 9;
+    for (let i = 0; i < N; i++) {
+      const z = 0.325 - i * (0.53 / (N - 1));
+      const r = ringAt(z);
+      const h = 0.024 + 0.022 * Math.exp(-(((z - 0.13) / 0.13) ** 2));
+      e.push(tube([[0, r.cy + r.ry - 0.014, z], [0, r.cy + r.ry + h * 0.55, z - h * 0.35], [0, r.cy + r.ry + h * 0.8, z - h]],
+        [0.013, 0.007, 0.001], 4, 4, flat(H.bristle)));
+    }
+  }
+
+  // Drooping whip tail, rooted inside the rump.
+  e.push(tube([[0, 0.285, -0.255], [0, 0.285, -0.340], [0, 0.225, -0.425], [0, 0.145, -0.480], [0, 0.120, -0.560]],
+    [0.034, 0.026, 0.018, 0.011, 0.002], d.tube + 2, d.round, blend(H.side, H.bristle, 0.5, 1)));
+
+  // Ultra tier: legs baked into the body, no pivots.
+  if (tier === 4) {
+    for (const x of [-LEG_X, LEG_X]) {
+      e.push(...legEntries(d, H, FRONT_LEG, [x, LEG_TOP_Y, LEG_Z_FRONT]));
+      e.push(...legEntries(d, H, HIND_LEG, [x, LEG_TOP_Y, LEG_Z_BACK]));
+    }
+  }
+  return mergeColoredGeometries(e);
+}
+
+function buildEyes(d) {
+  return mergeGeometries([-1, 1].map((s) => ({
+    geometry: new THREE.SphereGeometry(1, d.sw >= 10 ? 7 : 5, 4),
+    matrix: partMatrix(s * 0.050, 0.404, 0.472, 0, 0, s * -0.4)
+      .multiply(new THREE.Matrix4().makeScale(0.012, 0.0085, 0.010))
+  })));
+}
+
+function buildHound(tier, seed, teamColor) {
+  const d = DETAIL[tier];
+  const look = rollHoundLook(seed);
+  const H = HOUND_COATS[look.coat];
+  const group = new THREE.Group();
+  const mat = cachedMaterial('hound.vcMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
+
+  const bodyGeo = cachedGeometry(`hound.v4.body.${tier}.${look.coat}.${look.feature}`,
+    () => buildBody(tier, look.coat, look.feature));
+  group.add(new THREE.Mesh(bodyGeo, mat));
+
+  if (d.eyes) {
+    // Eyes: unlit so they read as a faint glow even in the darkest biome.
+    const eyeMat = cachedMaterial(`hound.eyeMat.${look.eye}`, () =>
+      new THREE.MeshBasicMaterial({ color: HOUND_EYES[look.eye] }));
+    group.add(new THREE.Mesh(cachedGeometry(`hound.v4.eyes.${tier}`, () => buildEyes(d)), eyeMat));
+  }
+
+  if (tier < 4) {
+    const legGeo = (name, shape) => cachedGeometry(`hound.v4.leg.${tier}.${look.coat}.${name}`,
+      () => mergeColoredGeometries(legEntries(d, H, shape, [0, 0, 0])));
+    const front = legGeo('f', FRONT_LEG);
+    const hind = legGeo('b', HIND_LEG);
+    const horseLegs = {};
+    for (const lx of [-LEG_X, LEG_X]) {
+      for (const lz of [LEG_Z_BACK, LEG_Z_FRONT]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(lx, LEG_TOP_Y, lz);
+        pivot.add(new THREE.Mesh(lz > 0 ? front : hind, mat));
+        group.add(pivot);
+        horseLegs[(lz > 0 ? 'f' : 'b') + (lx < 0 ? 'l' : 'r')] = pivot;
+      }
+    }
+    group.userData.horseLegs = horseLegs;
+  }
+
+  addHoundKit(group, tier, seed, teamColor);
   group.scale.setScalar(MOUNT_SCALE);
-
   group.userData.riderMountHeight = RIDER_MOUNT_HEIGHT;
-
   return group;
+}
+
+export function createHoundBase(seed, teamColor) {
+  return buildHound(1, seed, teamColor);
+}
+
+export function createMediumHoundBase(seed, teamColor) {
+  return buildHound(2, seed, teamColor);
+}
+
+export function createSimpleHoundBase(seed, teamColor) {
+  return buildHound(3, seed, teamColor);
+}
+
+export function createUltraSimpleHoundBase(seed, teamColor) {
+  return buildHound(4, seed, teamColor);
 }

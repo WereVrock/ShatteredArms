@@ -358,6 +358,8 @@ getAliveSoldiers() {
   // here makes contact itself the interrupt, same as a player's own order
   // would interrupt a march.
   interruptOrderForContact() {
+    // A chargob herd keeps pushing through contact.
+    if (this._herd) return;
     if (this.hasActiveOrder) {
       this.hasActiveOrder = false;
       this.orderTarget = null;
@@ -410,6 +412,21 @@ isDefeated() {
       sent++;
     }
     return sent > 0;
+  }
+
+  // Sends the whole living pack (re-targeting hounds already out). Returns
+  // false when the unit has no hounds to send.
+  sendHounds(targetUnitId) {
+    if (this.companionKind === 'chargob') return false;
+    let any = false;
+    for (const h of this.companions) {
+      if (!h.isAlive() || h.houndMode === 'rogue') continue;
+      if (h.houndTargetUnitId !== targetUnitId) h.targetId = null;
+      h.houndMode = 'attacking';
+      h.houndTargetUnitId = targetUnitId;
+      any = true;
+    }
+    return any;
   }
 
   _houndInRecallRange(h, center) {
@@ -470,10 +487,10 @@ isDefeated() {
     return ChargobAbandon.abandon(this);
   }
 
-  // { beasts, charging, avg, max }: beasts in the herd, beasts that left it
-  // charging, and the panic average / maximum of the herd (see ChargobPanic).
-  chargobPanicInfo() {
-    return ChargobPanic.summary(this);
+  // { beasts, strays, charging, control, shock } of a chargob unit, null for
+  // every other unit (see ChargobHerd).
+  chargobHerdInfo() {
+    return this.companionKind === 'chargob' ? ChargobHerd.summary(this) : null;
   }
 
   // Number of living soldiers without building an array. Use instead of
@@ -649,6 +666,9 @@ getCenter() {
       this._crewRelayout = false;
       this._applyExistingShape();
     }
+
+    // A chargob herd owns the unit's orders and positions (see ChargobHerd).
+    if (this._herd) return;
 
     // Settle-in tolerance ramp. While an order (move or attack) is
     // active, the ramp is held at zero — a marching formation uses its
@@ -946,12 +966,8 @@ _computeAnchorSpeed(aliveSoldiers) {
     // depends on the gait. While running the old ceiling would cap the run,
     // so it is lifted; while walking the old value still caps it.
     const followers = this._slotFollowers(aliveSoldiers);
-    let slowest = Infinity;
-    for (let i = 0; i < followers.length; i++) {
-      const v = followers[i].actualMoveSpeed;
-      if (v < slowest) slowest = v;
-    }
-    if (!isFinite(slowest)) return base;
+    if (followers.length === 0) return base;
+    const slowest = UnitMarch.pacingSpeed(followers);
     const paced = slowest * CombatConfig.movement.globalSpeedScale;
     if (!(paced > 0)) return base;
     return this.gaitRunning ? paced : Math.min(base, paced);
@@ -1523,9 +1539,9 @@ issueMoveOrder(x, z, facing, options = {}) {
   issueAttackOrder(enemyUnit) {
     const newTargetId = enemyUnit ? enemyUnit.id : null;
 
-    // An attack order sends the leashed hounds; afterwards only the
-    // handlers follow orders.
-    if (enemyUnit && this.companions.length > 0 && this.companionKind !== 'chargob') this.unleashHounds(enemyUnit.id);
+    // An attack order is for the pack: the hounds run, the handlers stay
+    // where they are. Only a unit with no hounds left marches on the target.
+    if (enemyUnit && this.sendHounds(enemyUnit.id)) return;
 
     // Same-target short-circuit. Re-issuing an attack order on a target
     // that is already focused is redundant — the anchor is already
@@ -1797,6 +1813,7 @@ previewFormationSlots(x, z, facing, widthUnits) {
   }
 
   clearOrderIfArrived(arrivalRadius) {
+    if (this._herd) return;
     if (!this.hasActiveOrder || !this.orderTarget) return;
     const center = this.getCenter();
     const dx = this.orderTarget.x - center.x;
@@ -1833,7 +1850,7 @@ import { CrewFormation } from './CrewFormation.js';
 import { ChargobPack } from './ChargobPack.js';
 import { ChargobPoke } from './ChargobPoke.js';
 import { ChargobAbandon } from './ChargobAbandon.js';
-import { ChargobPanic } from './ChargobPanic.js';
+import { ChargobHerd } from './ChargobHerd.js';
 const DISENGAGE_GRACE_TICKS = CombatConfig.disengage.graceTicks;
 
 // Debug watch list. Add unit ids (e.g. 'red-archer-1') from the browser

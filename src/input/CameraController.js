@@ -1,12 +1,15 @@
 // Handles camera controls, all relative to the camera's current facing:
 // - Middle-drag: orbit
 // - LMB+RMB held together: pan-drag (hides cursor while active)
-// - WASD/arrows: pan relative to camera's current yaw
+// - WASD/arrows: pan relative to camera's current yaw (Shift = fast)
 // - Scroll: zoom
 // Vertical pan (mouse-drag Y and W/S) is inverted per user preference: dragging
 // up / pressing W moves the view forward into the screen (feels like pulling
 // the world toward you), matching the requested reversed convention.
 import { panScale } from '../render/ViewRange.js';
+
+// Shift + WASD / arrows.
+const FAST_PAN_MULT = 3.5;
 
 export class CameraController {
   constructor(canvas, sceneSetup) {
@@ -24,6 +27,7 @@ export class CameraController {
     this.panLastY = 0;
 
     this.keysDown = new Set();
+    this.shiftDown = false;
 
     this._bindEvents();
   }
@@ -86,8 +90,16 @@ export class CameraController {
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    window.addEventListener('keydown', (e) => this.keysDown.add(e.key.toLowerCase()));
-    window.addEventListener('keyup', (e) => this.keysDown.delete(e.key.toLowerCase()));
+    window.addEventListener('keydown', (e) => {
+      this.shiftDown = e.shiftKey;
+      this.keysDown.add(e.key.toLowerCase());
+    });
+    window.addEventListener('keyup', (e) => {
+      this.shiftDown = e.shiftKey;
+      this.keysDown.delete(e.key.toLowerCase());
+    });
+    // A keyup lost to an alt-tab would otherwise leave the camera sliding.
+    window.addEventListener('blur', () => { this.keysDown.clear(); this.shiftDown = false; });
   }
 
 _panRelativeToCamera(rightAmount, forwardAmount) {
@@ -108,7 +120,7 @@ _panRelativeToCamera(rightAmount, forwardAmount) {
   }
 
   update(deltaSeconds) {
-    const panSpeed = 10 * deltaSeconds;
+    const panSpeed = 10 * deltaSeconds * (this.shiftDown ? FAST_PAN_MULT : 1);
     let right = 0, forward = 0;
 
     // W/S inverted per request: was forward += / -=, now swapped.

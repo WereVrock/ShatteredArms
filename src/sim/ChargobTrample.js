@@ -1,4 +1,5 @@
 import { CombatConfig } from '../config/CombatConfig.js';
+import { ChargobBody } from './ChargobBody.js';
 
 // A charging beast throws everybody it runs into: enemies AND its own
 // soldiers and handlers, regardless of panic. The throw writes the same
@@ -70,7 +71,17 @@ export const ChargobTrample = {
             if (!v.isAlive()) continue;
             const dx = v.pos.x - beast.pos.x;
             const dz = v.pos.z - beast.pos.z;
-            if (dx * dx + dz * dz > r2) continue;
+            // Behind the beast's centre (seen along its course): never thrown. The
+            // handlers that goaded the beast stand there.
+            if (dx * beast.chargeDirX + dz * beast.chargeDirZ < 0) continue;
+            // Reach is measured from the body line (rump .. head), not only from the centre.
+            const bfx = Math.sin(beast.facing);
+            const bfz = Math.cos(beast.facing);
+            const along = dx * bfx + dz * bfz;
+            const t = Math.max(-0.4, Math.min(along, ChargobBody.HEAD_REACH * 0.8));
+            const ox = dx - bfx * t;
+            const oz = dz - bfz * t;
+            if (ox * ox + oz * oz > r2) continue;
             if (v.trampleUntil > tick || v.airborneTicksLeft > 0 || v.knockedDownTicksLeft > 0) continue;
             throwSoldier(beast, v, tick);
           }

@@ -105,7 +105,7 @@ export const BiomeFeatures = {
   // clipped band. palmRing's count is 1 (one pass) but it rings EVERY
   // pond it finds, so 1-3 ponds get 1-3 palm rings from one call.
   oasis: {
-    pond:         { count: [1, 3], radius: [18, 28], grassRing: true, minEdgeDistance: 70 },
+    pond:         { count: [1, 3], radius: [14, 22], grassRing: true, insideField: true },
     palmRing:     { count: [1, 1] }
   },
 

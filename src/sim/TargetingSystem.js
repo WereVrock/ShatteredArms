@@ -1,4 +1,5 @@
 import { CombatConfig } from '../config/CombatConfig.js';
+import { ChargobHerdConfig } from '../config/ChargobHerdConfig.js';
 import { unitHasClass, UnitClass, getRangedRange } from '../config/UnitClasses.js';
 
 // Assigns nearest-enemy targets. Soldiers in their post-order disengage grace
@@ -52,6 +53,7 @@ export class TargetingSystem {
   }
 
   update(allSoldiers, unitsById) {
+    this._unitsById = unitsById;
     const byId = this.soldiersById || new Map(allSoldiers.map(s => [s.id, s]));
     this._focusAliveCache.clear();
     this._focusDefeatedCache.clear();
@@ -63,6 +65,12 @@ export class TargetingSystem {
       if (soldier.unitTypeDef.beast === true) continue;
       // Charging chargob beasts run a fixed course (ChargobSystem).
       if (soldier.chargeActive === true) continue;
+      // Chargob strays take no part in the fight (ChargobStray).
+      if (soldier.beastStray === true) {
+        soldier.targetId = null;
+        if (soldier.state === 'engaged' || soldier.state === 'marching') soldier.state = 'idle';
+        continue;
+      }
       // Chargob handlers stay out of the fight while a beast stands in the line.
       if (soldier.unitTypeDef.chargob !== undefined && this._chargobHolds(soldier, unitsById)) continue;
 
@@ -167,7 +175,7 @@ export class TargetingSystem {
             if (dist <= CombatConfig.engagementRange) {
               soldier.state = 'engaged';
             } else if (isRanged &&
-                       dist <= getRangedRange(soldier.unitTypeDef) &&
+                       dist <= this._reach(soldier) &&
                        !underOrder) {
               soldier.state = 'ranged';
             } else {
@@ -284,7 +292,7 @@ export class TargetingSystem {
           soldier.state = 'marching';
           continue;
         }
-        if (dist <= getRangedRange(soldier.unitTypeDef)) {
+        if (dist <= this._reach(soldier)) {
           soldier.state = 'ranged';
         } else {
           soldier.state = 'marching';
@@ -313,13 +321,15 @@ export class TargetingSystem {
     }
   }
 
-  // True while the soldier's chargob unit still has a beast in its line
-  // (unit.chargobHold, set by ChargobSystem). The handler then neither
-  // targets nor fights: it stays idle and follows its slot. Routing,
-  // staggered and knocked-down handlers keep their state.
+  // True while the soldier's chargob unit has a herd (unit.chargobHold, set by
+  // ChargobSystem). The handler then neither targets nor fights: it stays idle
+  // on the herd arc. A handler an enemy has reached (herdSelfSave) or already
+  // in melee fights. Routing, staggered and knocked-down handlers keep their
+  // state.
   _chargobHolds(soldier, unitsById) {
     const unit = unitsById.get(soldier.unitId);
     if (!unit || unit.chargobHold !== true) return false;
+    if (soldier.herdSelfSave === true || soldier.state === 'engaged') return false;
     soldier.rallyTargetId = null;
     const st = soldier.state;
     if (st === 'routing' || st === 'shattered') {
@@ -414,7 +424,7 @@ _findNearestEnemy(soldier, searchRadius) {
       soldier.teamId);
 
     let nearest = null;
-    let nearestDistSq = radiusSq;
+    let nearestScore = Infinity;
 
     for (const other of candidates) {
       if (other.teamId === soldier.teamId) continue;
@@ -424,9 +434,17 @@ _findNearestEnemy(soldier, searchRadius) {
       const dz = other.pos.z - soldier.pos.z;
       const d2 = dx * dx + dz * dz;
 
-      if (d2 <= engagementRangeSq) return other;
-      if (d2 < nearestDistSq) {
-        nearestDistSq = d2;
+      if (d2 >= radiusSq) continue;
+      // Chargob handlers behind a herd count as farther away (beastFirst).
+      let score = d2;
+      if (ChargobHerdConfig.beastFirst && other.unitTypeDef.chargob !== undefined
+          && this._unitsById?.get(other.unitId)?.chargobHold === true) {
+        score = d2 * ChargobHerdConfig.handlerTargetPenalty;
+      } else if (d2 <= engagementRangeSq) {
+        return other;
+      }
+      if (score < nearestScore) {
+        nearestScore = score;
         nearest = other;
       }
     }
@@ -444,9 +462,15 @@ _findNearestEnemy(soldier, searchRadius) {
   // check was always undefined, so archers were silently searching only the
   // 6-unit melee radius, which is why a focus-fire target was the only way
   // to get them to shoot at their actual (rangedRange = 21) reach.
+  // Distance within which this soldier may shoot.
+  _reach(soldier) {
+    const slack = soldier.crewFireActive ? (CombatConfig.crew?.shooterRangeSlack ?? 0) : 0;
+    return getRangedRange(soldier.unitTypeDef) + slack;
+  }
+
   _searchRadiusFor(soldier) {
     if (unitHasClass(soldier.unitTypeDef, UnitClass.RANGED)) {
-      return getRangedRange(soldier.unitTypeDef);
+      return this._reach(soldier);
     }
     return CombatConfig.targetSearchRadius;
   }

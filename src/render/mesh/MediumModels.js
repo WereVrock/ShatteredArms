@@ -35,8 +35,11 @@
 // special-casing any unit type.
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
-import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
+import { colored, shadedPart, addTaper } from './MountParts.js';
+import { HORSE_COATS, rollHorseLook } from './HorseBuilder.js';
 import { HelmetFactory } from '../HelmetFactory.js';
+import { rollHumanLook, templateMaterial, addHumanOutfit } from './HumanLook.js';
 import {
   createRagMaterial,
   createWaistRags,
@@ -448,67 +451,73 @@ const MEDIUM_HORSE_LEG_LENGTH = 0.32;
 // a head box, dark mane/ears/tail accents, four leg pivots. Same shape
 // approach as the previous shared builder, with the skeleton variant
 // pulled out into its own builder below.
-function buildMediumFleshHorse() {
+function buildMediumFleshHorse(seed) {
+  const C = HORSE_COATS[rollHorseLook(seed).coat];
+  const coatIndex = HORSE_COATS.indexOf(C);
+  const hasCap = !!THREE.CapsuleGeometry;
+
   const group = new THREE.Group();
+  const mat = cachedMaterial('medium.horse.vcMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
 
-  const bodyMat = cachedMaterial('medium.horse.bodyMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x4a2f1a }));
-  const darkMat = cachedMaterial('medium.horse.darkMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x2a1a0e }));
+  // Static body: two-part torso (countershaded), neck, cranium + muzzle,
+  // ears, mane strip, tail. One mesh. Blaze, socks and mane styles are
+  // detailed-tier only; the coat colours match the detailed horse.
+  const bodyGeo = cachedGeometry(`medium.horse.v3.body.${hasCap ? 'cap' : 'cyl'}.${coatIndex}`, () => {
+    const e = [];
+    const shade = (geo, m) => e.push(shadedPart(geo, m, C.top, C.side, C.belly));
+    const part = (geo, hex, m) => e.push(colored(geo, hex, m));
 
-  const bodyGeo = cachedGeometry('medium.horse.bodyGeo', () =>
-    mergeGeometries([
-      {
-        geometry: new THREE.BoxGeometry(0.32, 0.32, 0.36),
-        matrix: partMatrix(0, 0.41, 0.10)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.28, 0.28, 0.44),
-        matrix: partMatrix(0, 0.40, -0.16)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.14, 0.30, 0.16),
-        matrix: partMatrix(0, 0.55, 0.22, 0.75, 0, 0)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.12, 0.14, 0.24),
-        matrix: partMatrix(0, 0.73, 0.42, 0.35, 0, 0)
-      }
-    ]));
-  group.add(new THREE.Mesh(bodyGeo, bodyMat));
+    const chestGeo = hasCap
+      ? new THREE.CapsuleGeometry(0.16, 0.04, 2, 6)
+      : new THREE.CylinderGeometry(0.16, 0.16, 0.36, 6);
+    const haunchGeo = hasCap
+      ? new THREE.CapsuleGeometry(0.14, 0.16, 2, 6)
+      : new THREE.CylinderGeometry(0.14, 0.14, 0.44, 6);
+    shade(chestGeo, partMatrix(0, 0.41, 0.10, Math.PI / 2, 0, 0));
+    shade(haunchGeo, partMatrix(0, 0.40, -0.16, Math.PI / 2, 0, 0));
 
-  const darkGeo = cachedGeometry('medium.horse.darkGeo', () =>
-    mergeGeometries([
-      {
-        geometry: new THREE.BoxGeometry(0.04, 0.05, 0.32),
-        matrix: partMatrix(0, 0.62, 0.16, 0.75, 0, 0)
-      },
-      {
-        geometry: new THREE.ConeGeometry(0.022, 0.07, 4),
-        matrix: partMatrix(-0.04, 0.84, 0.37)
-      },
-      {
-        geometry: new THREE.ConeGeometry(0.022, 0.07, 4),
-        matrix: partMatrix(0.04, 0.84, 0.37)
-      },
-      {
-        geometry: new THREE.ConeGeometry(0.045, 0.22, 4),
-        matrix: partMatrix(0, 0.48, -0.38, -2.6, 0, 0)
-      }
-    ]));
-  group.add(new THREE.Mesh(darkGeo, darkMat));
+    shade(new THREE.CylinderGeometry(0.075, 0.115, 0.32, 6),
+      partMatrix(0, 0.55, 0.22, 0.75, 0, 0));
 
-  const legGeo = cachedGeometry('medium.horse.legGeo', () =>
-    new THREE.CylinderGeometry(0.03, 0.025, MEDIUM_HORSE_LEG_LENGTH, 4));
+    shade(new THREE.BoxGeometry(0.11, 0.14, 0.15),
+      partMatrix(0, 0.735, 0.375, 0.5, 0, 0));
+    part(new THREE.BoxGeometry(0.09, 0.10, 0.20), C.muzzle,
+      partMatrix(0, 0.6775, 0.48, 0.55, 0, 0));
+
+    for (const side of [-1, 1]) {
+      addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
+        0.3, -side * 0.12, C.points);
+    }
+
+    part(new THREE.BoxGeometry(0.04, 0.07, 0.32), C.points,
+      partMatrix(0, 0.64, 0.17, 0.75, 0, 0));
+
+    const dockTip = addTaper(e, [0, 0.505, -0.33], 0.07, 0.04, 0.035, 5, -2.0, 0, C.points);
+    addTaper(e, dockTip, 0.24, 0.036, 0.006, 4, -2.8, 0, C.points);
+
+    return mergeColoredGeometries(e);
+  });
+  group.add(new THREE.Mesh(bodyGeo, mat));
+
+  // Legs: pivot-relative (top at Y = 0, hoof bottom at Y = -0.32).
+  const legGeo = cachedGeometry(`medium.horse.v3.leg.${coatIndex}`, () => {
+    const e = [];
+    e.push(colored(new THREE.CylinderGeometry(0.04, 0.03, 0.17, 5), C.side,
+      partMatrix(0, -0.075, 0)));
+    e.push(colored(new THREE.CylinderGeometry(0.024, 0.021, 0.12, 4), C.lower,
+      partMatrix(0, -0.20, 0)));
+    e.push(colored(new THREE.CylinderGeometry(0.028, 0.036, 0.045, 5), C.hoof,
+      partMatrix(0, -0.2975, 0)));
+    return mergeColoredGeometries(e);
+  });
 
   const horseLegs = {};
   for (const lx of [-0.1, 0.1]) {
     for (const lz of [-0.18, 0.18]) {
       const pivot = new THREE.Group();
       pivot.position.set(lx, MEDIUM_HORSE_LEG_TOP_Y, lz);
-      const leg = new THREE.Mesh(legGeo, bodyMat);
-      leg.position.y = MEDIUM_HORSE_LEG_MID_Y;
-      pivot.add(leg);
+      pivot.add(new THREE.Mesh(legGeo, mat));
       group.add(pivot);
 
       const end = lz > 0 ? 'f' : 'b';
@@ -620,8 +629,8 @@ function buildMediumSkeletonHorse() {
   return group;
 }
 
-export function createMediumHorseBase() {
-  return buildMediumFleshHorse();
+export function createMediumHorseBase(seed) {
+  return buildMediumFleshHorse(seed);
 }
 
 export function createMediumSkeletonHorseBase() {
@@ -630,19 +639,33 @@ export function createMediumSkeletonHorseBase() {
 
 export function createMediumHorseHead() {
   // Icon accent, muzzle forward on +Z (UnitIconComposer rotates it +90°Y).
-  // Two boxes merged into one — the live mount's skull block and muzzle
-  // block, at icon scale.
+  // One vertex-coloured mesh: neck, skull, muzzle, mane, ears.
+  const COAT_TOP = 0x3f2717;
+  const COAT_SIDE = 0x4a2f1a;
+  const COAT_BELLY = 0x6a4b30;
+  const MUZZLE = 0x5c3d26;
+  const POINTS = 0x20140a;
+
   const group = new THREE.Group();
-  const mat = cachedMaterial('medium.horseHeadMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x4a2f1a }));
-  const geo = cachedGeometry('medium.horseHeadGeo', () =>
-    mergeGeometries([
-      { geometry: new THREE.BoxGeometry(0.16, 0.18, 0.34) },
-      {
-        geometry: new THREE.BoxGeometry(0.11, 0.12, 0.16),
-        matrix: partMatrix(0, -0.06, 0.21, 0.25, 0, 0)
-      }
-    ]));
+  const mat = cachedMaterial('medium.horseHead.vcMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const geo = cachedGeometry('medium.horseHead.v2.geo', () => {
+    const e = [];
+    const shade = (g, m) => e.push(shadedPart(g, m, COAT_TOP, COAT_SIDE, COAT_BELLY));
+    shade(new THREE.CylinderGeometry(0.09, 0.12, 0.30, 6),
+      partMatrix(0, -0.14, -0.10, 0.55, 0, 0));
+    shade(new THREE.BoxGeometry(0.16, 0.18, 0.34),
+      partMatrix(0, 0.03, 0.03, 0.25, 0, 0));
+    e.push(colored(new THREE.BoxGeometry(0.11, 0.12, 0.16), MUZZLE,
+      partMatrix(0, -0.03, 0.24, 0.3, 0, 0)));
+    e.push(colored(new THREE.BoxGeometry(0.05, 0.06, 0.26), POINTS,
+      partMatrix(0, 0.13, -0.11, 0.55, 0, 0)));
+    for (const side of [-1, 1]) {
+      addTaper(e, [side * 0.055, 0.13, -0.07], 0.10, 0.03, 0.005, 4,
+        0.15, -side * 0.1, POINTS);
+    }
+    return mergeColoredGeometries(e);
+  });
   group.add(new THREE.Mesh(geo, mat));
   return group;
 }

@@ -27,6 +27,7 @@
 import * as THREE from 'three';
 import { TerrainGenerator } from '../sim/TerrainGenerator.js';
 import { TerrainView } from '../render/TerrainView.js';
+import { HorizonView } from '../render/HorizonView.js';
 import { WeatherParticles } from '../render/WeatherParticles.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { Biomes } from '../config/BiomeConfig.js';
@@ -250,7 +251,8 @@ function captureFromView(view, biomeId) {
 }
 
 async function captureAllViews(biomeId, seed) {
-  await new Promise(r => requestAnimationFrame(r));
+  // A timer, not requestAnimationFrame: the pass must run in a hidden tab too.
+  await new Promise(r => setTimeout(r, 30));
   if (_aborted) return null;
 
   const t0 = performance.now();
@@ -267,11 +269,18 @@ async function captureAllViews(biomeId, seed) {
   applyBiomeLook(terrain.dominantBiome);
 
   const view = new TerrainView(fakeSceneSetup, terrain);
+  // Same apron and skyline as a battle; the flat base plane is hidden.
+  const horizon = new HorizonView(scene, terrain);
+  basePlane.visible = false;
   const urls = [];
   for (const viewDef of VIEWS) {
     if (_aborted) break;
+    camera.position.set(viewDef.camera.x, viewDef.camera.y, viewDef.camera.z);
+    updateFogForView(viewDef, terrain.dominantBiome);
+    horizon.update(camera);
     urls.push(captureFromView(viewDef, terrain.dominantBiome));
   }
+  horizon.dispose();
   view.dispose();
   const t2 = performance.now();
 
@@ -521,7 +530,7 @@ function boot() {
   applySceneryBoost();
 
   setStatus('Auto-generating on load…');
-  requestAnimationFrame(() => generateAll());
+  setTimeout(generateAll, 30);
 }
 
 boot();

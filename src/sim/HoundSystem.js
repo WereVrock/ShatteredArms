@@ -25,10 +25,8 @@ import { HoundPack } from './HoundPack.js';
 
 const _slot = { x: 0, z: 0 };
 const DEG = Math.PI / 180;
-
-function normAngle(a) {
-  return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
-}
+// Flank stages: 0 undecided, 1 to the flank, 2 behind the rear, 3 done.
+const FLANK_DONE = 3;
 
 export class HoundSystem {
   constructor(spatialGrid) {
@@ -36,6 +34,7 @@ export class HoundSystem {
     this._buf = [];
     this._tick = 0;
     this._wp = { x: 0, z: 0 };
+    this._shapes = new Map();
   }
 
   update(units, unitsById, soldiersById) {
@@ -141,29 +140,36 @@ export class HoundSystem {
     hound.targetId = target.id;
     hound.gaitRunning = true;
 
-    if (hound.houndFlankTarget !== target.id) {
-      hound.houndFlankTarget = target.id;
-      hound.houndFlankDone = false;
+    // The flank is planned once per attacked UNIT.
+    if (hound.houndFlankTarget !== targetUnit.id) {
+      hound.houndFlankTarget = targetUnit.id;
+      hound.houndFlankStage = 0;
       hound.houndFlankSide = 0;
       hound.houndFlankTicks = 0;
       hound.houndWaypoint = null;
     }
 
-    const dx = target.pos.x - hound.pos.x;
-    const dz = target.pos.z - hound.pos.z;
-    const d2 = dx * dx + dz * dz;
-    const engage = CombatConfig.engagementRange;
-
-    if (d2 <= engage * engage) {
-      hound.houndWaypoint = null;
-      hound.state = 'engaged';
-      return true;
+    if (hound.houndFlankStage < FLANK_DONE) {
+      this._planFlank(hound, targetUnit, target);
+      if (hound.houndFlankStage === FLANK_DONE) {
+        // Round the corner: bite whoever is nearest now.
+        target = this._nearestOf(hound, targetUnit);
+        hound.targetId = target.id;
+      }
     }
 
-    if (!hound.houndFlankDone) this._planFlank(hound, target, d2);
+    if (!hound.houndWaypoint) {
+      const dx = target.pos.x - hound.pos.x;
+      const dz = target.pos.z - hound.pos.z;
+      const engage = CombatConfig.engagementRange;
+      if (dx * dx + dz * dz <= engage * engage) {
+        hound.state = 'engaged';
+        return true;
+      }
+    }
 
-    // While circling, the hound is 'marching' toward its waypoint (it still
-    // bites whatever it brushes past); otherwise it runs at its target.
+    // While circling, the hound is 'marching' toward its waypoint; otherwise
+    // it runs at its target.
     hound.state = hound.houndWaypoint ? 'marching' : 'impetuous';
     return true;
   }
@@ -177,80 +183,110 @@ export class HoundSystem {
   }
 
   _finishFlank(hound) {
-    hound.houndFlankDone = true;
+    hound.houndFlankStage = FLANK_DONE;
     hound.houndWaypoint = null;
   }
 
-  // Decides whether the hound circles round and, if so, where to.
-  _planFlank(hound, target, d2) {
+  // Extent of a target unit in its own frame, cached for the current tick.
+  _shapeOf(unit) {
+    let s = this._shapes.get(unit.id);
+    if (s && s.tick === this._tick) return s;
+    if (!s) { s = {}; this._shapes.set(unit.id, s); }
+    s.tick = this._tick;
+    const c = unit.getCenter();
+    s.x = c.x;
+    s.z = c.z;
+    s.fx = Math.sin(unit.formationFacing);
+    s.fz = Math.cos(unit.formationFacing);
+    s.halfWidth = 0;
+    s.halfDepth = 0;
+    const list = unit.getAliveSoldiers();
+    for (let i = 0; i < list.length; i++) {
+      const dx = list[i].pos.x - c.x;
+      const dz = list[i].pos.z - c.z;
+      s.halfWidth = Math.max(s.halfWidth, Math.abs(dx * s.fz - dz * s.fx));
+      s.halfDepth = Math.max(s.halfDepth, Math.abs(dx * s.fx + dz * s.fz));
+    }
+    return s;
+  }
+
+  // Walks the hound round the target unit: first level with its flank, then
+  // behind its rear rank. Gives up (frontal attack) when other enemies block
+  // both sides or the way takes too long.
+  _planFlank(hound, targetUnit, nearest) {
     const cfg = CombatConfig.hound;
-    hound.houndFlankTicks++;
-    if (hound.houndFlankTicks > cfg.flankMaxTicks ||
-        d2 < cfg.flankCommitDistance * cfg.flankCommitDistance) {
+    if (++hound.houndFlankTicks > cfg.flankMaxTicks) {
       this._finishFlank(hound);
       return;
     }
+    const s = this._shapeOf(targetUnit);
+    const dx = hound.pos.x - s.x;
+    const dz = hound.pos.z - s.z;
+    const ahead = dx * s.fx + dz * s.fz;
+    const lateral = dx * s.fz - dz * s.fx;
 
-    // Already on the flank or behind the target: just attack.
-    const toHound = Math.atan2(hound.pos.x - target.pos.x, hound.pos.z - target.pos.z);
-    const diff = normAngle(toHound - target.facing);
-    if (Math.abs(diff) >= cfg.flankMinAngleDeg * DEG) {
-      this._finishFlank(hound);
-      return;
-    }
-
-    if (hound.houndFlankSide === 0 || ((this._tick + hound.id) % cfg.flankRecheckTicks) === 0) {
-      const pref = diff >= 0 ? 1 : -1;
-      let side = 0;
-      if (this._wpClear(hound, target, pref)) side = pref;
-      else if (this._wpClear(hound, target, -pref)) side = -pref;
-      if (side === 0) {
-        // Other enemies in the way: no flanking, a frontal attack instead.
+    if (hound.houndFlankStage === 0) {
+      const angle = Math.abs(Math.atan2(lateral, ahead));
+      const ndx = nearest.pos.x - hound.pos.x;
+      const ndz = nearest.pos.z - hound.pos.z;
+      // Already behind it, or released right on top of it: just attack.
+      if (angle >= cfg.flankMinAngleDeg * DEG ||
+          ndx * ndx + ndz * ndz < cfg.flankCommitDistance * cfg.flankCommitDistance) {
         this._finishFlank(hound);
         return;
       }
-      hound.houndFlankSide = side;
+      const pref = lateral >= 0 ? 1 : -1;
+      if (this._routeClear(hound, targetUnit, s, pref)) hound.houndFlankSide = pref;
+      else if (this._routeClear(hound, targetUnit, s, -pref)) hound.houndFlankSide = -pref;
+      else {
+        this._finishFlank(hound);
+        return;
+      }
+      hound.houndFlankStage = 1;
     }
 
-    const wp = this._wpPoint(target, hound.houndFlankSide);
+    let wp = this._wpPoint(s, hound.houndFlankSide, hound.houndFlankStage);
     const wx = wp.x - hound.pos.x;
     const wz = wp.z - hound.pos.z;
     if (wx * wx + wz * wz < cfg.flankReach * cfg.flankReach) {
-      this._finishFlank(hound);
-      return;
+      if (++hound.houndFlankStage >= FLANK_DONE) {
+        this._finishFlank(hound);
+        return;
+      }
+      wp = this._wpPoint(s, hound.houndFlankSide, hound.houndFlankStage);
     }
     if (!hound.houndWaypoint) hound.houndWaypoint = { x: 0, z: 0 };
     hound.houndWaypoint.x = wp.x;
     hound.houndWaypoint.z = wp.z;
   }
 
-  // Point beside / behind the target on the given side (+1 / -1).
-  _wpPoint(target, side) {
-    const a = target.facing + side * 135 * DEG;
-    this._wp.x = target.pos.x + Math.sin(a) * CombatConfig.hound.flankRadius;
-    this._wp.z = target.pos.z + Math.cos(a) * CombatConfig.hound.flankRadius;
+  // Waypoint 1 lies off the flank, slightly ahead of the middle; waypoint 2
+  // behind the rear rank.
+  _wpPoint(s, side, stage) {
+    const gap = CombatConfig.hound.flankGap;
+    const lateral = side * (stage === 1 ? s.halfWidth + gap : s.halfWidth * 0.4);
+    const ahead = stage === 1 ? 0 : -(s.halfDepth + gap);
+    this._wp.x = s.x + s.fz * lateral + s.fx * ahead;
+    this._wp.z = s.z - s.fx * lateral + s.fz * ahead;
     return this._wp;
   }
 
-  // True when no enemy other than the target stands on the way to the
-  // waypoint or at it.
-  _wpClear(hound, target, side) {
+  // True when no enemy outside the target unit stands at either waypoint.
+  _routeClear(hound, targetUnit, s, side) {
     const cfg = CombatConfig.hound;
-    const wp = this._wpPoint(target, side);
-    const wx = wp.x;
-    const wz = wp.z;
+    const b = CombatConfig.mapBounds;
     const r2 = cfg.flankClearRadius * cfg.flankClearRadius;
-    const fractions = [0.33, 0.66, 1];
-
-    for (let f = 0; f < fractions.length; f++) {
-      const t = fractions[f];
-      const x = hound.pos.x + (wx - hound.pos.x) * t;
-      const z = hound.pos.z + (wz - hound.pos.z) * t;
+    const cells = Math.ceil(cfg.flankClearRadius / this.spatialGrid.cellSize);
+    for (let stage = 1; stage < FLANK_DONE; stage++) {
+      const wp = this._wpPoint(s, side, stage);
+      const x = wp.x;
+      const z = wp.z;
+      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return false;
       const near = this.spatialGrid.queryNearbyIntoExcludingTeam(
-        this._buf, x, z, 1, hound.teamId);
+        this._buf, x, z, cells, hound.teamId);
       for (let i = 0; i < near.length; i++) {
         const o = near[i];
-        if (!o.isAlive() || o.id === target.id) continue;
+        if (!o.isAlive() || o.unitId === targetUnit.id) continue;
         const dx = o.pos.x - x;
         const dz = o.pos.z - z;
         if (dx * dx + dz * dz < r2) return false;

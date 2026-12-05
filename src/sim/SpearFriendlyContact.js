@@ -29,6 +29,7 @@ export class SpearFriendlyContact {
 
     for (const other of nearby) {
       if (!this._isFriendlyCandidate(soldier, other)) continue;
+      if (this._levelsPast(soldier, other)) continue;
 
       const dx = other.pos.x - soldier.pos.x;
       const dz = other.pos.z - soldier.pos.z;
@@ -76,6 +77,13 @@ export class SpearFriendlyContact {
       if (rel >= arcMin && rel <= arcMax) return true;
     }
     return false;
+  }
+
+  // A long spear in the second rank reaches past the man in front of it, so
+  // that man does not force it up (second-rank support needs it levelled).
+  static _levelsPast(soldier, other) {
+    return soldier.unitTypeDef.weaponType === 'spear' && soldier.formationRank === 1 &&
+      other.unitId === soldier.unitId && other.formationRank === 0;
   }
 
   static _isFriendlyCandidate(soldier, other) {

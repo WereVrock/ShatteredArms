@@ -7,6 +7,11 @@ import { BiomeField } from './BiomeField.js';
 import { TerrainGroundPass } from './TerrainGroundPass.js';
 import { TerrainObstaclePass } from './TerrainObstaclePass.js';
 import { TerrainFeaturePass } from './TerrainFeaturePass.js';
+import { TerrainRidgePass } from './TerrainRidgePass.js';
+import { TerrainCrossingPass } from './TerrainCrossingPass.js';
+import { TerrainHarborPass } from './TerrainHarborPass.js';
+import { TerrainHeat } from './TerrainHeat.js';
+import { TerrainLavaPass } from './TerrainLavaPass.js';
 
 const DEFAULT_REGION = { minX: -130, maxX: 130, minZ: -130, maxZ: 130 };
 
@@ -29,7 +34,7 @@ function mulberry32(seed) {
 // would stop at the foot of the bridge instead of reaching the deck edge.
 // Lifting them to `waterLevel` lets the water run right up to the bridge,
 // with the deck beveling up from the water edge to its interior height.
-function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
+export function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
   const H = terrain.height;
   const cs = terrain.cellSize;
   const b = terrain.bounds;
@@ -70,7 +75,7 @@ function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
 // Two straight wall obstacles along the bridge, offset perpendicular to
 // the road direction. These are the parapets — solid collision on both
 // sides of the deck so the bridge reads as a real structure.
-function addBridgeParapets(terrain, bridge, width) {
+export function addBridgeParapets(terrain, bridge, width) {
   const { x1, z1, x2, z2 } = bridge;
   const dx = x2 - x1, dz = z2 - z1;
   const len = Math.hypot(dx, dz);
@@ -106,7 +111,9 @@ function paintRoad(terrain, rng, region, chance) {
   if (rng() >= chance) return;
   const isStone = rng() < 0.5;
   const roadType = isStone ? TerrainType.ROAD_STONE : TerrainType.ROAD;
+  // Half-width. Bridges need room for a column between the parapets.
   const roadWidth = 2.2;
+  const bridgeWidth = 3.6;
 
   const x0 = (rng() - 0.5) * 60;
   const amp = 10 + rng() * 20;
@@ -119,18 +126,39 @@ function paintRoad(terrain, rng, region, chance) {
   };
   // Probe the full road width, not just the centreline: a road whose
   // EDGE clips the river must be a bridge across its whole width.
-  const probeR = roadWidth * 0.9;
+  const probeR = bridgeWidth * 0.9;
+  // The road ends at the sea; TerrainHarborPass builds a harbor there.
+  const sea = terrain.sea;
+  const atSea = (x, z) => !!sea && sea.distanceToCoast(x, z) < 1;
+  const nearSea = (x, z) => !!sea && sea.distanceToCoast(x, z) < 8;
 
   // Pass 1: pre-scan every waypoint against the UNPAINTED terrain.
   const waypoints = [];
+  // Places the road does not cross (an oasis, the volcano): it ends there
+  // and starts again on the other side.
+  const inGap = (x, z) => (terrain.roadGaps || []).some(g => Math.hypot(x - g.x, z - g.z) < g.r);
+
   for (let z = region.minZ; z <= region.maxZ; z += 1) {
     const x = x0 + amp * Math.sin(z * freq + phase);
-    const isBridge =
+    if (inGap(x, z)) {
+      waypoints.push({ x, z, isBridge: false, skip: true });
+      continue;
+    }
+    if (atSea(x, z)) {
+      // First or last dry point of the road: the harbor goes there.
+      if (sea.side === 0 && !terrain.roadEnd && !atSea(x, z + 1)) terrain.roadEnd = { x, z: z + 1 };
+      if (sea.side === 1 && !terrain.roadEnd && waypoints.length) {
+        terrain.roadEnd = waypoints[waypoints.length - 1];
+      }
+      waypoints.push({ x, z, isBridge: false, skip: true });
+      continue;
+    }
+    const isBridge = !nearSea(x, z) && (
       isWaterAt(x, z) ||
       isWaterAt(x + probeR, z) ||
       isWaterAt(x - probeR, z) ||
       isWaterAt(x, z + probeR) ||
-      isWaterAt(x, z - probeR);
+      isWaterAt(x, z - probeR));
     waypoints.push({ x, z, isBridge });
   }
 
@@ -139,8 +167,10 @@ function paintRoad(terrain, rng, region, chance) {
   const bridges = [];
   let current = null;
   for (const wp of waypoints) {
-    terrain.fillCircle(wp.x, wp.z, roadWidth,
-      wp.isBridge ? TerrainType.ROAD_STONE : roadType);
+    if (!wp.skip) {
+      terrain.fillCircle(wp.x, wp.z, wp.isBridge ? bridgeWidth : roadWidth,
+        wp.isBridge ? TerrainType.ROAD_STONE : roadType);
+    }
     if (wp.isBridge) {
       if (!current) current = { x1: wp.x, z1: wp.z, x2: wp.x, z2: wp.z };
       else { current.x2 = wp.x; current.z2 = wp.z; }
@@ -158,7 +188,7 @@ function paintRoad(terrain, rng, region, chance) {
     const waterLevel = terrain.waterLevel || 0;
     const targetHeight = Math.max(waterLevel + 0.65, 0.35);
     raiseBridgeCells(terrain, region, targetHeight, waterLevel);
-    for (const b of bridges) addBridgeParapets(terrain, b, roadWidth);
+    for (const b of bridges) addBridgeParapets(terrain, b, bridgeWidth);
   }
 }
 
@@ -200,8 +230,12 @@ function paintChannel(terrain, {
 function paintSea(terrain, rng, region) {
   // side: 0 = minZ, 1 = maxZ, 2 = minX, 3 = maxX
   const side = Math.floor(rng() * 4);
-  const depth = 100 + rng() * 60;         // sea width, world units
-  const coastAmp = 15 + rng() * 20;       // wavy coastline amplitude
+  // The coast lies just inside the playable field, so the sea is in view.
+  const mb = CombatConfig.mapBounds;
+  const edgeGap = side === 0 ? mb.minZ - region.minZ : side === 1 ? region.maxZ - mb.maxZ
+    : side === 2 ? mb.minX - region.minX : region.maxX - mb.maxX;
+  const depth = Math.max(100, edgeGap) + 100 + rng() * 50; // sea width from the region edge
+  const coastAmp = 12 + rng() * 14;       // wavy coastline amplitude
   const coastFreq = 0.015 + rng() * 0.01; // wave frequency along the coast
   const phase = rng() * Math.PI * 2;
 
@@ -211,6 +245,20 @@ function paintSea(terrain, rng, region) {
   const rows = terrain.rows;
   const types = terrain.types;
 
+  // Distance from the waterline: negative at sea, positive inland.
+  const distanceToCoast = (x, z) => {
+    // dist = distance inward from the sea edge, along = coordinate along
+    // the coastline used for the wave.
+    let dist, along;
+    if (side === 0)      { dist = z - region.minZ; along = x; }
+    else if (side === 1) { dist = region.maxZ - z; along = x; }
+    else if (side === 2) { dist = x - region.minX; along = z; }
+    else                 { dist = region.maxX - x; along = z; }
+    const wave = Math.sin(along * coastFreq + phase) * coastAmp +
+      Math.sin(along * coastFreq * 3.7 + phase * 2) * 4;
+    return dist - Math.max(20, depth + wave);
+  };
+
   for (let iz = 0; iz < rows; iz++) {
     for (let ix = 0; ix < cols; ix++) {
       const x = b.minX + (ix + 0.5) * cs;
@@ -218,25 +266,15 @@ function paintSea(terrain, rng, region) {
       if (x < region.minX || x > region.maxX ||
           z < region.minZ || z > region.maxZ) continue;
 
-      // dist = distance inward from the sea edge (positive), along =
-      // coordinate along the coastline used for the wave.
-      let dist, along;
-      if (side === 0)      { dist = z - region.minZ; along = x; }
-      else if (side === 1) { dist = region.maxZ - z; along = x; }
-      else if (side === 2) { dist = x - region.minX; along = z; }
-      else                 { dist = region.maxX - x; along = z; }
-
-      const wave = Math.sin(along * coastFreq + phase) * coastAmp;
-      const localDepth = Math.max(20, depth + wave);
-      if (dist > localDepth) continue;
-
+      const d = distanceToCoast(x, z);
       const idx = iz * cols + ix;
-      const f = dist / localDepth;
-      if (f < 0.55)      types[idx] = TerrainType.DEEP_WATER;
-      else if (f < 0.85) types[idx] = TerrainType.SHALLOW_WATER;
-      else               types[idx] = TerrainType.SAND;
+      if (d < -26)      types[idx] = TerrainType.DEEP_WATER;
+      else if (d < 0)   types[idx] = TerrainType.SHALLOW_WATER;
+      // A clean, continuous beach rather than noise-speckled sand.
+      else if (d < 34)  types[idx] = TerrainType.SAND;
     }
   }
+  terrain.sea = { side, distanceToCoast };
 }
 
 // Riverlands: 1-2 sinuous channels, arranged in one of three styles.
@@ -424,7 +462,8 @@ function computeDominantBiome(biomeGrid, terrain) {
 export class TerrainGenerator {
   static generate({
     seed = 1, preset = 'normal', bounds = CombatConfig.mapBounds,
-    region = DEFAULT_REGION, biome = 'auto', ruinType = 'random'
+    region = DEFAULT_REGION, biome = 'auto', ruinType = 'random',
+    armyFocus = null
   } = {}) {
     const presetName = TerrainPresets[preset] ? preset : 'normal';
     const p = TerrainPresets[presetName];
@@ -432,6 +471,8 @@ export class TerrainGenerator {
     const rng = mulberry32(seed);
     const terrain = new TerrainMap(bounds);
     terrain.region = region;
+    // Centres of the two armies: { a: {x,z}, b: {x,z} }. May be null.
+    terrain.armyFocus = armyFocus;
 
     const _tGen = performance.now();
     const biomeField = new BiomeField(seed, biome);
@@ -489,6 +530,11 @@ export class TerrainGenerator {
     // Modifies CELL TYPES only; the obstacle pass then responds naturally
     // (dense trees on forest floor, none on water, sparse on grass).
     TerrainFeaturePass.place(terrain, { rng, region, biomeGrid });
+    // Volcanic maps: volcano and lava, chosen the same way as the river.
+    const isVolcanic = (biome === 'volcanic') ||
+      (biome === 'auto' && biomeField.homeBiome && biomeField.homeBiome.id === 'volcanic');
+    const lavaLevel = elevationOn ? TerrainHeightGenerator.lakeLevelFor(relief) : null;
+    if (isVolcanic) TerrainLavaPass.paint(terrain, { rng, lakeLevel: lavaLevel });
     const _tFeature = performance.now();
 
     // Lakes sit in basins; the carve returns the water surface height.
@@ -502,15 +548,23 @@ export class TerrainGenerator {
     // They only raise terrain above surrounding ground, so they cannot
     // leave water floating (a raise cannot push a water bed BELOW level).
     TerrainFeaturePass.placeHeight(terrain, { rng, region, biomeGrid });
+    TerrainLavaPass.raise(terrain, { lakeLevel: lavaLevel });
     const _tHeightFeatures = performance.now();
 
     const forced = biome !== 'auto' ? Biomes[biome] : null;
     paintRoad(terrain, rng, region, forced ? forced.roadChance : 0.8);
     const _tRoad = performance.now();
 
+    TerrainRidgePass.place(terrain, { rng });
     TerrainObstaclePass.place(terrain, {
       rng, preset: p, region, biomeField, biomeGrid, seed, ruinType
     });
+    // Soldiers cannot wade: guarantee bridges over rivers and a dry route
+    // between the armies, then clear anything left standing in the water.
+    TerrainCrossingPass.place(terrain, { region });
+    TerrainLavaPass.clear(terrain);
+    TerrainHarborPass.place(terrain, { rng });
+    TerrainHeat.build(terrain, biomeGrid);
     const _tObs = performance.now();
 
     terrain.touch();

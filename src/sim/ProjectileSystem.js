@@ -31,6 +31,7 @@
 //                    Currently a no-op in the renderer; emitted for
 //                    future impact-dust / audio work.
 import { Projectile } from './Projectile.js';
+import { OfficerStats } from '../config/OfficerConfig.js';
 import {
   CombatConfig,
   WeaponMatchup,
@@ -363,6 +364,9 @@ _resolveHit(proj, defender, byId) {
         if (mod !== undefined) damage *= mod;
       }
     }
+
+    // Officers (see OfficerConfig).
+    if (shooter?.officer) damage *= OfficerStats[shooter.officer.rank].damageMult;
 
     defender.hp -= damage;
     this.events.push({

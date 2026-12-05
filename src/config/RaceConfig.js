@@ -134,13 +134,15 @@ export const Races = {
     // — see that method for how rows/cols are expanded.
     unitSizeMultiplier: 2.0,
 
-    // 10% less damage from spears. Other weapon types default to 1.0 —
+    // 25% less damage from long spears (short spears are unaffected). At
+    // 0.75 a human spear needs 4 frontal hits on a basic goblin, not 3;
+    // 0.9 rarely changed the hit count. Other weapon types default to 1.0 —
     // the incoming-damage table is a spot modifier, not a full armour
     // profile. A goblin cavalry added later will still take the cavalry
     // category modifier (DefenderCategoryDamageModifiers.cavalry) on top
     // of this, because race and category are separate layers.
     incomingDamageMultipliers: {
-      spear: 0.9
+      spear: 0.75
     },
 
     // Qualitative trait flags. See Properties.js for the concept and the
@@ -150,7 +152,8 @@ export const Races = {
     properties: [
       Property.DIRTY_FIGHTING,
       Property.EXPENDABLE,
-      Property.FAST_TIRING
+      Property.FAST_TIRING,
+      Property.SELFISH_ROUT
     ],
 
     // DIRTY_FIGHTING numeric tuning. Read by CombatResolutionSystem
@@ -214,7 +217,7 @@ export const Races = {
       spear: 1.5,
       shortSpear: 1.5
     },
-    properties: []
+    properties: [Property.SELFISH_ROUT]
   },
 
   // Hobgoblin race. Extracted from the previous "hobgoblinSwordsman
@@ -237,7 +240,7 @@ export const Races = {
     fatigueDrainMultiplier: 1.0,
     unitSizeMultiplier: 0.9,
     incomingDamageMultipliers: {},
-    properties: [Property.DIRTY_FIGHTING],
+    properties: [Property.DIRTY_FIGHTING, Property.SELFISH_ROUT],
     dirtyFighting: {
       flankDamageMult: 1.5,
       frontalDamageMult: 0.75
@@ -277,7 +280,7 @@ export const Races = {
   //                                supplied by championHp override on
   //                                ChampionConfig (126)
   //   fatigueDrainMultiplier 1.0 — preserves current rate
-  //   incomingDamageMultipliers { spear: 0.9 } — goblin spear resist
+  //   incomingDamageMultipliers { spear: 0.75 } — goblin spear resist
   //   properties [DIRTY_FIGHTING] — personal effect
   //   dirtyFighting { flank 1.5, frontal 0.75 } — same as goblin
   goblin_warlord_champion: {
@@ -291,9 +294,9 @@ export const Races = {
     fatigueDrainMultiplier: 1.0,
     unitSizeMultiplier: 1.0,
     incomingDamageMultipliers: {
-      spear: 0.9
+      spear: 0.75
     },
-    properties: [Property.DIRTY_FIGHTING],
+    properties: [Property.DIRTY_FIGHTING, Property.SELFISH_ROUT],
     dirtyFighting: {
       flankDamageMult: 1.5,
       frontalDamageMult: 0.75
@@ -318,7 +321,27 @@ export function getRace(raceId) {
 // type with no `race` field is treated as the default race.
 export function raceOf(unitTypeDef) {
   if (!unitTypeDef) return Races[DEFAULT_RACE];
-  return getRace(unitTypeDef.race);
+  const race = getRace(unitTypeDef.race);
+  return unitTypeDef.raceModifiers ? modifiedRace(unitTypeDef, race) : race;
+}
+
+// A type with raceModifiers ({ damageMult, hpMult, maxMoraleAdd }) reads its
+// own adjusted copy of the race record. Cached: type defs never change.
+const modifiedRaces = new WeakMap();
+
+function modifiedRace(unitTypeDef, race) {
+  let derived = modifiedRaces.get(unitTypeDef);
+  if (!derived) {
+    const m = unitTypeDef.raceModifiers;
+    derived = {
+      ...race,
+      damageMultiplier: race.damageMultiplier * (m.damageMult ?? 1),
+      hpMultiplier: race.hpMultiplier * (m.hpMult ?? 1),
+      maxMoraleMultiplier: race.maxMoraleMultiplier + (m.maxMoraleAdd ?? 0)
+    };
+    modifiedRaces.set(unitTypeDef, derived);
+  }
+  return derived;
 }
 
 // True when a race can field skeleton-bodied units. Races that opt out

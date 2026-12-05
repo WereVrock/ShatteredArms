@@ -97,6 +97,9 @@ export class TerrainMap {
   // Builds the nav grid now instead of on the first order.
   warmNav() { this._nav().ensureBuilt(); }
 
+  // The same build as a generator, for spreading over frames.
+  navBuildSteps() { return this._nav().rebuildSteps(); }
+
   // Distance to the nearest obstacle / blocked cell; -1 inside blocked terrain.
   navClearanceAt(x, z) { return this._nav().clearanceAt(x, z); }
 
@@ -114,6 +117,14 @@ export class TerrainMap {
   typeAt(x, z) {
     const i = this.cellIndexAt(x, z);
     return i < 0 ? TerrainType.GRASS : this.types[i];
+  }
+
+  // Desert heat at a point (see TerrainConfig.heat). heatMask is written by
+  // the generator; terrain without it is never hot.
+  isHot(x, z) {
+    if (!this.heatMask) return false;
+    const i = this.cellIndexAt(x, z);
+    return i >= 0 && this.heatMask[i] === 1;
   }
 
   isBlocked(x, z) {

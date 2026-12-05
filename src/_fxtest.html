@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>body{margin:0;background:#567}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script></head>
+<body><script type="module">
+const base = new URL('./', location.href).href;
+// Force fresh modules (static preview caches ES modules).
+for (const f of ['render/SoldierView.js','render/DeathEffects.js','render/MountGait.js','render/ChargobDeathMotion.js','render/SoldierInstancer.js','render/BattleRenderer.js']) await fetch(base + f, { cache: 'reload' });
+const THREE = await import('three');
+const { Soldier } = await import(base + 'sim/Soldier.js');
+const { UnitTypes } = await import(base + 'config/UnitTypes.js');
+const { SoldierView } = await import(base + 'render/SoldierView.js');
+const { SoldierInstancer } = await import(base + 'render/SoldierInstancer.js');
+const { DeathEffects } = await import(base + 'render/DeathEffects.js');
+await import(base + 'render/BattleRenderer.js');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445533, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(4, 8, 3); scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshStandardMaterial({ color: 0x6a7a4a }));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+scene.add(new THREE.GridHelper(40, 40, 0x333333, 0x555555));
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 300);
+
+let instancer, effects, views = [];
+const T = window.T = {};
+T.types = Object.keys(UnitTypes);
+T.setup = (rows, opts = {}) => {
+  for (const v of views) { instancer.release(v); }
+  if (effects) for (const p of [...effects.props]) effects._remove(p);
+  if (instancer) instancer.dispose();
+  instancer = new SoldierInstancer(scene, opts.instanced !== false);
+  effects = new DeathEffects(scene, instancer);
+  views = rows.map(([typeId, x, z, facing, undead]) => {
+    const s = new Soldier({ unitId: 1, teamId: 0, unitTypeDef: UnitTypes[typeId], x, z, facing, isUndead: !!undead });
+    const v = new SoldierView(s, scene); instancer.adopt(v); return v;
+  });
+  T.views = views; T.effects = effects;
+};
+T.cam = (x, y, z, tx = 0, ty = 0.3, tz = 0) => { camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); camera.updateMatrixWorld(); };
+T.step = (seconds, mutate) => {
+  const dt = 1 / 60;
+  for (let t = 0; t < seconds; t += dt) {
+    if (mutate) mutate(dt);
+    for (const v of views) { effects.check(v); v.sync(camera.position, new Map(), dt); }
+    effects.update(dt);
+  }
+  scene.updateMatrixWorld();
+  instancer.update((function* () { yield* views; yield* effects.props; })(), camera, new THREE.Vector3(), 100);
+  renderer.render(scene, camera);
+};
+T.kill = () => { for (const v of views) { v.soldier.state = 'dead'; v.soldier.hp = 0; } };
+// World height span of each view: a flat corpse is low.
+T.measure = () => views.map((v) => {
+  v.group.updateMatrixWorld(true);
+  const b = new THREE.Box3();
+  const h = v.horseBase || v.group; b.setFromObject(h, true);
+  return [v.soldier.unitTypeDef.id, v.soldier.bodyVariant, +v.soldier.facing.toFixed(1), +b.min.y.toFixed(2), +b.max.y.toFixed(2), v.mountFled];
+});
+window.READY = true;
+</script></body></html>

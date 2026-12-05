@@ -1,4 +1,5 @@
 import { RenderBisect } from './RenderBisect.js';
+import { AIProfiler } from '../ai/AIProfiler.js';
 
 // Frame / tick profiler, extracted from main.js. Wraps the renderer's per-frame
 // sync and render calls, keeps a rolling window of timings and prints a summary
@@ -43,6 +44,7 @@ export class FrameDiagnostics {
 
     // Filled by main.js's loop (see _recordLoopTimings there).
     this.loopTimings = { pre: [], tick: [], post: [] };
+    AIProfiler.enabled = true;
 
     this.frameStarts = [];
     this.syncTimes = [];
@@ -190,6 +192,7 @@ export class FrameDiagnostics {
     console.log('%c[instancing]', 'color:#8c8', battleRenderer.getInstancingStats());
     if (simulation && simulation.tickProfile) {
       console.log('%c[tick-diag]', 'color:#c8a', simulation.tickProfile.drainReport());
+      console.log('%c[ai-diag]', 'color:#ca8', AIProfiler.drainReport());
     }
 
     const census = meshCount >= 0

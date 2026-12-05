@@ -1,10 +1,17 @@
-import { SoldierView } from './SoldierView.js';
+// ===== BattleRenderer.js =====
+import {
+  SoldierView,
+  setNearSyncPeriod,
+  processLodQueue,
+  drainLodStats
+} from './SoldierView.js';
 import { ProjectileView } from './ProjectileView.js';
 import { ShieldBreakView } from './ShieldBreakView.js';
 import { RangeCircleView } from './RangeCircleView.js';
 import { PathLineView } from './PathLineView.js';
 import { CorridorDebugView } from './CorridorDebugView.js';
 import { FormationSlotDebugView } from './FormationSlotDebugView.js';
+import { ChargobAreaDebugView } from './ChargobAreaDebugView.js';
 import { UnitOverlayView } from './UnitOverlayView.js';
 import { SelectionRingFactory } from './SelectionRingFactory.js';
 import { isRanged, getRangedRange } from '../config/UnitClasses.js';
@@ -14,6 +21,9 @@ import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { WeatherParticles } from './WeatherParticles.js';
 import { BiomeVisuals } from '../config/BiomeVisuals.js';
+import { PerfProbe } from './PerfProbe.js';
+import { GroundFxView } from './GroundFxView.js';
+import { DeathEffects } from './DeathEffects.js';
 
 // Owns SoldierViews, active projectiles, short-lived effect views, and
 // per-unit range circles, drives per-frame sync from sim state, and
@@ -50,6 +60,7 @@ export class BattleRenderer {
     this.debugPathLine = new PathLineView(sceneSetup.scene);
     this.corridorDebugView = new CorridorDebugView(sceneSetup.scene);
     this.formationSlotDebugView = new FormationSlotDebugView(sceneSetup.scene);
+    this.chargobAreaDebugView = new ChargobAreaDebugView(sceneSetup.scene);
     this.unitOverlayView = new UnitOverlayView(sceneSetup.scene);
 
     // One InstancedMesh carrying every selected soldier's ring. Replaces
@@ -77,12 +88,21 @@ export class BattleRenderer {
       SettingsStore.get().instancedRendering !== false
     );
     this._selectedUnitsProvider = null;
+    this._deathEffects = new DeathEffects(sceneSetup.scene, this._instancer);
 
     // Ambient particle layer. Kind is set per biome in _syncWeather();
     // null means no particles (most biomes have none).
     this._weather = new WeatherParticles(sceneSetup.scene);
+    this._groundFx = new GroundFxView(sceneSetup.scene);
     this._currentBiomeId = undefined;
     this._particleBounds = 120;
+
+    // Dev-only: run `__perfProbe()` in the console to measure per-group
+    // render cost. Delete together with PerfProbe.js when done tuning.
+    if (typeof window !== 'undefined') {
+      window.__perfProbe = () => PerfProbe.run(this.sceneSetup);
+      window.__sceneCensus = () => this.dumpSceneCensus();
+    }
   }
 
   setDebugPathUnit(unit) {
@@ -147,10 +167,15 @@ setPlayerTeamId(teamId) {
       this._applyRangedEvent(event);
     }
 
+    this._updateAnimationRate();
     const cameraPos = this.sceneSetup.camera.position;
     for (const view of this.views.values()) {
+      this._deathEffects.check(view);
       view.sync(cameraPos, unitsById, deltaSeconds);
     }
+    this._deathEffects.update(deltaSeconds);
+    // Rebuild LOD models nearest-first within a time budget (see SoldierView).
+    processLodQueue(cameraPos, unitsById, 6);
 
     // Instancing: follow the Graphics toggle, then rebuild the instance
     // buckets from the poses the views just wrote. Runs after every
@@ -158,11 +183,11 @@ setPlayerTeamId(teamId) {
     const settings = SettingsStore.get();
     const wantInstancing = settings.instancedRendering !== false;
     if (wantInstancing !== this._instancer.enabled) {
-      this._instancer.setEnabled(wantInstancing, this.views.values());
+      this._instancer.setEnabled(wantInstancing, this._drawables());
     }
     const shadowRange = parseFloat(settings.soldierShadowRange);
     this._instancer.update(
-      this.views.values(),
+      this._drawables(),
       this.sceneSetup.camera,
       this.sceneSetup.cameraTarget,
       shadowRange > 0 ? Math.min(shadowRange, SHADOW_CASTER_RANGE) : SHADOW_CASTER_RANGE
@@ -212,8 +237,18 @@ setPlayerTeamId(teamId) {
       this.formationSlotDebugView.setUnits([]);
     }
     this.formationSlotDebugView.sync();
+    this.chargobAreaDebugView.setUnits(this.formationSlotDebugView.getUnits());
+    this.chargobAreaDebugView.sync();
 
+    this._groundFx.update(
+      ActiveTerrain.get(), allSoldiers, this.sceneSetup.cameraTarget, deltaSeconds);
     this._syncWeather(deltaSeconds);
+  }
+
+  // Everything the instancer draws: soldier views plus death props.
+  *_drawables() {
+    yield* this.views.values();
+    yield* this._deathEffects.props;
   }
 
   // Keeps the ambient particle kind in sync with the active terrain's
@@ -222,6 +257,10 @@ setPlayerTeamId(teamId) {
   _syncWeather(deltaSeconds) {
     const terrain = ActiveTerrain.get();
     const biomeId = terrain ? terrain.dominantBiome : null;
+
+    // Read live so the Graphics setting applies immediately. setQuality is a
+    // no-op unless the value changed.
+    this._weather.setQuality(SettingsStore.get().weatherQuality);
 
     if (biomeId !== this._currentBiomeId) {
       this._currentBiomeId = biomeId;
@@ -433,8 +472,36 @@ setPlayerTeamId(teamId) {
     return [];
   }
 
+  // Decides how often near soldiers run their full sync. 'auto' switches to
+  // every 2nd frame when the smoothed frame time exceeds 22 ms and back when
+  // it is under 18.5 ms, but never sooner than 5 s after switching, so a
+  // borderline frame rate cannot make it flap.
+  _updateAnimationRate() {
+    const mode = SettingsStore.get().animationRate;
+    let half;
+    if (mode === 'half') {
+      half = true;
+    } else if (mode === 'full') {
+      half = false;
+    } else {
+      const now = performance.now();
+      const ms = this.sceneSetup._frameMsEma;
+      half = this._animHalf === true;
+      if (ms !== undefined) {
+        if (!half && ms > 22) {
+          half = true;
+          this._animHalfSince = now;
+        } else if (half && ms < 18.5 && now - (this._animHalfSince || 0) > 5000) {
+          half = false;
+        }
+      }
+    }
+    this._animHalf = half;
+    setNearSyncPeriod(half ? 2 : 1);
+  }
+
   getInstancingStats() {
-    return this._instancer.describe();
+    return this._instancer.describe() + ' ' + drainLodStats();
   }
 
   // TEMPORARY: material census. Groups every material attached to any
@@ -468,6 +535,48 @@ setPlayerTeamId(teamId) {
       .slice(0, 20)
       .map((g) => ({ count: g.count, key: g.key }));
     console.log(`[mat-census] ${groups.size} unique material groups`);
+    console.table(rows);
+  }
+
+  // Dev-only: counts everything in the scene grouped by kind, to find where
+  // the combat-time growth of geometries / materials comes from. Run it once
+  // before combat and once during, then compare the top rows.
+  dumpSceneCensus() {
+    const groups = new Map();
+    let total = 0;
+    this.sceneSetup.scene.traverse((o) => {
+      total++;
+      const geo = o.geometry;
+      const mat = Array.isArray(o.material) ? o.material[0] : o.material;
+      const parent = o.parent;
+      const pos = geo && geo.attributes && geo.attributes.position;
+      const key = [
+        o.type,
+        'vis=' + (o.visible ? 1 : 0),
+        'geo=' + (geo ? geo.type + '/' + (pos ? pos.count : '?') : '-'),
+        'mat=' + (mat ? mat.type : '-'),
+        'order=' + o.renderOrder,
+        'parent=' + (parent ? parent.type : '-'),
+        'ud=' + Object.keys(o.userData || {}).slice(0, 3).join(',')
+      ].join(' | ');
+      let g = groups.get(key);
+      if (!g) { g = { key, count: 0, geos: new Set(), mats: new Set() }; groups.set(key, g); }
+      g.count++;
+      if (geo) g.geos.add(geo);
+      if (mat) g.mats.add(mat);
+    });
+    const rows = Array.from(groups.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 25)
+      .map((g) => ({
+        count: g.count,
+        uniqueGeo: g.geos.size,
+        uniqueMat: g.mats.size,
+        key: g.key
+      }));
+    const mem = this.sceneSetup.renderer.info.memory;
+    console.log(`[scene-census] objects=${total} groups=${groups.size} ` +
+      `gpuGeoms=${mem.geometries} gpuTex=${mem.textures}`);
     console.table(rows);
   }
 

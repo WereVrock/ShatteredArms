@@ -2,14 +2,14 @@
 // Composes an SVG unit icon: a weapon as the main element, with optional
 // supporting elements layered around it —
 //   shield behind the weapon (if the unit type carries one)
-//   horse head to the right side (if the unit is cavalry)
+//   (cavalry, hound and chargob units show the animal instead of a weapon)
 //   goblin head top-right corner (if the unit is of the goblin race)
 //   skull top-left corner (if the unit is undead)
 //
 // SPECIAL CASES
 //   - Goblin Warlord (bodyVariant or championBodyVariant ===
-//     'goblinWarlord'): the icon is the hooded warlord FACE ONLY. No
-//     weapon, no shield, no horse. The cowl + war-crown + green face is
+//     'goblinWarlord'): the icon is the hooded warlord BUST ONLY. No
+//     weapon, no shield, no horse. The cowl + green face is
 //     the character's whole identity at icon scale, and it is drawn to
 //     fill most of the viewbox.
 //
@@ -26,6 +26,7 @@
 // space and the SVG element is sized by CSS.
 
 import { isCavalry } from '../config/UnitClasses.js';
+import { beastKind, beastLayer, megabowLayer, BEAST_CENTERS } from './UnitIconBeasts.js';
 
 const VIEWBOX = '0 0 100 100';
 
@@ -51,10 +52,14 @@ function swordLayer() {
   `;
 }
 
+// Long spear: a thin pike corner to corner with a narrow head.
 function spearLayer() {
   return `
-    <rect x="34" y="20" width="4" height="70" fill="#5a3d20"/>
-    <polygon points="36,2 43,20 36,30 29,20" fill="#c0c0c0"/>
+    <g transform="rotate(32 50 50)">
+      <rect x="47" y="2" width="6" height="108" fill="#8a6238"/>
+      <polygon points="50,-20 56,-2 50,8 44,-2" fill="#c0c0c0"/>
+      <rect x="45" y="8" width="10" height="3" fill="#c0c0c0"/>
+    </g>
   `;
 }
 
@@ -90,24 +95,19 @@ function clubLayer() {
   `;
 }
 
-// Short spear: short shaft, spear head sitting low.
+// Short spear: stubby thick shaft under a broad winged leaf blade.
 function shortSpearLayer() {
   return `
-    <rect x="34" y="44" width="4" height="46" fill="#5a3d20"/>
-    <polygon points="36,20 43,44 36,50 29,44" fill="#c0c0c0"/>
+    <rect x="32" y="56" width="8" height="30" fill="#5a3d20"/>
+    <polygon points="36,12 52,38 41,52 31,52 20,38" fill="#c0c0c0"/>
+    <rect x="21" y="52" width="30" height="5" rx="2" fill="#c0c0c0"/>
+    <circle cx="36" cy="89" r="5" fill="#4a3018"/>
   `;
 }
 
-// Crew-served crossbow (goblin megabow): horizontal stock, big prod at the
-// front, bolt on the rail.
+// Crew-served goblin megabow.
 function crossbowLayer() {
-  return `
-    <rect x="10" y="46" width="66" height="8" fill="#5a3d20"/>
-    <path d="M 58 10 Q 80 50 58 90" fill="none" stroke="#3a2414" stroke-width="5"/>
-    <line x1="58" y1="10" x2="58" y2="90" stroke="#ddd" stroke-width="1.5"/>
-    <rect x="28" y="49" width="56" height="2.5" fill="#8a5a24"/>
-    <polygon points="94,50 82,44 82,56" fill="#c0c0c0"/>
-  `;
+  return megabowLayer({ wood: '#9a7044', metal: '#d4d4d4', cut: '#1a1408' });
 }
 
 const WEAPON_LAYERS = {
@@ -120,31 +120,11 @@ const WEAPON_LAYERS = {
 
 // --- accents ---------------------------------------------------------------
 
-// Horse head in profile, facing right. Flesh (not bone) — used for living
-// cavalry.
-function horseHeadLayer() {
-  return `
-    <path d="
-      M 68 68
-      L 68 35
-      L 70 28
-      L 72 22
-      L 74 28
-      L 76 22
-      L 78 28
-      L 82 30
-      Q 90 32 94 40
-      L 94 46
-      L 92 49
-      L 86 46
-      L 82 42
-      L 80 42
-      L 80 68
-      Z
-    " fill="#4a2f1a" stroke="#2a1a0e" stroke-width="1"/>
-    <circle cx="83" cy="37" r="1.5" fill="#1a1408"/>
-  `;
-}
+const BEAST_COLORS = {
+  horse:   { fill: '#8a5a32', stroke: '#2a1a0e', cut: '#1a1408', trim: '#2f1d10' },
+  hound:   { fill: '#8d7a66', stroke: '#2e241a', cut: '#1a1408', trim: '#d8d8d8' },
+  chargob: { fill: '#7a6a5c', stroke: '#2e241a', cut: '#1a1408', trim: '#e8dfc4' }
+};
 
 // Skeleton-horse HEAD AND NECK, drawn side-on facing right. Replaces the
 // whole composite for undead cavalry: no weapon, no skull corner accent.
@@ -229,50 +209,38 @@ function goblinLayer() {
   `;
 }
 
-// Hooded Goblin Warlord FACE, drawn to fill most of the viewbox. Used as
-// the WHOLE icon when the unit's body variant is 'goblinWarlord' — no
-// weapon, no shield, no other accents. A dark cowl wraps the head with a
-// green face in the opening and a gold war-crown on the brow.
+// Goblin Warlord bust, drawn to fill the viewbox. Used as the WHOLE icon
+// when the unit's body variant is 'goblinWarlord': no weapon, no shield,
+// no other accents. Black cowl, spiked pauldrons, no crown (user's call).
 function goblinWarlordFaceLayer() {
-  const crown = '#c8b060';
   return `
-    <!-- Hood silhouette: peaked cowl, side rims hanging past the cheeks -->
-    <path d="M 26 74
-             Q 14 62 16 44
-             Q 20 20 50 16
-             Q 80 20 84 44
-             Q 86 62 74 74
-             L 68 68
-             L 66 56
-             L 34 56
-             L 32 68
-             Z"
-          fill="#08080c" stroke="#2a2a3a" stroke-width="1.6"
-          stroke-linejoin="round"/>
-
-    <!-- Face opening: green skin visible in the hood's gap -->
-    <ellipse cx="50" cy="52" rx="16" ry="14" fill="#5a6a32"/>
-
-    <!-- Mean narrow eyes -->
-    <ellipse cx="44" cy="50" rx="3" ry="3.4" fill="#1a1408"/>
-    <ellipse cx="56" cy="50" rx="3" ry="3.4" fill="#1a1408"/>
-
-    <!-- Nose -->
-    <polygon points="50,55 45,64 55,64" fill="#4a5a20"/>
-
-    <!-- War-crown heraldry on the hood brow -->
-    <path d="M 34 32
-             L 39 18
-             L 44 32
-             L 50 16
-             L 56 32
-             L 61 18
-             L 66 32
-             L 64 40
-             L 36 40 Z"
-          fill="${crown}" stroke="#4a3a10" stroke-width="1"
-          stroke-linejoin="round"/>
-  `;
+    <!-- Pauldrons with bone spikes and gold rivets -->
+    <path d="M 4 98 Q 4 74 24 70 Q 36 70 40 80 L 40 98 Z" fill="#5a5a68" stroke="#15151c" stroke-width="2"/>
+    <path d="M 96 98 Q 96 74 76 70 Q 64 70 60 80 L 60 98 Z" fill="#5a5a68" stroke="#15151c" stroke-width="2"/>
+    <polygon points="12,76 9,62 20,71" fill="#d8d0b8" stroke="#15151c" stroke-width="1.2"/>
+    <polygon points="88,76 91,62 80,71" fill="#d8d0b8" stroke="#15151c" stroke-width="1.2"/>
+    <circle cx="17" cy="84" r="2.6" fill="#d4af37"/>
+    <circle cx="83" cy="84" r="2.6" fill="#d4af37"/>
+    <!-- Hood: peaked black cowl, pale rim so it reads on dark cards -->
+    <path d="M 50 12 Q 74 14 83 34 Q 90 52 80 70 L 70 90 L 50 98 L 30 90 L 20 70 Q 10 52 17 34 Q 26 14 50 12 Z" fill="#14141c" stroke="#6a6a82" stroke-width="2.2"/>
+    <!-- Face, with the brow in the shadow of the hood -->
+    <path d="M 50 31 Q 70 32 73 48 Q 75 62 67 74 Q 59 88 50 90 Q 41 88 33 74 Q 25 62 27 48 Q 30 32 50 31 Z" fill="#6f8c3a" stroke="#050508" stroke-width="2.4"/>
+    <path d="M 28 48 Q 31 33 50 32 Q 69 33 72 48 L 50 54 Z" fill="#47602a"/>
+    <!-- Angry brows over slit-pupilled yellow eyes -->
+    <polygon points="29,43 48,52 47,55.5 30,49" fill="#15170c"/>
+    <polygon points="71,43 52,52 53,55.5 70,49" fill="#15170c"/>
+    <polygon points="32,50.5 46,56 43,60 35,58" fill="#ffc928" stroke="#15170c" stroke-width="1.4"/>
+    <polygon points="68,50.5 54,56 57,60 65,58" fill="#ffc928" stroke="#15170c" stroke-width="1.4"/>
+    <ellipse cx="40.5" cy="56.6" rx="1.2" ry="2.8" fill="#15170c"/>
+    <ellipse cx="59.5" cy="56.6" rx="1.2" ry="2.8" fill="#15170c"/>
+    <!-- Long hooked nose -->
+    <path d="M 47.5 54 L 52.5 54 L 57 67 Q 56 72 50 74 Q 44 72 43 67 Z" fill="#87a648" stroke="#34461a" stroke-width="1.4"/>
+    <!-- Snarling mouth with teeth and two big tusks -->
+    <path d="M 35 73 Q 42 77 50 77 Q 58 77 65 73 Q 61 85 50 85 Q 39 85 35 73 Z" fill="#1c0e0a"/>
+    <polygon points="43,76.5 45.5,80 48,77" fill="#e8dfc4"/>
+    <polygon points="52,77 54.5,80 57,76.5" fill="#e8dfc4"/>
+    <polygon points="37.5,83 37,70 44,81.5" fill="#f2ead0" stroke="#4a3a20" stroke-width="1"/>
+    <polygon points="62.5,83 63,70 56,81.5" fill="#f2ead0" stroke="#4a3a20" stroke-width="1"/>  `;
 }
 
 // --- composer --------------------------------------------------------------
@@ -307,9 +275,19 @@ export function unitIconSvg(unitTypeDef, isUndead) {
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}</svg>`;
   }
 
+  // --- Animal units: the animal head or silhouette fills the icon ---------
+  const beast = beastKind(unitTypeDef, isUndead);
+  if (beast) {
+    if (unitTypeDef.hasShield && beast !== 'chargob') parts.push(shieldLayer());
+    const c = BEAST_CENTERS[beast];
+    const scale = beast === 'chargob' ? 1 : 0.9;
+    parts.push(`<g transform="translate(52 52) scale(${scale}) translate(${-c.cx} ${-c.cy})">`
+      + beastLayer(beast, BEAST_COLORS[beast]) + '</g>');
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}</svg>`;
+  }
+
   // --- Standard composition ----------------------------------------------
   if (unitTypeDef && unitTypeDef.hasShield) parts.push(shieldLayer());
-  if (isCav) parts.push(horseHeadLayer());
 
   const weaponType = unitTypeDef ? unitTypeDef.weaponType : null;
   // Goblin slave carries a club in the body model even though the SIM

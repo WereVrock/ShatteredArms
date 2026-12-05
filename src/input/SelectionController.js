@@ -136,7 +136,7 @@ export class SelectionController {
     let bestDepth = Infinity;
 
     for (const unit of this.units) {
-      const alive = unit.getAliveSoldiers();
+      const alive = unit.getAliveSoldiers().concat(this._beastPickPoints(unit));
       if (alive.length === 0) continue;
 
       for (const s of alive) {
@@ -287,6 +287,23 @@ export class SelectionController {
     });
   }
 
+  // Chargob beasts live in unit.companions, not in unit.soldiers. Each beast
+  // gives three pick points along its body (rump, centre, head) so a click on
+  // any part of the long body selects the whole unit.
+  _beastPickPoints(unit) {
+    if (unit.companionKind !== 'chargob') return [];
+    const out = [];
+    for (const b of unit.companions) {
+      if (!b.isAlive() || b.beastDetached) continue;
+      const fx = Math.sin(b.facing);
+      const fz = Math.cos(b.facing);
+      for (const off of [-0.7, 0, 1.2]) {
+        out.push({ pos: { x: b.pos.x + fx * off, z: b.pos.z + fz * off } });
+      }
+    }
+    return out;
+  }
+
   _cancelDragSelect() {
     this.dragStartScreen = null;
     this.isDragSelecting = false;
@@ -330,7 +347,7 @@ export class SelectionController {
 
     for (const unit of this.units) {
       if (!this.isControllable(unit)) continue;
-      for (const soldier of unit.getAliveSoldiers()) {
+      for (const soldier of unit.getAliveSoldiers().concat(this._beastPickPoints(unit))) {
         const gy = ActiveTerrain.heightAt(soldier.pos.x, soldier.pos.z);
         const screenPos = this._worldToScreen(soldier.pos.x, gy + 0.5, soldier.pos.z, canvasRect);
         if (screenPos.x >= rect.left && screenPos.x <= rect.right &&

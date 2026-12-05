@@ -82,15 +82,29 @@ export class Pathfinder {
   // ---- grid build ---------------------------------------------------------
 
   rebuild() {
-    const t = this.terrain;
-    this._buildClearance(t);
-    this._stampObstacles(t);
-    this._buildCosts(t);
-    this._buildHeights(t);
-    this.builtVersion = t.version;
+    const steps = this.rebuildSteps();
+    while (!steps.next().done);
   }
 
-  _buildClearance(t) {
+  // The grid build as a generator, so it can be spread over many frames.
+  // Gives up if a synchronous rebuild (an order arriving early) got there
+  // first.
+  *rebuildSteps() {
+    const t = this.terrain;
+    const version = t.version;
+    const stages = [
+      this._buildClearance, this._stampObstacles, this._buildCosts, this._buildHeights
+    ];
+    for (const stage of stages) {
+      for (const _ of stage.call(this, t)) {
+        yield;
+        if (this.builtVersion === version || t.version !== version) return;
+      }
+    }
+    this.builtVersion = version;
+  }
+
+  *_buildClearance(t) {
     const { cols, rows, cellSize: cs, types } = t;
     const N = cols * rows;
     const MAXC = NAV.maxClearance;
@@ -110,9 +124,10 @@ export class Pathfinder {
         anyBlocked = true;
       }
     }
-    if (!anyBlocked) return;
+    yield;
 
-    for (let z = 0; z < rows; z++) {
+    if (anyBlocked) for (let z = 0; z < rows; z++) {
+      if ((z & 63) === 63) yield;
       for (let x = 0; x < cols; x++) {
         const i = z * cols + x;
         let d = dist[i];
@@ -125,7 +140,8 @@ export class Pathfinder {
         dist[i] = d;
       }
     }
-    for (let z = rows - 1; z >= 0; z--) {
+    if (anyBlocked) for (let z = rows - 1; z >= 0; z--) {
+      if ((z & 63) === 63) yield;
       for (let x = cols - 1; x >= 0; x--) {
         const i = z * cols + x;
         let d = dist[i];
@@ -144,7 +160,7 @@ export class Pathfinder {
     }
   }
 
-  _stampObstacles(t) {
+  *_stampObstacles(t) {
     const { cols, rows, cellSize: cs } = t;
     const MAXC = NAV.maxClearance;
     const clearance = this.clearance;
@@ -152,7 +168,9 @@ export class Pathfinder {
     const half = cs * 0.5;
     this.pathClear.set(clearance);
 
+    let stamped = 0;
     for (const o of t.obstacles) {
+      if ((++stamped & 255) === 0) yield;
       const isWall = o.x1 !== undefined;
       const major = isMajorObstacle(o);
       const pathClear = this.pathClear;
@@ -200,7 +218,7 @@ export class Pathfinder {
     return d <= reach + support;
   }
 
-  _buildCosts(t) {
+  *_buildCosts(t) {
     const N = t.cols * t.rows;
     const types = t.types;
     const clearance = this.clearance;
@@ -208,6 +226,7 @@ export class Pathfinder {
       const cost = this.cost[m];
       let minCost = Infinity;
       for (let i = 0; i < N; i++) {
+        if ((i & 65535) === 65535) yield;
         const def = TerrainTypes[types[i]];
         const speed = Math.max(0.05, m === 1 ? def.mounted : def.foot);
         let c = 1 / speed;
@@ -222,11 +241,12 @@ export class Pathfinder {
     }
   }
 
-  _buildHeights(t) {
+  *_buildHeights(t) {
     const { cols, rows } = t;
     this.hasElevation = t.hasElevation;
     if (!t.hasElevation) return;
     for (let iz = 0; iz < rows; iz++) {
+      if ((iz & 63) === 63) yield;
       for (let ix = 0; ix < cols; ix++) {
         this.cellH[iz * cols + ix] = t.heightAt(t.cellCenterX(ix), t.cellCenterZ(iz));
       }

@@ -117,3 +117,8 @@ export function unitXpProgress(level, xp) {
     text: `${Math.round(into)} / ${span}`
   };
 }
+
+// Skeletons never gain XP or levels.
+export function earnsUnitXp(entry) {
+  return !entry.isUndead;
+}

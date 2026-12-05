@@ -236,6 +236,7 @@ getAllSoldiers() {
     this.chargobSystem.update(this.units, this.unitsById, soldiersById, this.combatResolutionSystem);
     this.targetingSystem.update(allSoldiers, this.unitsById);
     if (prof) prof.mark('targeting');
+    this.movementSystem.profile = prof;
     this.movementSystem.update(allSoldiers, this.unitsById, this.deltaSeconds);
     if (prof) prof.mark('movement');
     this.collisionSystem.update(allSoldiers);

@@ -1,4 +1,5 @@
 import { CombatConfig, WeaponMatchup, SkeletonDamageModifiers, DefenderCategoryDamageModifiers } from '../config/CombatConfig.js';
+import { OfficerStats } from '../config/OfficerConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
 import { isCavalry } from '../config/UnitClasses.js';
 import { raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
@@ -10,6 +11,7 @@ import { SecondRankSupport } from './SecondRankSupport.js';
 import { SpearWallConfig } from '../config/SpearWallConfig.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { ChargobCharge } from './ChargobCharge.js';
+import { TerrainConfig } from '../config/TerrainConfig.js';
 
 // Fraction of a blood guard's combat XP that is additionally credited to
 // the champion they guard. See CombatResolutionSystem._accrueChampionXp.
@@ -604,6 +606,9 @@ const baseSpeedMult = frontalVsSpearman
       this._applyNudge(attacker, defender, capped);
     }
 
+    // --- Officers ---------------------------------------------------------
+    if (attacker.officer) damage *= OfficerStats[attacker.officer.rank].damageMult;
+
     // --- Champion attack damage mods -------------------------------------
     // Applied AFTER every base multiplier so a +2 flat is genuinely +2 on
     // top of everything, and multiplies stack on the current total.
@@ -1057,7 +1062,7 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
   // per-soldier on bloodFuryCooldownUntil. If the blast kills the attacker,
   // the normal kill-credit path runs (killsThisBattle++, justKilled,
   // healOnKill if the champion has Blood Rite).
-  _maybeFireBloodFury(defender, attacker, defenderMods) {
+_maybeFireBloodFury(defender, attacker, defenderMods) {
     if (!defenderMods?.blastOnHitBelowHpThreshold) return;
     if (this._tick < (defender.bloodFuryCooldownUntil || 0)) return;
     if (defender.maxHp <= 0) return;
@@ -1066,76 +1071,75 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
     if (hpFrac >= defenderMods.blastOnHitBelowHpThreshold) return;
     if (!attacker.isAlive()) return;
 
-    // Effective blast mass. Charge maths elsewhere uses effectiveMass, so
-    // this uses the same source (champion's own effectiveMass) scaled by
-    // the skill multiplier.
+    // Effective blast mass: the champion's own mass scaled by the skill.
     const blastMass = defender.effectiveMass * (defenderMods.blastMassMult ?? 1.0);
-    const ratio = blastMass / attacker.effectiveMass;
-    const chargeCfg = CombatConfig.charge;
-
-    // Only the mechanical portions of a charge that scale with mass apply.
-    // Below minMassRatioForKnockback, no throw and no knockdown — the
-    // blast still lands as damage-only, which reads as a punch. Above the
-    // threshold, the attacker is thrown.
-    let blastDamage = Math.max(0, (ratio - 1) * chargeCfg.bonusDamagePerMassRatio);
-
-    if (ratio >= chargeCfg.minMassRatioForKnockback) {
-      // Reuse the charge throw. The helper reads attacker.effectiveMass
-      // and attacker.currentSpeed, so temporarily present a synthetic
-      // charger-like object instead of copying the whole formula.
-      this._applyBlastThrow(defender, attacker, blastMass);
-      attacker.state = 'knockedDown';
-      attacker.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks;
-      this.events.push({
-        type: 'knockdown',
-        attackerId: defender.id,
-        defenderId: attacker.id,
-      });
-    }
-
-    if (CombatConfig.bloodFury.staggers
-        && attacker.state !== 'knockedDown'
-        && attacker.staggerTicksLeft <= 0) {
-      if (attacker.state !== 'staggered') {
-        attacker.stateBeforeStagger = attacker.state;
-      }
-      attacker.state = 'staggered';
-      attacker.staggerTicksLeft = attacker.staggerDurationTicks;
-      this.events.push({ type: 'stagger', defenderId: attacker.id });
-    }
-
-    // Damage resolution. Blast damage goes through the same "defender dies"
-    // checks as any other damage path. The champion is credited with a kill
-    // if the blast kills.
-    if (blastDamage > 0) {
-      attacker.hp -= blastDamage;
-      this.events.push({
-        type: 'hit',
-        attackerId: defender.id,
-        defenderId: attacker.id,
-      });
-      AIDebugLog.combatHit(0, defender.id, attacker.id, blastDamage,
-        Math.max(0, attacker.hp), attacker.maxHp);
-
-      if (attacker.hp <= 0) {
-        attacker.hp = 0;
-        attacker.state = 'dead';
-        attacker.targetId = null;
-        this.events.push({ type: 'death', defenderId: attacker.id });
-        AIDebugLog.combatDeath(0, attacker.id, attacker.unitId);
-        defender.justKilled = true;
-        defender.killsThisBattle++;
-        this._applyHealOnKill(defender);
-        // Blood Thrall hook — the champion's blast can raise too. The
-        // champion is the killer, so the champion-tier roll applies.
-        this._maybeRaiseThrall(defender, attacker, 'champion');
-      }
-    }
+    this.applyBloodFuryBlast(defender, attacker, blastMass);
 
     // Arm the cooldown regardless of damage landed. A blast that fizzled
     // still cost the champion the cooldown.
     defender.bloodFuryCooldownUntil =
       this._tick + (CombatConfig.bloodFury.cooldownTicks || 900);
+  }
+
+  // The blast itself, with no trigger or cooldown checks. Shared by the
+  // warlord's Blood Fury (_maybeFireBloodFury) and the debug cheat.
+  //   champion  gets the kill credit, events and thrall roll
+  //   target    the soldier hit
+  //   blastMass effective mass of the blast
+  //   origin    anything with .pos; the throw is directed away from it
+  applyBloodFuryBlast(champion, target, blastMass, origin = champion) {
+    const ratio = blastMass / target.effectiveMass;
+    const chargeCfg = CombatConfig.charge;
+
+    // Below minMassRatioForKnockback the blast is damage-only, which reads
+    // as a punch. Above it the target is thrown and knocked down.
+    const blastDamage = Math.max(0, (ratio - 1) * chargeCfg.bonusDamagePerMassRatio);
+
+    if (ratio >= chargeCfg.minMassRatioForKnockback) {
+      this._applyBlastThrow(origin, target, blastMass);
+      target.state = 'knockedDown';
+      target.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks;
+      this.events.push({
+        type: 'knockdown',
+        attackerId: champion.id,
+        defenderId: target.id,
+      });
+    }
+
+    if (CombatConfig.bloodFury.staggers
+        && target.state !== 'knockedDown'
+        && target.staggerTicksLeft <= 0) {
+      if (target.state !== 'staggered') {
+        target.stateBeforeStagger = target.state;
+      }
+      target.state = 'staggered';
+      target.staggerTicksLeft = target.staggerDurationTicks;
+      this.events.push({ type: 'stagger', defenderId: target.id });
+    }
+
+    if (blastDamage > 0) {
+      target.hp -= blastDamage;
+      this.events.push({
+        type: 'hit',
+        attackerId: champion.id,
+        defenderId: target.id,
+      });
+      AIDebugLog.combatHit(0, champion.id, target.id, blastDamage,
+        Math.max(0, target.hp), target.maxHp);
+
+      if (target.hp <= 0) {
+        target.hp = 0;
+        target.state = 'dead';
+        target.targetId = null;
+        this.events.push({ type: 'death', defenderId: target.id });
+        AIDebugLog.combatDeath(0, target.id, target.unitId);
+        champion.justKilled = true;
+        champion.killsThisBattle++;
+        this._applyHealOnKill(champion);
+        // The champion is the killer, so the champion-tier raise roll applies.
+        this._maybeRaiseThrall(champion, target, 'champion');
+      }
+    }
   }
 
   // Throw helper for the Blood Fury blast. Mirrors _applyThrow but reads
@@ -1417,7 +1421,9 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
     for (const s of allSoldiers) {
       if (!s.isAlive()) continue;
       if (s.state === 'idle' && !s.movedThisTick) {
-        s.fatigue = Math.min(CombatConfig.fatigue.max, s.fatigue + CombatConfig.fatigue.regenPerTickIdle);
+        const regen = CombatConfig.fatigue.regenPerTickIdle *
+          (s.inHeat === true ? TerrainConfig.heat.regenMult : 1);
+        s.fatigue = Math.min(CombatConfig.fatigue.max, s.fatigue + regen);
         if (s.isChampion && s.combatMods?.idleRegen) {
           s.hp = Math.min(s.maxHp, s.hp + s.combatMods.idleRegen);
         }

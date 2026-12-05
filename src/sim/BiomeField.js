@@ -14,6 +14,12 @@ const HOME_BIOME_IDS = [
   'river', 'steppes', 'jungle', 'wasteland', 'seaside'
 ];
 
+// The one biome of a battle that did not ask for a mosaic: the hybrid 'auto'
+// map is a Custom Battle choice only. Same seed pick as the home biome.
+export function singleBiomeIdFor(seed) {
+  return HOME_BIOME_IDS[Math.floor(hash2(seed, 7, 211) * HOME_BIOME_IDS.length)];
+}
+
 // Decides which biome every point of the battlefield belongs to.
 // Deterministic for a given seed + biome id, so multiplayer peers agree.
 //
@@ -30,8 +36,7 @@ export class BiomeField {
     // dominant biome of the map. Skipped when a biome is forced.
     this.homeBiome = null;
     if (!this.forced) {
-      const idx = Math.floor(hash2(seed, 7, 211) * HOME_BIOME_IDS.length);
-      this.homeBiome = Biomes[HOME_BIOME_IDS[idx]];
+      this.homeBiome = Biomes[singleBiomeIdFor(seed)];
     }
 
     // Small per-seed climate bias — makes different seeds differ even

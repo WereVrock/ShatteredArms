@@ -16,13 +16,10 @@
 //     viewBox with the silhouette. Team color shows through the gap
 //     between the two, so the composite reads as
 //     "silhouette sitting inside a shield frame".
-//   - Cavalry get a solid white horse-head silhouette ONLY. The horse
-//     shape alone carries the read; no weapon is drawn with it. Skeleton
-//     cavalry get a white horse-skull silhouette with dark cut-outs for
-//     the eye socket, nasal opening, and tooth line.
-//   - The Goblin Warlord keeps his hooded-face identity: white cowl
-//     silhouette, gold war-crown accent. The crown is the one color
-//     accent on any silhouette because it is the character's whole read.
+//   - Cavalry get a white horse head and neck ONLY, hound units a hound
+//     head, chargob units the beast's side silhouette. No weapon is drawn
+//     with them. Skeleton cavalry get a white horse skull.
+//   - The Goblin Warlord gets a white five-pointed star.
 //   - Race is communicated by the BANNER SHAPE itself (BannerShape.js),
 //     not by a corner accent.
 //
@@ -44,6 +41,7 @@
 // replacement for unitIconSvg when the target is the world banner.
 
 import { isCavalry } from '../config/UnitClasses.js';
+import { beastKind, beastLayer, megabowLayer, BEAST_CENTERS } from './UnitIconBeasts.js';
 
 const VIEWBOX = '0 0 100 100';
 
@@ -84,10 +82,14 @@ function swordLayer() {
   `;
 }
 
+// Long spear: a thin pike corner to corner with a narrow head.
 function spearLayer() {
   return `
-    <rect x="33" y="18" width="6" height="72" fill="${SIL}"/>
-    <polygon points="36,2 46,20 36,32 26,20" fill="${SIL}"/>
+    <g transform="rotate(32 36 46)">
+      <rect x="33" y="2" width="6" height="104" fill="${SIL}"/>
+      <polygon points="36,-22 44,-1 36,10 28,-1" fill="${SIL}"/>
+      <rect x="28" y="10" width="16" height="4" fill="${SIL}"/>
+    </g>
   `;
 }
 
@@ -117,20 +119,18 @@ function clubLayer() {
   `;
 }
 
+// Short spear: stubby thick shaft under a broad winged leaf blade.
 function shortSpearLayer() {
   return `
-    <rect x="33" y="44" width="6" height="46" fill="${SIL}"/>
-    <polygon points="36,20 45,44 36,52 27,44" fill="${SIL}"/>
+    <rect x="30" y="58" width="12" height="28" fill="${SIL}"/>
+    <polygon points="36,10 56,40 43,54 29,54 16,40" fill="${SIL}"/>
+    <rect x="17" y="56" width="38" height="7" rx="2" fill="${SIL}"/>
+    <circle cx="36" cy="89" r="7" fill="${SIL}"/>
   `;
 }
 
 function crossbowLayer() {
-  return `
-    <rect x="12" y="45" width="66" height="10" fill="${SIL}"/>
-    <path d="M 58 10 Q 84 50 58 90" fill="none"
-          stroke="${SIL}" stroke-width="7" stroke-linecap="round"/>
-    <polygon points="96,50 82,43 82,57" fill="${SIL}"/>
-  `;
+  return megabowLayer({ wood: SIL, metal: SIL, cut: CUT });
 }
 
 const WEAPON_LAYERS = {
@@ -144,18 +144,9 @@ const WEAPON_LAYERS = {
 
 // --- cavalry --------------------------------------------------------------
 
-// Living horse head, side-on, white silhouette. Small dark eye cut-out
-// so the shape reads as a face rather than an unbroken blob. Drawn alone
-// on cavalry banners; the horse is the whole identity.
-function horseHeadLayer() {
-  return `
-    <path d="M 66 70 L 66 36 L 70 22 L 74 30 L 78 22 L 82 28
-             L 88 32 Q 96 38 96 46 L 94 52 L 88 48 L 82 42
-             L 78 44 L 78 70 Z"
-          fill="${SIL}"/>
-    <circle cx="83" cy="36" r="2" fill="${CUT}"/>
-  `;
-}
+const BEAST_COLORS = { fill: SIL, stroke: SIL, cut: CUT, trim: SIL };
+const BEAST_SCALE = 0.95;
+const BEAST_SCALE_WITH_SHIELD = 0.68;
 
 // Skeleton horse head + neck. White skull silhouette with dark
 // cut-outs for the eye socket, nasal opening, and tooth line.
@@ -182,23 +173,12 @@ function skeletonHorseFaceLayer() {
   `;
 }
 
-// --- Goblin Warlord silhouette -------------------------------------------
+// --- Goblin Warlord star -------------------------------------------------
 
-// Hooded Warlord face. White cowl silhouette, gold war-crown preserved
-// as the one color accent. Warlord renders at natural position — the
-// cowl is already centered around (50, 46) in the viewBox.
+// A plain five-pointed star marks the commander (user's call). Centered a
+// little low so it looks centered to the eye.
 function goblinWarlordSilhouette() {
-  const crown = '#c8b060';
-  return `
-    <path d="M 22 80 Q 8 68 10 44 Q 14 16 50 12
-             Q 86 16 90 44 Q 92 68 78 80
-             L 70 72 L 66 56 L 34 56 L 30 72 Z"
-          fill="${SIL}"/>
-    <path d="M 30 32 L 36 14 L 44 32 L 50 10 L 56 32 L 64 14 L 70 32
-             L 68 42 L 32 42 Z"
-          fill="${crown}" stroke="${CUT}" stroke-width="0.8"
-          stroke-linejoin="round"/>
-  `;
+  return `<polygon points="50,9 60.6,38.4 91.8,39.4 67.1,58.6 75.9,88.6 50,71 24.1,88.6 32.9,58.6 8.2,39.4 39.4,38.4" fill="${SIL}"/>`;
 }
 
 // --- centering tables -----------------------------------------------------
@@ -209,21 +189,13 @@ function goblinWarlordSilhouette() {
 // entry here.
 const WEAPON_CENTERS = {
   sword: { cx: 36, cy: 47.5 },
-  spear: { cx: 36, cy: 46 },
+  spear: { cx: 36, cy: 45 },
   lance: { cx: 36, cy: 47 },
   bow:   { cx: 61, cy: 50 },
   club:  { cx: 36, cy: 51 },
-  shortSpear: { cx: 36, cy: 56 },
+  shortSpear: { cx: 36, cy: 53 },
   crossbow:   { cx: 54, cy: 50 }
 };
-
-// The horse head alone spans roughly x 66..96, y 22..70, so its center is
-// (81, 46). It is small compared with the other silhouettes, so it is
-// scaled UP to fill the banner: more with no frame, a little less inside
-// the shield frame.
-const HORSE_HEAD_CENTER = { cx: 81, cy: 46 };
-const HORSE_SCALE = 1.7;
-const HORSE_SCALE_WITH_SHIELD = 1.25;
 
 // Skeleton horse head alone centers around (55, 56).
 const SKELETON_HORSE_CENTER = { cx: 55, cy: 56 };
@@ -279,8 +251,8 @@ export function unitBannerIconSvg(unitTypeDef, isUndead) {
   );
   const hasShield = !!(unitTypeDef && unitTypeDef.hasShield);
 
-  // --- Warlord: hooded face silhouette as-is ----------------------------
-  // No frame even for a shielded warlord — the cowl IS the identity.
+  // --- Warlord: star ----------------------------------------------------
+  // No frame even for a shielded warlord — the star IS the identity.
   if (isWarlord) {
     return svgWrapper(goblinWarlordSilhouette());
   }
@@ -301,19 +273,15 @@ export function unitBannerIconSvg(unitTypeDef, isUndead) {
     );
   }
 
-  // --- Living cavalry: horse head ONLY, no weapon ------------------------
-  if (isCav) {
-    const horse = horseHeadLayer();
-    if (hasShield) {
-      return svgWrapper(
-        shieldFrameLayer() +
-        centerScaleTranslate(HORSE_HEAD_CENTER, HORSE_SCALE_WITH_SHIELD) +
-        horse +
-        `</g>`
-      );
-    }
+  // --- Animal units: horse / hound head or chargob silhouette ------------
+  const beast = beastKind(unitTypeDef, isUndead);
+  if (beast) {
+    const framed = hasShield && beast !== 'chargob';
     return svgWrapper(
-      centerScaleTranslate(HORSE_HEAD_CENTER, HORSE_SCALE) + horse + `</g>`
+      (framed ? shieldFrameLayer() : '') +
+      centerScaleTranslate(BEAST_CENTERS[beast], framed ? BEAST_SCALE_WITH_SHIELD : BEAST_SCALE) +
+      beastLayer(beast, BEAST_COLORS) +
+      `</g>`
     );
   }
 

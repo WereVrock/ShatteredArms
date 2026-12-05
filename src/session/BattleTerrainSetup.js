@@ -55,6 +55,26 @@ export function setupBattleTerrain({
   return { terrain, view };
 }
 
+const SLICE_MS = 5;
+
+// Drives a generator in short time slices; resolves with its return value.
+function runSliced(steps) {
+  return new Promise((resolve, reject) => {
+    const slice = () => {
+      try {
+        const until = performance.now() + SLICE_MS;
+        let r = steps.next();
+        while (!r.done && performance.now() < until) r = steps.next();
+        if (r.done) resolve(r.value);
+        else setTimeout(slice, 8);
+      } catch (e) {
+        reject(e);
+      }
+    };
+    slice();
+  });
+}
+
 // Progressive quality upgrade. The initial battle-load path uses the
 // fast TEX_SCALE (2) overlay texture and a 2x2-block noise sampling
 // path, which together dominate battle-load time at the 5x buffer
@@ -74,26 +94,26 @@ export function setupBattleTerrain({
 function scheduleProgressiveUpgrade(view, terrain) {
   if (!view || !view.surface) return;
 
-  const tryUpgrade = () => {
+  const tryUpgrade = async () => {
     // Wait until the shader has compiled (i.e. the first render
     // shipped). Retries until ready, then upgrades once.
     if (!view.surface._overlayUniform) {
       setTimeout(tryUpgrade, 500);
       return;
     }
+    // Both builds take seconds of CPU on a large map, so each runs a few
+    // milliseconds at a time between frames and the game stays responsive.
     try {
-      view.surface.upgradeOverlayTexture(3);
-    } catch (e) {
-      // eslint-disable-next-line no-console
-      console.warn('[terrain] overlay upgrade failed:', e);
-    }
-    try {
-      if (terrain && typeof terrain.warmNav === 'function') {
-        terrain.warmNav();
-      }
+      await runSliced(terrain.navBuildSteps());
     } catch (e) {
       // eslint-disable-next-line no-console
       console.warn('[terrain] nav warm failed:', e);
+    }
+    try {
+      await view.surface.upgradeOverlayTexture(3, runSliced);
+    } catch (e) {
+      // eslint-disable-next-line no-console
+      console.warn('[terrain] overlay upgrade failed:', e);
     }
   };
 

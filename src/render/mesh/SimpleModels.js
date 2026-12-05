@@ -17,7 +17,9 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { addLegs } from './LegBuilder.js';
-import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
+import { colored, shadedPart, addTaper } from './MountParts.js';
+import { HORSE_COATS, rollHorseLook } from './HorseBuilder.js';
 
 // ---------------------------------------------------------------------------
 // weapons
@@ -541,40 +543,43 @@ export function createSimpleHobgoblinBody(color) {
 // Simple flesh horse: box torso, box head, four leg pivots. The legs
 // still swing on their pivots so the trot cycle runs, but there is no
 // neck, mane, tail, or ear geometry at this tier.
-function buildSimpleFleshHorse() {
+function buildSimpleFleshHorse(seed) {
+  const C = HORSE_COATS[rollHorseLook(seed).coat];
+  const coatIndex = HORSE_COATS.indexOf(C);
+
   const group = new THREE.Group();
-  const mat = cachedMaterial('simple.horseMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x4a2f1a }));
+  const mat = cachedMaterial('simple.horse.vcMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
 
-  // Torso: one box. The flesh horse reads as a barrel on legs, so a box
-  // is correct here — the skeleton variant below is the one that needs
-  // a thin spine.
-  const torsoGeo = cachedGeometry('simple.horse.torsoGeo', () =>
-    new THREE.BoxGeometry(0.36, 0.36, 0.90));
-  const torso = new THREE.Mesh(torsoGeo, mat);
-  torso.position.y = 0.42;
-  group.add(torso);
+  // Torso + head/neck boxes are countershaded, plus a mane strip and tail.
+  const bodyGeo = cachedGeometry(`simple.horse.v3.bodyGeo.${coatIndex}`, () => {
+    const e = [];
+    const shade = (g, m) => e.push(shadedPart(g, m, C.top, C.side, C.belly));
+    shade(new THREE.BoxGeometry(0.36, 0.36, 0.90), partMatrix(0, 0.42, 0));
+    shade(new THREE.BoxGeometry(0.16, 0.22, 0.44), partMatrix(0, 0.68, 0.42, 0.30, 0, 0));
+    e.push(colored(new THREE.BoxGeometry(0.04, 0.05, 0.34), C.points,
+      partMatrix(0, 0.79, 0.30, 0.40, 0, 0)));
+    e.push(colored(new THREE.BoxGeometry(0.05, 0.05, 0.22), C.points,
+      partMatrix(0, 0.46, -0.52, -0.6, 0, 0)));
+    return mergeColoredGeometries(e);
+  });
+  group.add(new THREE.Mesh(bodyGeo, mat));
 
-  // Head + neck: one box, tilted forward off the front of the torso.
-  const headGeo = cachedGeometry('simple.horse.headGeo', () =>
-    new THREE.BoxGeometry(0.18, 0.22, 0.44));
-  const head = new THREE.Mesh(headGeo, mat);
-  head.position.set(0, 0.68, 0.42);
-  head.rotation.x = 0.30;
-  group.add(head);
-
-  // Four legs, single-cylinder each, on pivots so the trot cycle can
-  // still swing them.
-  const legGeo = cachedGeometry('simple.horse.legGeo', () =>
-    new THREE.CylinderGeometry(0.03, 0.025, 0.32, 4));
+  // Legs: coat-coloured upper part, lower-leg-coloured lower part
+  // (pivot-relative, hoof bottom at Y = -0.32).
+  const legGeo = cachedGeometry(`simple.horse.v3.legGeo.${coatIndex}`, () =>
+    mergeColoredGeometries([
+      colored(new THREE.CylinderGeometry(0.03, 0.027, 0.18, 4), C.side,
+        partMatrix(0, -0.09, 0)),
+      colored(new THREE.CylinderGeometry(0.025, 0.028, 0.14, 4), C.lower,
+        partMatrix(0, -0.25, 0))
+    ]));
   const horseLegs = {};
   for (const lx of [-0.1, 0.1]) {
     for (const lz of [-0.18, 0.18]) {
       const pivot = new THREE.Group();
       pivot.position.set(lx, 0.32, lz);
-      const leg = new THREE.Mesh(legGeo, mat);
-      leg.position.y = -0.16;
-      pivot.add(leg);
+      pivot.add(new THREE.Mesh(legGeo, mat));
       group.add(pivot);
 
       const end = lz > 0 ? 'f' : 'b';
@@ -690,8 +695,8 @@ function buildSimpleSkeletonHorse() {
   return group;
 }
 
-export function createSimpleHorseBase() {
-  return buildSimpleFleshHorse();
+export function createSimpleHorseBase(seed) {
+  return buildSimpleFleshHorse(seed);
 }
 
 export function createSimpleSkeletonHorseBase() {
@@ -699,13 +704,20 @@ export function createSimpleSkeletonHorseBase() {
 }
 
 export function createSimpleHorseHead() {
-  // Icon accent. One box, muzzle forward on +Z, matching the detailed
-  // head's orientation contract (UnitIconComposer rotates it +90° on Y).
+  // Icon accent. Skull + lighter muzzle + dark mane, one mesh, muzzle forward
+  // on +Z (UnitIconComposer rotates it +90° on Y).
   const group = new THREE.Group();
-  const mat = cachedMaterial('simple.horseHeadMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x4a2f1a }));
-  const geo = cachedGeometry('simple.horseHeadIconGeo', () =>
-    new THREE.BoxGeometry(0.18, 0.20, 0.42));
+  const mat = cachedMaterial('simple.horseHead.vcMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const geo = cachedGeometry('simple.horseHeadIconGeo.v2', () =>
+    mergeColoredGeometries([
+      shadedPart(new THREE.BoxGeometry(0.16, 0.20, 0.34),
+        partMatrix(0, 0.02, 0.0, 0.25, 0, 0), 0x3f2717, 0x4a2f1a, 0x6a4b30),
+      colored(new THREE.BoxGeometry(0.11, 0.12, 0.16), 0x5c3d26,
+        partMatrix(0, -0.04, 0.22, 0.3, 0, 0)),
+      colored(new THREE.BoxGeometry(0.05, 0.06, 0.24), 0x20140a,
+        partMatrix(0, 0.13, -0.10, 0.55, 0, 0))
+    ]));
   group.add(new THREE.Mesh(geo, mat));
   return group;
 }

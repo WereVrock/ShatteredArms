@@ -30,7 +30,7 @@ function livingSoldiers(sim, teamFilter) {
   return out;
 }
 
-function killSoldier(s) {
+export function killSoldier(s) {
   s.hp = 0;
   s.state = 'dead';
   s.targetId = null;

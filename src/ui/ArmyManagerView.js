@@ -5,12 +5,8 @@
 //
 // Interaction (HTML5 drag and drop):
 //   - drag a card to the other area to move it
-//   - drop a card on a card of the same type to merge them (valid merge
-//     targets glow while dragging)
 //   - drop a reserve card on a fielded card to swap them
 //   - double-click a card to send it to the other area
-//   - "Split" on a card opens a menu with the split options the controller
-//     offered for it
 //   - "Fill open slots" fills the open slots from the reserve
 //
 // Pure UI. It renders what config.getModel() returns and reports gestures
@@ -18,23 +14,18 @@
 //
 // config = {
 //   getModel() -> { cap, fielded: Card[], reserve: Card[], openSlots, canFill },
-//   canMerge(dragId, targetId) -> boolean,
 //   onDropOnCard(dragId, targetId) -> boolean,
 //   onDropOnPane(dragId, 'fielded' | 'reserve') -> boolean,
-//   onSplit(id, mode) -> boolean,
 //   onFill() -> boolean,
 //   onCardRightClick(id, element),
 //   onClose()
 // }
-// Card = { id, name, imageHtml, level, aliveCount, maxCount, depleted, locked,
-//          splits: [{ mode, label, detail }] }
+// Card = { id, name, imageHtml, level, aliveCount, maxCount, depleted, locked }
 //
 // Styles live in ArmyManagerStyles.js (all classes prefixed `amv-`).
 
 import { attachRankBadge } from './UnitRank.js';
 import { ensureArmyManagerStyles } from './ArmyManagerStyles.js';
-import { ArmySplitMenu } from './ArmySplitMenu.js';
-import { hasMergePair, mergeAllUnits } from './ArmyMergeAll.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -47,7 +38,6 @@ export class ArmyManagerView {
   constructor() {
     ensureArmyManagerStyles();
     this.root = el('div', 'amv-root');
-    this._splitMenu = new ArmySplitMenu(this.root);
     this.root.addEventListener('mousedown', (e) => this._onRootMouseDown(e));
     document.body.appendChild(this.root);
 
@@ -70,7 +60,6 @@ export class ArmyManagerView {
 
   close() {
     if (!this.isOpen()) return;
-    this._splitMenu.close();
     this.root.style.display = 'none';
     if (this._onKeyDown) document.removeEventListener('keydown', this._onKeyDown);
     const cb = this._config ? this._config.onClose : null;
@@ -79,27 +68,12 @@ export class ArmyManagerView {
     if (cb) cb();
   }
 
-  // Escape closes the split menu first, then the modal.
   _handleKey(e) {
-    if (e.code !== 'Escape' || !this.isOpen()) return;
-    if (this._splitMenu.isOpen()) {
-      this._splitMenu.close();
-      return;
-    }
-    this.close();
+    if (e.code === 'Escape' && this.isOpen()) this.close();
   }
 
-  // A click outside an open split menu only dismisses the menu. The next
-  // click on the backdrop closes the modal.
+  // A click on the backdrop closes the modal.
   _onRootMouseDown(e) {
-    if (this._splitMenu.isOpen()) {
-      const onMenu = this._splitMenu.contains(e.target);
-      const onSplitBtn = e.target.closest && e.target.closest('.amv-split-btn');
-      if (!onMenu && !onSplitBtn) {
-        this._splitMenu.close();
-        if (e.target === this.root) return;
-      }
-    }
     if (e.target === this.root) this.close();
   }
 
@@ -108,7 +82,6 @@ export class ArmyManagerView {
   _render() {
     const cfg = this._config;
     if (!cfg) return;
-    this._splitMenu.close();
     this._endDrag();
     const model = cfg.getModel();
     const hasReserve = model.reserve.length > 0;
@@ -148,15 +121,6 @@ export class ArmyManagerView {
       'Joins the next battle'
     );
 
-    const mergeAll = el('button', 'amv-btn', 'Merge all');
-    mergeAll.type = 'button';
-    mergeAll.disabled = !hasMergePair(this._config, model);
-    mergeAll.title = 'Merge every group of same-type units as far as the rules allow';
-    mergeAll.addEventListener('click', () => {
-      this._apply(() => mergeAllUnits(this._config) > 0, mergeAll);
-    });
-    head.appendChild(mergeAll);
-
     const fill = el('button', 'amv-btn', 'Fill open slots');
     fill.type = 'button';
     fill.disabled = !model.canFill;
@@ -189,9 +153,8 @@ export class ArmyManagerView {
   _buildFooter() {
     const footer = el('div', 'amv-footer');
     footer.appendChild(el('div', 'amv-hint',
-      'Drag a unit onto another of the same type to merge them. '
-      + 'Drag between areas to change who fights, or double-click a unit '
-      + 'to send it to the other area. Use Split to break a unit in two.'));
+      'Drag between areas to change who fights, drop one unit on another to '
+      + 'swap them, or double-click a unit to send it to the other area.'));
     const done = el('button', 'amv-btn amv-primary', 'Done');
     done.type = 'button';
     done.addEventListener('click', () => this.close());
@@ -219,8 +182,8 @@ export class ArmyManagerView {
     const node = el('div', 'amv-card' + (card.locked ? ' amv-locked' : ''));
     node.dataset.id = card.id;
     node.title = card.locked
-      ? `${card.name}: commander retinue, always fielded and cannot merge`
-      : `${card.name}: drag to move or merge, double-click to send to the other area`;
+      ? `${card.name}: commander retinue, always fielded`
+      : `${card.name}: drag to move, double-click to send to the other area`;
 
     const icon = el('div', 'amv-card-icon');
     icon.innerHTML = card.imageHtml || '';
@@ -233,14 +196,9 @@ export class ArmyManagerView {
       `${card.aliveCount}/${card.maxCount}`));
     if (card.locked) node.appendChild(el('div', 'amv-card-tag', 'Commander'));
 
-    if (card.splits && card.splits.length > 0) {
-      node.appendChild(this._buildSplitButton(card));
-    }
-
     if (!card.locked) {
       node.draggable = true;
       node.addEventListener('dragstart', (e) => {
-        this._splitMenu.close();
         this._dragId = card.id;
         e.dataTransfer.setData('text/plain', card.id);
         e.dataTransfer.effectAllowed = 'move';
@@ -248,7 +206,6 @@ export class ArmyManagerView {
         setTimeout(() => {
           if (this._dragId !== card.id) return;
           node.classList.add('amv-dragging');
-          this._markMergeTargets(card.id);
         }, 0);
       });
       node.addEventListener('dragend', () => this._endDrag());
@@ -284,30 +241,6 @@ export class ArmyManagerView {
     return node;
   }
 
-  _buildSplitButton(card) {
-    const btn = el('button', 'amv-split-btn', 'Split');
-    btn.type = 'button';
-    btn.title = 'Split this unit into two';
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this._splitMenu.isOpenFor(card.id)) {
-        this._splitMenu.close();
-        return;
-      }
-      this._splitMenu.open(card, btn, (mode, item) => {
-        this._apply(() => (
-          this._config && this._config.onSplit
-            ? this._config.onSplit(card.id, mode)
-            : false
-        ), item);
-      });
-    });
-    // Without this a double-click on the button would also send the card
-    // to the other area.
-    btn.addEventListener('dblclick', (e) => e.stopPropagation());
-    return btn;
-  }
-
   // --- drag helpers ------------------------------------------------------
 
   _bindPaneDrop(pane, key) {
@@ -327,22 +260,13 @@ export class ArmyManagerView {
     });
   }
 
-  _markMergeTargets(dragId) {
-    const cfg = this._config;
-    if (!cfg) return;
-    for (const n of this.root.querySelectorAll('.amv-card')) {
-      const id = n.dataset.id;
-      if (id !== dragId && cfg.canMerge(dragId, id)) n.classList.add('amv-merge-target');
-    }
-  }
-
   _endDrag() {
     this._dragId = null;
     const marked = this.root.querySelectorAll(
-      '.amv-merge-target, .amv-dragging, .amv-drop-hover'
+      '.amv-dragging, .amv-drop-hover'
     );
     for (const n of marked) {
-      n.classList.remove('amv-merge-target', 'amv-dragging', 'amv-drop-hover');
+      n.classList.remove('amv-dragging', 'amv-drop-hover');
     }
   }
 

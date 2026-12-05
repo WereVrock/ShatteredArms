@@ -53,6 +53,7 @@ export class FullscreenButton {
   constructor() {
     this.el = document.createElement('button');
     this.el.type = 'button';
+    this.el.className = 'fs-toggle';
     this.el.title = 'Enter fullscreen';
     this.el.style.cssText = [
       'position:fixed',

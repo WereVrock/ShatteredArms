@@ -1,6 +1,8 @@
 // ===== src/render/GrassField.js =====
 import * as THREE from 'three';
 import { TerrainTypes } from '../config/TerrainConfig.js';
+import { BiomeList } from '../config/BiomeConfig.js';
+import { BiomeVisuals } from '../config/BiomeVisuals.js';
 
 // Scattered grass tufts as a single InstancedMesh. One draw call regardless
 // of tuft count. Each tuft is two crossed vertical quads with an alpha-tested
@@ -204,7 +206,26 @@ export class GrassField {
       dummy.scale.setScalar(grassy ? p[i * 4 + 3] : 0.0001);
       dummy.updateMatrix();
       this.mesh.setMatrixAt(i, dummy.matrix);
+      this.mesh.setColorAt(i, this._tuftTint(terrain, x, z));
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  // Multiplier that pulls the green tuft texture towards the biome's grass,
+  // so dry and ashen ground does not sprout meadow-green blades.
+  _tuftTint(terrain, x, z) {
+    const out = this._tint || (this._tint = new THREE.Color());
+    out.setRGB(1, 1, 1);
+    const cell = terrain && terrain.biomeGrid ? terrain.cellIndexAt(x, z) : -1;
+    if (cell < 0) return out;
+    const v = BiomeVisuals[BiomeList[terrain.biomeGrid[cell]].id];
+    const grass = v && v.ground && v.ground.grass;
+    if (!grass) return out;
+    const base = this._baseGrass || (this._baseGrass = new THREE.Color(0x3f5528));
+    out.setRGB(grass.color[0] / 255, grass.color[1] / 255, grass.color[2] / 255,
+      THREE.SRGBColorSpace);
+    const lim = (a, b) => Math.max(0.35, Math.min(2.6, a / b));
+    return out.setRGB(lim(out.r, base.r), lim(out.g, base.g), lim(out.b, base.b));
   }
 }

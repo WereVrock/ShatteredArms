@@ -15,6 +15,8 @@
 // pause menu (90), below the settings dialog (100), above the main
 // menu overlay (30) so it opens cleanly from the main menu too.
 
+import { isTouchDevice } from '../input/TouchDevice.js';
+
 const HELP_LINES = [
   'Space — pause / unpause. Orders can still be issued while paused.',
   'Left-click — select. Left-drag — box-select. Shift+drag — add to selection.',
@@ -24,6 +26,16 @@ const HELP_LINES = [
   'Left + right drag — pan camera. WASD — pan (camera-relative). Scroll — zoom.',
   'Right-click army-bar card — unit info.',
   'Double-click army-bar card — centre camera on unit.'
+];
+
+const TOUCH_HELP_LINES = [
+  'Tap your unit — select. Tap ground — move. Double tap — direct march.',
+  'Tap an enemy unit — attack it.',
+  'Hold on ground, then drag — draw the formation line (width + facing).',
+  'Hold a unit or an army-bar card — unit info.',
+  'Drag — pan. Pinch — zoom. Two-finger drag — rotate and tilt.',
+  'Top buttons — pause, box select, multi select, select all, deselect.',
+  'Double tap army-bar card — centre camera on unit.'
 ];
 
 export class HelpPanel {
@@ -132,7 +144,7 @@ export class HelpPanel {
       color: '#cdd6e2'
     });
 
-    for (const line of HELP_LINES) {
+    for (const line of (isTouchDevice() ? TOUCH_HELP_LINES : HELP_LINES)) {
       const row = document.createElement('div');
       row.textContent = line;
       body.appendChild(row);

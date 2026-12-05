@@ -1,6 +1,7 @@
 // ===== src/sim/MovementSystem.js =====
 import { CombatConfig } from '../config/CombatConfig.js';
 import { MakeWayGate } from './MakeWayGate.js';
+import { TerrainConfig } from '../config/TerrainConfig.js';
 import { slopeSpeedFactor, climbFatigueMult } from './TerrainLocomotion.js';
 import { SoldierPathFollower } from './SoldierPathFollower.js';
 import { RouterSteering } from './RouterSteering.js';
@@ -54,15 +55,19 @@ export class MovementSystem {
     this._slotSteering = new SlotSteering();
     // Decides which units / soldiers run this tick (see RunSystem).
     this._runSystem = new RunSystem();
+    // Dev-only TickProfiler, set by BattleSimulation while ?diag is on.
+    this.profile = null;
   }
 
   update(allSoldiers, unitsById, deltaSeconds) {
     const byId = this.soldiersById || new Map(allSoldiers.map(s => [s.id, s]));
     this._tick++;
+    const prof = this.profile;
     this._runSystem.update(allSoldiers, unitsById);
     // Crew-served weapons: decides which pairs are deployed (carrier kneels,
     // shooter takes the spot behind it). Must run before the loop below.
     CrewFireControl.update(allSoldiers, unitsById, byId);
+    if (prof) prof.mark('mv.run+crew');
 
     // Pre-pass: which units currently have a soldier in melee. Idle unit-mates
     // advance on the fight instead of holding formation.
@@ -73,6 +78,8 @@ export class MovementSystem {
         unitsInCombat.add(s.unitId);
       }
     }
+
+    if (prof) prof.mark('mv.prepass');
 
     for (const soldier of allSoldiers) {
       // Airborne thrown soldiers (alive or dead) always integrate their throw
@@ -105,7 +112,9 @@ export class MovementSystem {
         continue;
       }
 
+      const _tT = prof ? performance.now() : 0;
       this._applyTerrain(soldier);
+      if (prof) prof.addTime('mv.terrain', performance.now() - _tT);
       let speed = soldier.surfaceMoveSpeed *
         CombatConfig.movement.globalSpeedScale *
         deltaSeconds;
@@ -161,6 +170,17 @@ export class MovementSystem {
           z: soldier.pos.z + soldier.fleeDirection.z * FLEE_LOOKAHEAD
         };
         speed *= soldier.withdrawing ? WITHDRAW_SPEED_MULT : FLEE_SPEED_MULT;
+        if (soldier.unitTypeDef.chargobBeast === true) {
+          // Never sideways or backwards: move along the facing, and only as far
+          // as the facing points the way out (ChargobHerd.afterFacing turns it).
+          const bf = Math.sin(soldier.facing) * soldier.fleeDirection.x
+            + Math.cos(soldier.facing) * soldier.fleeDirection.z;
+          speed *= bf > 0 ? bf : 0;
+          targetPos = {
+            x: soldier.pos.x + Math.sin(soldier.facing) * FLEE_LOOKAHEAD,
+            z: soldier.pos.z + Math.cos(soldier.facing) * FLEE_LOOKAHEAD
+          };
+        }
         if (this.terrain) {
           // targetPos is a fresh object made just above; edited in place.
           this._routerSteering.apply(soldier, targetPos, this.terrain, this._tick, FLEE_LOOKAHEAD);
@@ -168,8 +188,9 @@ export class MovementSystem {
       } else if (soldier.chargeActive === true) {
         // A charging chargob beast runs a fixed course (see ChargobCharge).
         targetPos = {
-          x: soldier.pos.x + soldier.chargeDirX * FLEE_LOOKAHEAD,
-          z: soldier.pos.z + soldier.chargeDirZ * FLEE_LOOKAHEAD
+          // A beast never moves sideways: it runs along its facing, which turns to the course (ChargobHerd.afterFacing).
+          x: soldier.pos.x + Math.sin(soldier.facing) * FLEE_LOOKAHEAD,
+          z: soldier.pos.z + Math.cos(soldier.facing) * FLEE_LOOKAHEAD
         };
         if (this.terrain) {
           this._routerSteering.apply(soldier, targetPos, this.terrain, this._tick, FLEE_LOOKAHEAD);
@@ -177,6 +198,12 @@ export class MovementSystem {
       } else if (soldier.houndWaypoint) {
         // A hound circling to its target's flank (see HoundSystem).
         targetPos = soldier.houndWaypoint;
+      } else if (soldier.herdWalkSet === true) {
+        // A chargob handler working a beast (see ChargobHandlers.walkTo).
+        targetPos = soldier.herdWalk;
+      } else if (soldier.herdWalkSet === true) {
+        // A chargob handler working a beast (see ChargobHandlers.walkTo).
+        targetPos = soldier.herdWalk;
       } else if (soldier.state === 'impetuous' && soldier.targetId) {
         const target = byId.get(soldier.targetId);
         if (target && target.isAlive()) targetPos = target.pos;
@@ -246,12 +273,21 @@ export class MovementSystem {
         tolerance = 0.01;
       }
 
+      const _tS = prof ? performance.now() : 0;
       speed *= this._slopeFactor(soldier, targetPos);
+      if (prof) prof.addTime('mv.slope', performance.now() - _tS);
+      if (targetPos === soldier.herdWalk && soldier.herdSpeed !== null) {
+        // A handler on the herd arc keeps the pace of the herd, not its own.
+        speed = soldier.herdSpeed * deltaSeconds;
+        tolerance = 0;
+      }
       let walkTarget = targetPos;
       let walkTolerance = tolerance;
       if (isSlotTarget && this.terrain !== null &&
           (this.terrain.obstacles.length > 0 || this.terrain.hasBlockedCells)) {
+        const _tD = prof ? performance.now() : 0;
         const detour = this._slotSteering.steer(soldier, targetPos, this.terrain, this._tick);
+        if (prof) prof.addTime('mv.steer', performance.now() - _tD);
         if (detour !== null) {
           walkTarget = detour;
           walkTolerance = 0.01;
@@ -275,7 +311,9 @@ export class MovementSystem {
     // have already moved this tick; blockers then step aside from the
     // updated geometry. Collision (which runs after MovementSystem in the
     // sim tick order) resolves any overlaps the push creates.
+    if (prof) prof.mark('mv.loop');
     this._applyMakeWay(allSoldiers, unitsById, deltaSeconds);
+    if (prof) prof.mark('mv.makeWay');
 
     // Walking drain. One pass over the whole roster at the end of the
     // movement update so every source of VOLUNTARY locomotion is caught
@@ -355,6 +393,8 @@ export class MovementSystem {
   _crewFireStep(soldier, deltaSeconds) {
     const settingUp = soldier.crewFireActive === true && soldier.crewReady !== true;
     const standing = soldier.crewPlanted === true ||
+      (soldier.crewUndeployTicks > 0 &&
+        (soldier.state === 'marching' || soldier.state === 'idle' || soldier.state === 'ranged')) ||
       (soldier.crewFireActive === true && soldier.crewReady === true);
     if (!settingUp && !standing) return false;
 
@@ -751,9 +791,10 @@ export class MovementSystem {
     }
     const surface = t.speedMultAt(
       soldier.pos.x, soldier.pos.z, soldier.isMountedType,
-      (soldier.gaitRunning && soldier.chargeActive !== true) ? 'run' : soldier.gait);
+      ((soldier.gaitRunning || soldier.herdRunSet === true) && soldier.chargeActive !== true) ? 'run' : soldier.gait);
     soldier.surfaceTerrainMult = surface;
     soldier.terrainSpeedMult = surface * Gait.speedMult(soldier);
+    soldier.inHeat = !soldier.isUndead && t.isHot(soldier.pos.x, soldier.pos.z);
   }
 
   // Speed factor for walking toward targetPos from here. Caches the slope on
@@ -774,7 +815,10 @@ export class MovementSystem {
     if (d2 < 1e-8) return soldier.slopeSpeedMult;
     const inv = 1 / Math.sqrt(d2);
     const slope = t.slopeAlong(soldier.pos.x, soldier.pos.z, dx * inv, dz * inv);
-    const f = slopeSpeedFactor(slope, soldier.isMountedType);
+    let f = slopeSpeedFactor(slope, soldier.isMountedType);
+    const surface = soldier.surfaceTerrainMult ?? 1;
+    const floor = TerrainConfig.elevation.minGroundFactor;
+    if (f < 1 && surface * f < floor) f = Math.min(1, floor / Math.max(surface, 0.05));
     soldier.climbSlope = slope;
     soldier.slopeSpeedMult = f;
     return f;
@@ -916,7 +960,7 @@ export class MovementSystem {
       const tm = s.surfaceTerrainMult ?? s.terrainSpeedMult;
       let terrainFatigue = tm >= 1 ? 1 : Math.min(2.5, 1 / Math.max(tm, 0.01));
       terrainFatigue *= climbFatigueMult(s.climbSlope);
-      if (s.gaitRunning) terrainFatigue *= Gait.runDrainMult(s);
+      if (s.gaitRunning || s.herdRunSet === true) terrainFatigue *= Gait.runDrainMult(s);
       s.fatigue = Math.max(0,
         s.fatigue - drain * s.fatigueDrainMultiplier * WALK_DRAIN_MULT * terrainFatigue);
     }

@@ -11,6 +11,8 @@ const EDGE_FADE = 40;
 const WATER_LEVEL_FRACTION = 0.18;
 // Blur passes that turn the carved lake edge into a slope.
 const SHORE_SMOOTH_PASSES = 2;
+// Dry ground never sits lower than this above the water surface.
+const BANK_LIFT = 0.14;
 
 // Reject water cells whose every corner sits more than this far above the
 // lake level. Without this guard, a stray wet cell on a hillside carves a
@@ -28,6 +30,11 @@ function smoothstep(e0, e1, x) {
 export const TerrainHeightGenerator = {
   reliefFor(preset) {
     return RELIEF[preset] ?? RELIEF.normal;
+  },
+
+  // Water (or lava) surface height for a relief.
+  lakeLevelFor(relief) {
+    return relief * WATER_LEVEL_FRACTION;
   },
 
   // 0..1 hill value without edge fade. The ground generator also uses it to
@@ -175,6 +182,11 @@ export const TerrainHeightGenerator = {
     // above the water surface.
     H.smooth(cellIx0, vertIx1, cellIz0, vertIz1, SHORE_SMOOTH_PASSES);
 
+    // The water surface is one flat sheet at `level`. Any dry ground lower
+    // than that next to it leaves the sheet's edge hanging in the air, so
+    // every vertex that touches no water is lifted to a low bank.
+    this._raiseDryGround(terrain, level, cellIx0, vertIx1, cellIz0, vertIz1);
+
     if (rejected > 0) {
       // Debug breadcrumb; visible in the console during tuning. Harmless
       // in production.
@@ -184,5 +196,23 @@ export const TerrainHeightGenerator = {
     }
 
     return level;
+  },
+
+  _raiseDryGround(terrain, level, ix0, ix1, iz0, iz1) {
+    const { cols, rows, types } = terrain;
+    const H = terrain.height;
+    const wet = (cx, cz) => {
+      if (cx < 0 || cz < 0 || cx >= cols || cz >= rows) return false;
+      const t = types[cz * cols + cx];
+      return t === TerrainType.SHALLOW_WATER || t === TerrainType.DEEP_WATER;
+    };
+    if (!types.some(t => t === TerrainType.SHALLOW_WATER || t === TerrainType.DEEP_WATER)) return;
+    const bank = level + BANK_LIFT;
+    for (let iz = iz0; iz <= iz1; iz++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        if (wet(ix - 1, iz - 1) || wet(ix, iz - 1) || wet(ix - 1, iz) || wet(ix, iz)) continue;
+        if (H.getVertex(ix, iz) < bank) H.setVertex(ix, iz, bank);
+      }
+    }
   }
 };

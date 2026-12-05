@@ -11,8 +11,8 @@
 import * as THREE from 'three';
 
 const KIND_CFG = {
-  sand:         { count: 500, color: 0xd0b878, size: 6,  alpha: 0.55, spawnYMax: 22 },
-  snow:         { count: 400, color: 0xffffff, size: 5,  alpha: 0.85, spawnYMax: 28 },
+  sand:         { count: 420, color: 0xd0b878, size: 3,  alpha: 0.38, spawnYMax: 14 },
+  snow:         { count: 400, color: 0xffffff, size: 4,  alpha: 0.75, spawnYMax: 28 },
   mist:         { count: 120, color: 0x9aacb0, size: 30, alpha: 0.08, spawnYMax: 4 },
   'marsh-bugs': { count: 80,  color: 0x4a5a2a, size: 4,  alpha: 0.75, spawnYMax: 4 },
   // Volcanic ash. Warm reddish-brown so it catches the biome's red
@@ -22,6 +22,29 @@ const KIND_CFG = {
   ash:          { count: 400, color: 0x5a3020, size: 5,  alpha: 0.60, spawnYMax: 25 }
 };
 
+// 'Light' quality: fewer, smaller particles. Fill cost scales with
+// count * size^2, so this is roughly a 5x cut while the weather still reads.
+const LOW_COUNT_SCALE = 0.4;
+const LOW_SIZE_SCALE = 0.7;
+
+// Round, soft-edged sprite; without it every particle is a hard square.
+let dotTexture = null;
+function softDot() {
+  if (dotTexture) return dotTexture;
+  const N = 16;
+  const data = new Uint8Array(N * N * 4).fill(255);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x + 0.5 - N / 2, y + 0.5 - N / 2) / (N / 2);
+      data[(y * N + x) * 4 + 3] = Math.max(0, Math.min(1, (1 - d) * 2.2)) * 255;
+    }
+  }
+  dotTexture = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  dotTexture.magFilter = dotTexture.minFilter = THREE.LinearFilter;
+  dotTexture.needsUpdate = true;
+  return dotTexture;
+}
+
 export class WeatherParticles {
   constructor(scene) {
     this.scene = scene;
@@ -30,7 +53,21 @@ export class WeatherParticles {
     this._velocities = null;
     this._kind = null;
     this._bounds = 120;
+    this._quality = 'full';   // 'full' | 'low' | 'off'
     this._count = 0;
+  }
+
+  // Switches between 'full', 'low' and 'off'. Rebuilds the cloud only when the
+  // value actually changes. 'off' builds nothing, so it costs no draw call
+  // and no per-frame CPU.
+  setQuality(quality) {
+    const q = (quality === 'off' || quality === 'low') ? quality : 'full';
+    if (q === this._quality) return;
+    this._quality = q;
+    this._disposeMesh();
+    if (this._kind && q !== 'off' && KIND_CFG[this._kind]) {
+      this._buildMesh(this._kind);
+    }
   }
 
   setKind(kind, bounds) {
@@ -39,12 +76,19 @@ export class WeatherParticles {
     this._disposeMesh();
     this._kind = kind;
     this._bounds = newBounds;
-    if (!kind || !KIND_CFG[kind]) return;
+    if (!kind || !KIND_CFG[kind] || this._quality === 'off') return;
     this._buildMesh(kind);
   }
 
   _buildMesh(kind) {
-    const cfg = KIND_CFG[kind];
+    const base = KIND_CFG[kind];
+    const cfg = this._quality === 'low'
+      ? {
+        ...base,
+        count: Math.max(8, Math.round(base.count * LOW_COUNT_SCALE)),
+        size: base.size * LOW_SIZE_SCALE
+      }
+      : base;
     const positions = new Float32Array(cfg.count * 3);
     const velocities = new Float32Array(cfg.count * 3);
     const b = this._bounds;
@@ -88,6 +132,7 @@ export class WeatherParticles {
       transparent: true,
       opacity: cfg.alpha,
       depthWrite: false,
+      map: softDot(),
       sizeAttenuation: false   // pixels, not world units
     });
 

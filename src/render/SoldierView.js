@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
+import { groundSinkAt } from './GroundSink.js';
 import { SoldierModelComposer } from './SoldierModelComposer.js';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { ArrowArc } from '../sim/ArrowArc.js';
@@ -10,16 +11,92 @@ import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL, KNEEL_REAR_HIP_RAD } from './Kne
 import { CombatConfig } from '../config/CombatConfig.js';
 import { isCavalry } from '../config/UnitClasses.js';
 import { GraphicsMode } from './GraphicsMode.js';
+import {
+  SIDE_FALL,
+  sideFallPose,
+  applySideFallLegs,
+  chargobDeathPose,
+  applyChargobDeathLegs,
+  chargobDeathSeed
+} from './ChargobDeathMotion.js';
+import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
 import { LodTier } from './LodConfig.js';
 import { getTintedMaterial, quantizeTint } from './TintedMaterialCache.js';
+import { initExtraTints, syncExtraTints } from './ExtraTints.js';
 
 const ATTACK_ANIM_DURATION = 0.18;
+// Chargob beast attack: rears the head up, then slams it down and lunges.
+const CHARGOB_ATTACK_DURATION = 0.55;
 const BLOCK_FLASH_DURATION = 0.22;
 const DEATH_FALL_DURATION = 0.55;
+
+// A rider without a mount under him (the horse bolted) lies this high.
+const THROWN_RIDER_LIFT = 0.12;
+const GALLOP_SMOOTHING = 0.10;
 
 // Soldiers at this LOD tier or farther are fully synced every second frame
 // (staggered across soldiers) instead of every frame.
 const FAR_TIER = 4;
+
+// LOD model rebuilds allowed per frame. A camera orbit moves hundreds of
+// soldiers across tier thresholds in the same frame, and each rebuild
+// composes a whole new model; doing them all at once is a visible hitch.
+// Over budget, a soldier keeps its current model for a few frames and
+// retries. A view that has never synced is exempt, so the first frame of a
+// battle still tiers everyone at once. Reset every frame by BattleRenderer.
+// Views whose LOD tier should change but have not been rebuilt yet (the
+// comment above describes the old per-frame count budget; it is replaced by
+// this queue). Each frame BattleRenderer calls processLodQueue, which rebuilds
+// the NEAREST views first until a time budget is spent, so soldiers close to
+// the camera are never left on a far model behind thousands of distant ones.
+let _lodRebuilds = 0;
+let _lodDeferred = 0;
+const _lodQueue = [];
+
+export function processLodQueue(cameraPos, unitsById, budgetMs) {
+  const q = _lodQueue;
+  if (q.length === 0) return;
+
+  // Drop entries whose tier no longer needs to change.
+  let w = 0;
+  for (let i = 0; i < q.length; i++) {
+    const v = q[i];
+    if (!v._lodWant || v._lodWant === v._tier) {
+      v._lodWant = null;
+      v._lodQueued = false;
+      continue;
+    }
+    q[w++] = v;
+  }
+  q.length = w;
+  if (w === 0) return;
+
+  q.sort((a, b) => a._lodDist - b._lodDist);
+
+  const t0 = performance.now();
+  let done = 0;
+  while (done < q.length) {
+    // The first entry is always processed, so the queue cannot stall.
+    if (done > 0 && performance.now() - t0 >= budgetMs) break;
+    const v = q[done++];
+    const tier = v._lodWant;
+    v._lodWant = null;
+    v._lodQueued = false;
+    v._buildModel(tier);
+    // Pose the new model now (delta 0) so it never shows one default-pose frame.
+    v.sync(cameraPos, unitsById, 0);
+    _lodRebuilds++;
+  }
+  q.splice(0, done);
+  _lodDeferred += q.length;
+}
+// One-line summary since the last call (read by the frame diagnostic).
+export function drainLodStats() {
+  const s = `lodRebuilds=${_lodRebuilds} lodDeferred=${_lodDeferred} lodQueue=${_lodQueue.length}`;
+  _lodRebuilds = 0;
+  _lodDeferred = 0;
+  return s;
+}
 
 // A far soldier does one full sync every FAR_SYNC_PERIOD frames; the
 // skipped frames' time is carried into the next full sync. The sim only
@@ -27,6 +104,14 @@ const FAR_TIER = 4;
 // below what the eye can separate. Set to 2 for the previous half-rate.
 const FAR_SYNC_PERIOD = 4;
 let _syncPhaseCounter = 0;
+
+// Sync period for soldiers below the far tier: 1 = every frame, 2 = every
+// second frame (staggered across soldiers, skipped time is carried into the
+// next full sync). Set once per frame by BattleRenderer.
+let _nearSyncPeriod = 1;
+export function setNearSyncPeriod(n) {
+  _nearSyncPeriod = n >= 2 ? 2 : 1;
+}
 
 // Blood-thrall body tint. A raised skeleton blends toward this dark blood
 // red so a friendly undead reads as a blood-thrall rather than as a
@@ -55,6 +140,11 @@ const SWORD_ARM_SWING_MAX = -Math.PI / 4;
 const SWORD_WRIST_SWING_MAX = Math.PI;
 const SWORD_STRIKE_FRACTION = 0.55;
 const SWORD_TWIST_MAX_RAD = 0.25;
+
+// Goblin sword rest pose: the blade leans forward and out, so it stays clear
+// of the horns and spikes of the elite helms.
+const GOBLIN_SWORD_FORWARD_RAD = 0.32;
+const GOBLIN_SWORD_SPLAY_RAD = 0.10;
 
 // Raised-spear swing. When a spearman's spear is up (a friendly in the
 // way, or bad footing), he can't thrust as part of a wall — he chops with
@@ -171,6 +261,8 @@ export class SoldierView {
     this.flag.visible = false;
 
     this.group = new THREE.Group();
+    // Officers stand out: a captain a head taller, a lieutenant a little less.
+    if (soldier.officer) this.group.scale.setScalar(soldier.officer.rank === 'captain' ? 1.2 : 1.12);
 
     this._currentModel = null;
     this._buildModel(this._tier);
@@ -227,6 +319,13 @@ export class SoldierView {
 
     this._horsePhase = 0;
     this._horseAmplitude = 0;
+    this._gallop = 0;
+    this._gallopPhase = (soldier.id % 7) * 0.9;
+
+    // Death extras, decided by DeathEffects (battle renderer only).
+    this.deathHandled = false;
+    this.mountFled = false;
+    this.weaponDropped = false;
 
     this._syncCache = null;
 
@@ -255,6 +354,8 @@ export class SoldierView {
     }
 
     SoldierMeshFactory.setTier(tier);
+    if (SoldierMeshFactory.setSeed) SoldierMeshFactory.setSeed(this.soldier.id);
+    else console.error('SoldierMeshFactory.setSeed is missing: replace SoldierMeshFactory.js with the latest version');
     const model = SoldierModelComposer.compose(
       this.soldier.unitTypeDef,
       this.soldier.teamId,
@@ -322,11 +423,22 @@ export class SoldierView {
     this._staticLegsRunPoseCount =
       this.body.userData.staticLegsRunPoseCount || 0;
     this._horseLegs = (this.horseBase && this.horseBase.userData.horseLegs) || null;
+    this._tailPivot = (this.horseBase && this.horseBase.userData.tailPivot) || null;
+    this._isChargob = this.soldier.unitTypeDef.mountType === 'chargob';
+    // Mounts pitch (gallop) about their own side axis, not the world's.
+    if (this.horseBase) this.horseBase.rotation.order = 'YXZ';
+    this._fallShape = this.horseBase ? this._pickFallShape() : null;
 
     this._baseShieldColor = this.shield
       ? this.shield.material.color.clone()
       : null;
     this._baseColor = this.body.userData.baseMaterial.color.clone();
+
+    // Sword rest pose. Goblins hold the blade tilted forward and out.
+    const bodyVariant = this.soldier.bodyVariant;
+    const goblinKit = bodyVariant === 'goblin' || bodyVariant === 'goblinElite';
+    this._swordRestRad = SWORD_REST_RAD + (goblinKit ? GOBLIN_SWORD_FORWARD_RAD : 0);
+    this._swordSplay = goblinKit ? -GOBLIN_SWORD_SPLAY_RAD : 0;
 
     // Tint state for the shared-material system (see TintedMaterialCache).
     // The body's own material is only a template now: every mesh that used
@@ -359,6 +471,10 @@ export class SoldierView {
       ? this._hairBaseColor.clone().lerp(THRALL_TINT_COLOR, THRALL_TINT_BLEND)
       : null;
 
+    // Clothing and trouser-coloured legs. Before the collection below, so the
+    // leg mesh no longer counts as torso.
+    initExtraTints(this);
+
     this.body.traverse((o) => {
       if (!o.isMesh) return;
       if (o.material === this._bodyTemplate) this._bodyMeshes.push(o);
@@ -387,6 +503,10 @@ export class SoldierView {
   }
 
 triggerAttackAnim() {
+    if (this._isChargob && !GraphicsMode.disableAnimations) {
+      this.attackAnimTimeLeft = CHARGOB_ATTACK_DURATION;
+      return;
+    }
     if (GraphicsMode.disableAnimations) return;
     if (this._isShortSpear) {
       this.attackAnimTimeLeft = SHORT_SPEAR_THRUST_DURATION;
@@ -410,13 +530,17 @@ triggerAttackAnim() {
   sync(cameraPos, unitsById, deltaSeconds) {
     const s = this.soldier;
 
+    // Revived (champion Blood Pact): stand up again with a fresh model.
+    if (this.deathProgress > 0 && s.state !== 'dead') this._resetDeath();
+
     this._maybeUpdateLod(cameraPos);
 
     // Far soldiers: sync every second frame and carry the skipped time
     // into the next full sync so timers and walk phase stay correct. A
     // pending forced sync (new model after a tier change) is never skipped.
-    if (this._tier >= FAR_TIER && !this._forceSync) {
-      this._skipCounter = (this._skipCounter + 1) % FAR_SYNC_PERIOD;
+    const syncPeriod = this._tier >= FAR_TIER ? FAR_SYNC_PERIOD : _nearSyncPeriod;
+    if (syncPeriod > 1 && !this._forceSync) {
+      this._skipCounter = (this._skipCounter + 1) % syncPeriod;
       if (this._skipCounter !== 0) {
         this._carriedDelta += deltaSeconds;
         return;
@@ -457,6 +581,8 @@ triggerAttackAnim() {
       this._walkAmplitude > 0 ||
       this._walkSpeed > 0 ||
       this._horseAmplitude > 0 ||
+      this._gallop > 0 ||
+      (this._tailPivot !== null && s.state !== 'dead') ||
       this._bowDrawProgress > 0 ||
       this._megabowDeploy > 0 ||
       s.crewPlanted === true ||
@@ -496,8 +622,10 @@ triggerAttackAnim() {
     cache.raiseBand = raiseBand;
 
     if (s.state === 'dead' && this.deathProgress < 1) {
-      this.deathProgress = Math.min(
-        1, this.deathProgress + deltaSeconds / DEATH_FALL_DURATION);
+      const duration = this._fallShape && !this._riderOnly()
+        ? this._fallShape.duration
+        : DEATH_FALL_DURATION;
+      this.deathProgress = Math.min(1, this.deathProgress + deltaSeconds / duration);
     }
 
     this.group.visible = true;
@@ -517,53 +645,33 @@ triggerAttackAnim() {
     // add: elevated soldiers sit on the hill, thrown soldiers arc over it.
     const groundY = ActiveTerrain.heightAt(s.pos.x, s.pos.z);
     const airborneY = this._computeAirborneY(s);
-    this.group.position.set(s.pos.x, groundY + airborneY, s.pos.z);
+    // Soft ground swallows the feet; a corpse lies only half as deep.
+    const sink = airborneY > 0 ? 0
+      : groundSinkAt(ActiveTerrain.get(), s.pos.x, s.pos.z) *
+        (s.state === 'dead' ? 0.4 : this.soldier.unitTypeDef.mountType ? 1.25 : 1);
+    this.group.position.set(s.pos.x, groundY + airborneY - sink, s.pos.z);
 
-    // Death / knockdown rotation. Hounds are QUADRUPEDS — the standard
-    // forward X-rotation that makes a biped soldier face-plant stands a
-    // quadruped on its nose, which reads as a glitch, not as a corpse.
-    // They roll onto a flank instead.
-    const isHoundMount = this.soldier.unitTypeDef.mountType === 'hound';
-    let rotX;
-    let rotZ;
-    if (isHoundMount) {
-      // Sideways death: rotate around Z so the back and flank settle
-      // against the ground while the nose stays pointing forward — the
-      // classic fallen-animal pose. The per-soldier side is chosen from
-      // a hash of soldier id so a dying pack spreads both ways instead
-      // of collapsing as one solid block.
-      //
-      // Alternative ("torso to ground"): swap rotZ for a rotX of +π/2
-      // (nose down, belly flat, legs under the body). Reads as a
-      // face-plant on a dog — passable but less convincing than a
-      // flank collapse. Left as a documented alternative in case the
-      // flank pose is rejected.
-      rotX = 0;
-      if (s.state === 'dead' && this.deathProgress > 0) {
-        const side = this._houndDeathSide();
-        rotZ = side * (Math.PI / 2) * this.deathProgress;
-      } else if (s.state === 'knockedDown' && s.airborneTicksLeft <= 0) {
-        // Knocked down mid-battle — go prone on one flank. Not fully
-        // rotated because the hound gets back up after the stagger.
-        rotZ = Math.PI / 2;
-      } else {
-        rotZ = 0;
-      }
+    // Death / knockdown rotation. Mounted units (horses, hounds, beasts) are
+    // quadrupeds: they never end up standing on nose or tail, they fall onto a
+    // flank. Their facing is on the group so the roll is about their own spine.
+    if (this.horseBase) {
+      this._applyMountRotation(s);
     } else {
       // Biped death — unchanged forward X-rotation.
-      rotX = -Math.PI / 2 * this.deathProgress;
+      let rotX = -Math.PI / 2 * this.deathProgress;
       if (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0) {
         const t = 1 - s.airborneTicksLeft / s.airborneTotalTicks;
         rotX += Math.PI * 2 * t;
       }
-      rotZ = (s.state === 'knockedDown' && s.airborneTicksLeft <= 0) ? Math.PI / 2 : 0;
+      this.group.rotation.x = rotX;
+      this.group.rotation.z =
+        (s.state === 'knockedDown' && s.airborneTicksLeft <= 0) ? Math.PI / 2 : 0;
     }
 
-    this.group.rotation.x = rotX;
-    this.group.rotation.z = rotZ;
-
+    // Facing of the parts under the group (mounted: the group already has it).
+    const partFacing = this.horseBase ? 0 : s.facing;
     const twist = this._computeSwordTwist();
-    this.body.rotation.y = s.facing + twist;
+    this.body.rotation.y = partFacing + twist;
     // Forward pitch while running. Body euler order is 'YXZ' (set in
     // _buildModel), so rotation.x pitches in the body's local frame —
     // leaning into the direction of travel, not into world +Z. Smoothed
@@ -572,17 +680,20 @@ triggerAttackAnim() {
     this.body.rotation.x = this._runLean;
     // Riderless mounts have a null weapon (see SoldierModelComposer's
     // riderless branch). Skip the yaw reset for them.
-    if (this.weapon) this.weapon.rotation.y = 0;
+    if (this.weapon) {
+      this.weapon.rotation.y = 0;
+      this.weapon.visible = !this.weaponDropped;
+    }
     this._applyWeaponPitch(s);
     this._applyAttackAnim(deltaSeconds);
     this._applyBowDraw(s);
 
     if (this.horseBase) {
-      this.horseBase.rotation.y = s.facing;
+      this.horseBase.rotation.y = 0;
       // hideMount is set on a bodyguard whose rider died after a
       // successful Orphaned Mount roll. The beast is now a separate
       // unit; the corpse topples alone. See Soldier.hideMount.
-      this.horseBase.visible = !s.hideMount;
+      this.horseBase.visible = !this._riderOnly();
     }
 
     if (this.shield) {
@@ -591,8 +702,11 @@ triggerAttackAnim() {
         ? -MOUNTED_SHIELD_LATERAL_EXTRA
         : 0;
       const lateral = lateralBase + lateralExtra;
-      const forward = s.shieldSide === 'front' ? 0.32 : 0.30;
-      const shieldFacing = s.facing + twist;
+      // The shield rides with the leaning torso, or a running body pokes
+      // out through it.
+      const forward = (s.shieldSide === 'front' ? 0.32 : 0.30)
+        + Math.sin(this._runLean) * 0.55;
+      const shieldFacing = partFacing + twist;
       const sinF = Math.sin(shieldFacing);
       const cosF = Math.cos(shieldFacing);
       this.shield.position.set(
@@ -600,8 +714,9 @@ triggerAttackAnim() {
         0.55,
         -sinF * lateral + cosF * forward
       );
+      this.shield.rotation.order = 'YXZ';
       this.shield.rotation.set(
-        0,
+        this._runLean,
         shieldFacing,
         this.horseBase ? -MOUNTED_SHIELD_SPIN_RAD : 0
       );
@@ -628,12 +743,93 @@ triggerAttackAnim() {
     this._updateWalkSpeed(s, deltaSeconds);
     this._applyWalkCycle(s, deltaSeconds);
     this._applyHorseWalkCycle(s, deltaSeconds);
+    if (this.horseBase && s.state === 'dead') this._applyMountDeath(s);
+    this._applyTail(s);
+  }
+
+  // True when only the rider is left to draw: the mount became its own unit
+  // (hideMount) or the horse bolted.
+  _riderOnly() {
+    return this.mountFled || this.soldier.hideMount === true;
+  }
+
+  _pickFallShape() {
+    const mountType = this.soldier.unitTypeDef.mountType;
+    if (SIDE_FALL[mountType]) return SIDE_FALL[mountType];
+    return this.soldier.bodyVariant === 'skeleton' ? SIDE_FALL.skeletonHorse : SIDE_FALL.horse;
+  }
+
+  _deathSeed() {
+    if (this._seed === undefined) this._seed = chargobDeathSeed(this.soldier.id);
+    return this._seed;
+  }
+
+  _resetDeath() {
+    this.deathProgress = 0;
+    this.deathHandled = false;
+    this.mountFled = false;
+    this.weaponDropped = false;
+    this._buildModel(this._tier);
+  }
+
+  // Group rotation and offset of a mounted soldier: yaw = facing, then pitch
+  // (thrown through the air) and roll (onto a flank) in its own frame.
+  _applyMountRotation(s) {
+    const group = this.group;
+    group.rotation.order = 'YXZ';
+    let pitch = 0;
+    if (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0) {
+      pitch = Math.PI * 2 * (1 - s.airborneTicksLeft / s.airborneTotalTicks);
+    }
+    const side = this._houndDeathSide();
+    const dead = s.state === 'dead' && this.deathProgress > 0;
+
+    if (dead && this._riderOnly()) {
+      group.rotation.set(pitch, s.facing, side * (Math.PI / 2) * this.deathProgress);
+      group.position.y += THROWN_RIDER_LIFT * this.deathProgress;
+      return;
+    }
+
+    let pose = null;
+    if (dead) {
+      pose = this._isChargob
+        ? chargobDeathPose(this.deathProgress, side, this._deathSeed())
+        : sideFallPose(this.deathProgress, side, this._fallShape);
+    } else if (s.state === 'knockedDown' && s.airborneTicksLeft <= 0) {
+      pose = sideFallPose(1, side, this._fallShape);
+    }
+    if (!pose) {
+      group.rotation.set(pitch, s.facing, 0);
+      return;
+    }
+    group.rotation.set(pitch, s.facing, pose.rotZ);
+    group.position.x += pose.offX * Math.cos(s.facing);
+    group.position.z -= pose.offX * Math.sin(s.facing);
+    group.position.y += pose.offY;
+  }
+
+  // Runs after the walk cycle, so it overrides the trot / gallop transforms.
+  _applyMountDeath(s) {
+    const riderBaseY = this.horseBase.userData.riderMountHeight ?? 0;
+    this.horseBase.position.y = 0;
+    if (!this._isChargob) this.horseBase.rotation.x = 0;
+    this.rider.position.z = 0;
+    if (this._riderOnly()) {
+      // The rider drops out of the saddle to the ground.
+      const left = 1 - this.deathProgress;
+      this.rider.position.y = riderBaseY * left * left;
+      return;
+    }
+    this.rider.position.y = riderBaseY;
+    const apply = this._isChargob ? applyChargobDeathLegs : applySideFallLegs;
+    apply(this._horseLegs, this.deathProgress, this._houndDeathSide(), this._deathSeed());
   }
 
   // Wound / death dimming (and the thrall hue shift) through SHARED
   // materials. Only touches the meshes when the quantised step or the
   // thrall flag actually changes, so a stable soldier costs two compares.
 _applyBodyTint(s, hpRatio, deathDim) {
+    syncExtraTints(this, s, hpRatio, deathDim);
     if (this._bodyMeshes.length === 0) return;
     const thrall = !!(s.isThrall && !s.isRiderlessMount);
     const level = quantizeTint((0.4 + 0.6 * hpRatio) * deathDim);
@@ -675,16 +871,32 @@ _applyBodyTint(s, hpRatio, deathDim) {
       this._shieldTemplate, this._baseShieldColor, level);
   }
 
-  _maybeUpdateLod(cameraPos) {
+_maybeUpdateLod(cameraPos) {
     const s = this.soldier;
     const dx = cameraPos.x - s.pos.x;
     const dz = cameraPos.z - s.pos.z;
     const distXZ = Math.sqrt(dx * dx + dz * dz);
 
     const newTier = GraphicsMode.tierForDistanceWithHysteresis(distXZ, this._tier);
-    if (newTier === this._tier) return;
+    if (newTier === this._tier) {
+      this._lodWant = null;
+      return;
+    }
 
-    this._buildModel(newTier);
+    // A view that has never synced is tiered at once (first frame of a battle).
+    if (this._syncCache === null) {
+      _lodRebuilds++;
+      this._buildModel(newTier);
+      return;
+    }
+
+    // Otherwise queue it; BattleRenderer rebuilds nearest-first (processLodQueue).
+    this._lodWant = newTier;
+    this._lodDist = distXZ;
+    if (!this._lodQueued) {
+      this._lodQueued = true;
+      _lodQueue.push(this);
+    }
   }
 
   _updateWalkSpeed(s, deltaSeconds) {
@@ -728,6 +940,18 @@ _applyBodyTint(s, hpRatio, deathDim) {
     if (!this._legLeftPivot || !this._legRightPivot) return;
 
     if (this.horseBase) {
+      if (s.state === 'dead' && this._riderOnly()) {
+        // No barrel to straddle any more: legs fall back under the hips.
+        this._legLeftPivot.position.x = this._legBaseX;
+        this._legRightPivot.position.x = this._legBaseXRight;
+        this._legLeftPivot.position.z = this._legRightPivot.position.z = this._legBaseZ;
+        for (const p of [this._legLeftPivot, this._legRightPivot,
+          this._legLeftKnee, this._legRightKnee]) {
+          if (p) p.rotation.set(0, 0, 0);
+        }
+        return;
+      }
+
       // Per-mount pose overrides. A broad mount — the beast, whose body
       // is wider than the horse's barrel, and which seats its rider
       // lower relative to its back — needs the hip pivots moved outward
@@ -905,13 +1129,98 @@ _applyBodyTint(s, hpRatio, deathDim) {
     legs.bl.rotation.x = -rearSwing;
 
     const intensity = amp / HORSE_LEG_SWING_RAD;
-    const bob = HORSE_BOB_AMPLITUDE * intensity * Math.abs(Math.sin(p));
-    this.horseBase.position.y = bob;
+    let bob = HORSE_BOB_AMPLITUDE * intensity * Math.abs(Math.sin(p));
     const riderBaseY = this.horseBase.userData.riderMountHeight ?? 0;
+
+    // Chargobs keep their own heavy walk (and use rotation.x for the bite).
+    if (!this._isChargob) {
+      const running = targetAmp > 0 && (s.gaitRunning === true || s.chargeActive === true
+        || s.isRouting === true || s.houndMode === 'attacking' || s.houndMode === 'rogue');
+      this._gallop += ((running ? 1 : 0) - this._gallop) * GALLOP_SMOOTHING;
+      if (!running && this._gallop < 0.01) this._gallop = 0;
+
+      const profile = gaitProfileFor(this.soldier.unitTypeDef.mountType);
+      this._gallopPhase = advanceGallopPhase(this._gallopPhase, profile, this._walkSpeed, dt);
+      for (const key in legs) legs[key].scale.y = 1;
+      let pitch = 0;
+      if (this._gallop > 0) {
+        const g = applyGallop(legs, this._gallopPhase, this._gallop, profile);
+        pitch = g.pitch;
+        bob = bob * (1 - this._gallop) + g.bob;
+      }
+      this.horseBase.rotation.x = pitch;
+      // The saddle follows the rocking back; the rider leans with it.
+      const saddle = riderBaseY * this.horseBase.scale.y;
+      this.rider.position.z = Math.sin(pitch) * saddle;
+      this.body.rotation.x += pitch * 0.6;
+    }
+
+    this.horseBase.position.y = bob;
     this.rider.position.y = riderBaseY + bob;
   }
 
-  _computeAirborneY(s) {
+// Chargob tail swish. The builder's onBeforeRender hook never runs when
+  // the SoldierInstancer is on (view trees are detached from the scene).
+  _applyTail(s) {
+    const pivot = this._tailPivot;
+    if (!pivot) return;
+    const a = pivot.userData.tailAnim;
+    if (!a) return;
+    if (GraphicsMode.disableAnimations || s.state === 'dead') return;
+
+    const boost = s.chargeActive ? 1.6 : 1;
+    const t = performance.now() * 0.001 * a.freq * boost + a.phase;
+    const amp = a.amp * (s.chargeActive ? 1.3 : 1);
+    pivot.rotation.y = Math.sin(t) * amp;
+    pivot.rotation.x = Math.sin(t * 0.6 + 1.3) * amp * 0.25;
+    if (a.tip) {
+      a.tip.rotation.y = Math.sin(t - 1.1) * amp * 1.1;
+      a.tip.rotation.x = Math.sin(t * 0.6 + 0.5) * amp * 0.4;
+    }
+  }
+
+// Chargob attack: the whole beast model rears its head up (pitch negative =
+  // nose up), then slams it down (pitch positive = nose down) while lunging
+  // forward, then returns. Works on horseBase; nothing else writes its
+  // rotation.x / position.z.
+  _applyChargobAttack(deltaSeconds) {
+    const base = this.horseBase;
+    if (!base) {
+      this.attackAnimTimeLeft = 0;
+      return;
+    }
+    if (GraphicsMode.disableAnimations || this.soldier.state === 'dead' || this.attackAnimTimeLeft <= 0) {
+      this.attackAnimTimeLeft = 0;
+      base.rotation.x = 0;
+      base.position.z = 0;
+      return;
+    }
+    this.attackAnimTimeLeft = Math.max(0, this.attackAnimTimeLeft - deltaSeconds);
+    const p = 1 - this.attackAnimTimeLeft / CHARGOB_ATTACK_DURATION;
+
+    let pitch;
+    let lunge;
+    if (p < 0.30) {
+      const u = p / 0.30;
+      const e = u * (2 - u);
+      pitch = -0.20 * e;
+      lunge = -0.10 * e;
+    } else if (p < 0.55) {
+      const u = (p - 0.30) / 0.25;
+      const e = u * u;
+      pitch = -0.20 + 0.62 * e;
+      lunge = -0.10 + 0.45 * e;
+    } else {
+      const u = (p - 0.55) / 0.45;
+      const e = u * (2 - u);
+      pitch = 0.42 * (1 - e);
+      lunge = 0.35 * (1 - e);
+    }
+    base.rotation.x = pitch;
+    base.position.z = lunge;
+  }
+
+_computeAirborneY(s) {
     if (s.airborneTicksLeft <= 0) return 0;
     const total = s.airborneTotalTicks || 1;
     const t = 1 - s.airborneTicksLeft / total;
@@ -919,6 +1228,10 @@ _applyBodyTint(s, hpRatio, deathDim) {
   }
 
 _applyAttackAnim(deltaSeconds) {
+    if (this._isChargob) {
+      this._applyChargobAttack(deltaSeconds);
+      return;
+    }
     if (this._isBow || !this.weapon) return;
 
     if (GraphicsMode.disableAnimations) {
@@ -1031,7 +1344,18 @@ _applyAttackAnim(deltaSeconds) {
       wristRot = SWORD_REST_RAD + eased * SWORD_WRIST_SWING_MAX;
     }
 
+    if (p >= SWORD_STRIKE_FRACTION) {
+      // Recovery. The branch above counts 0 -> 1 here as well, which swung the
+      // arm a second time instead of bringing it back. Mirror it.
+      const back = (p - SWORD_STRIKE_FRACTION) / (1 - SWORD_STRIKE_FRACTION);
+      const k = (1 - back) * (1 - back);
+      armRot = k * SWORD_ARM_SWING_MAX;
+      wristRot = this._swordRestRad + k * SWORD_WRIST_SWING_MAX;
+    } else {
+      wristRot += this._swordRestRad - SWORD_REST_RAD;
+    }
     this.weaponArm.rotation.x = armRot;
+    this.weaponArm.rotation.z = this._swordSplay;
     this.weapon.rotation.x = wristRot;
   }
 
@@ -1097,7 +1421,14 @@ _applyWeaponPitch(s) {
     }
 
     if (this._isSword) {
-      this.weapon.rotation.x = SWORD_REST_RAD;
+      this.weapon.rotation.x = this._swordRestRad;
+      // The arm is only written during a slash, so without this reset it kept
+      // its last swing angle after the first attack. A running slash
+      // overrides these values afterwards (_applyAttackAnim).
+      if (this.weaponArm) {
+        this.weaponArm.rotation.x = 0;
+        this.weaponArm.rotation.z = this._swordSplay;
+      }
       return;
     }
 

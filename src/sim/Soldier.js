@@ -3,11 +3,19 @@ import { MoraleConfig } from '../config/MoraleConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
 import { raceOf } from '../config/RaceConfig.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
+import { TerrainConfig } from '../config/TerrainConfig.js';
 import { SpearWall } from './SpearWall.js';
 
 // Plain data object for one soldier. No behavior methods beyond simple accessors.
 
 let nextId = 1;
+
+// Test hook. The headless A/B test resets the counter so two runs of the same
+// scenario get identical soldier ids (ids feed hashes and collision ordering).
+// No gameplay code calls this.
+export function resetSoldierIdCounter(value = 1) {
+  nextId = value;
+}
 
 // MurmurHash3 fmix32 — the 32-bit finalizer step from MurmurHash3.
 // Fully avalanches the bits of a 32-bit integer: two adjacent inputs
@@ -213,6 +221,8 @@ export class Soldier {
     // combatMods shape is defined by ChampionSkills.computeCombatMods.
     // null when the soldier has no champion-style modifiers.
     this.combatMods = null;
+    // Officer definition { rank, name } (see Officers), or null.
+    this.officer = null;
     // Raw in-battle XP accumulated for this soldier. Read by the campaign
     // layer at battle end. Reset at battle start by construction.
     this.championXpRaw = 0;
@@ -273,13 +283,13 @@ export class Soldier {
     // whether circling is over and how long it has lasted.
     this.houndWaypoint = null;
     this.houndFlankTarget = null;
-    this.houndFlankDone = false;
+    this.houndFlankStage = 0;
     this.houndFlankSide = 0;
     this.houndFlankTicks = 0;
 
     // --- Chargob beast fields (see ChargobCharge) ---
-    // chargeActive: running its fixed course. chargePending: 'through' |
-    // 'poke' | 'wild', set by whoever decided it should charge; ChargobSystem
+    // chargeActive: running its fixed course. chargePending: 'poke' |
+    // 'wild', set by whoever decided it should charge; ChargobSystem
     // starts the charge on its next pass. chargeSpent: a charge that ended
     // without dying, the beast never rejoins the line.
     this.chargeActive = false;
@@ -291,51 +301,36 @@ export class Soldier {
     this.chargeStallTicks = 0;
     this.chargeLastX = x;
     this.chargeLastZ = z;
-    // Herd place (ChargobPack), whether the beast is walking to it
-    // (ChargobHerd), the death charge (ChargobCharge.deathThroes) and the
-    // cosmetic scuffle (ChargobHerd.scuffle).
+    // Place in the herd at build time (ChargobPack), the death charge
+    // (ChargobCharge.deathThroes) and the cosmetic scuffle (ChargobBeasts).
     this.herdIndex = 0;
     this.beastWalking = false;
     this.chargeDying = false;
     this.chargeDyingTicks = 0;
     this.scuffleTicks = 0;
     this.scuffleTarget = null;
-    // Herding (ChargobHerd / ChargobHandlers): the place a beast should walk
-    // to, the beast a handler is sent to (null = none), the handler's cosmetic
-    // hit cooldown, and whether an abandoned beast has lost its handlers.
-    this.herdTx = x;
-    this.herdTz = z;
-    this.herdAnchorId = null;
-    this.herdHitCd = 0;
-    this.beastOrphaned = false;
-
-    // --- Chargob panic and control (see ChargobPanic / ChargobForces / ChargobHandlerAI) ---
     // beastDetached: the beast started charging and left its unit for good.
     this.beastDetached = false;
-    // panic 0..100, personal threshold bias, HP seen last tick, ticks without
-    // damage, whether its death was already counted.
-    this.panic = 0;
-    this.panicBias = 0;
-    this.panicHp = this.hp;
-    this.panicCalmTicks = 0;
-    this.panicSeenDead = false;
-    // Herd state: strayed from its place, has to go to its place, handlers
-    // wanted, whether it is pulled (not pushed), resistance of enemy push +
-    // walk home, velocity of this tick.
-    this.beastStray = false;
-    this.herdNeed = false;
-    this.herdPullWanted = false;
-    this.herdWanted = 0;
-    this.herdResist = 0;
+    this.beastOrphaned = false;
+    // Herd movement (ChargobBeasts / ChargobStray): velocity in herd px/s,
+    // the velocity of this tick in world units/s, stray state.
+    this.herdVelX = 0;
+    this.herdVelZ = 0;
     this.herdVx = 0;
     this.herdVz = 0;
-    // Handler: index among the handlers of its beast.
-    this.herdSlotIdx = 0;
-    // Idle wandering: ticks to the next walk, distance and direction left.
-    this.wanderTicks = 0;
-    this.wanderLeft = 0;
-    this.wanderDirX = 0;
-    this.wanderDirZ = 0;
+    this.beastStray = false;
+    this.strayOutTime = 0;
+    this.strayAng = null;
+    // Handler: goad bookkeeping, cosmetic hit cooldown, arc work, whether an
+    // enemy has reached him, whether the herd has counted his death.
+    this.herdAnchorId = null;
+    this.herdHitCd = 0;
+    this.herdSelfSave = false;
+    this.herdFetchId = null;
+    this.strayLed = false;
+    this.loneTime = 0;
+    this.herdSpeed = null;
+    this.chargobDeathSeen = false;
     // Tick until which a charging beast cannot throw this soldier again.
     this.trampleUntil = 0;
     // Goaded beast: turning to the unit's direction before the charge starts.
@@ -400,6 +395,8 @@ export class Soldier {
     this.gait = 'walk';
     // Written each tick by MovementSystem from the terrain under the soldier.
     this.terrainSpeedMult = 1.0;
+    // Standing in desert heat (set by MovementSystem from TerrainMap.isHot).
+    this.inHeat = false;
     // Last position known to be outside blocked terrain (TerrainCollisionSystem).
     this.terrainSafeX = x;
     this.terrainSafeZ = z;
@@ -640,12 +637,13 @@ get isMountedType() {
   // (walking) — so a race tweak in RaceConfig propagates without
   // touching call sites.
   get fatigueDrainMultiplier() {
+    // Skeletons never tire.
+    if (this.isUndead) return 0;
     // Per-type override wins over the race value. Used by hobgoblins,
     // which are goblin-race but tire at the normal rate.
-    if (this.unitTypeDef.fatigueDrainMultiplier !== undefined) {
-      return this.unitTypeDef.fatigueDrainMultiplier;
-    }
-    return raceOf(this.unitTypeDef).fatigueDrainMultiplier ?? 1.0;
+    const base = this.unitTypeDef.fatigueDrainMultiplier ??
+      raceOf(this.unitTypeDef).fatigueDrainMultiplier ?? 1.0;
+    return this.inHeat === true ? base * TerrainConfig.heat.drainMult : base;
   }
 
   // Persistent per-soldier formation offset, in the formation's LOCAL

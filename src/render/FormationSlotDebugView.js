@@ -37,6 +37,10 @@ export class FormationSlotDebugView {
 
   // Pass an array of Units to visualize (typically the player's current
   // selection), or an empty array / null to hide everything.
+  getUnits() {
+    return this._units;
+  }
+
   setUnits(units) {
     this._units = units || [];
   }

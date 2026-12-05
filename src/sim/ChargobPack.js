@@ -1,6 +1,8 @@
 import { Soldier, hash32 } from './Soldier.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { CombatConfig } from '../config/CombatConfig.js';
+import { ChargobBody } from './ChargobBody.js';
+import { ChargobRing } from './ChargobRing.js';
 
 // Chargob units. A handler unit (type declares
 // `chargob: { beastTypeId, handlersPerBeast }`) owns a herd of beasts in
@@ -20,7 +22,8 @@ import { CombatConfig } from '../config/CombatConfig.js';
 //
 // This module owns creation and the herd geometry only. The herd frame is
 // measured on the handlers' formation SLOTS (not their positions), in the
-// facing the herd currently has (unit._beastFacing, see ChargobHerd).
+// facing the herd currently has (unit._beastFacing). It only places the beasts
+// at build and deployment time; in battle ChargobHerd moves them.
 
 const MAX_U32 = 4294967295;
 const _lay = {
@@ -61,10 +64,9 @@ export const ChargobPack = {
 
     unit.companionKind = 'chargob';
     unit.companions.length = 0;
-    const n = ChargobPack.beastCount(lead.unitTypeDef, unit.soldiers.length);
+    const n = ChargobPack.beastCount(lead.unitTypeDef,
+      unit.soldiers.filter(s => !s.officer).length);
     unit._beastTotal = n;
-    // The direction panicked beasts want to walk home to, fixed for the battle.
-    unit._beastHomeAngle = Math.random() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
       const b = new Soldier({
         unitId: unit.id,
@@ -76,8 +78,6 @@ export const ChargobPack = {
         isUndead: false
       });
       b.herdIndex = i;
-      b.panicBias = (Math.random() * 2 - 1) * CombatConfig.chargob.panicBiasRange;
-      b.wanderTicks = Math.floor(Math.random() * CombatConfig.chargob.wanderIntervalTicks);
       unit.companions.push(b);
     }
     ChargobPack.snap(unit);
@@ -127,7 +127,8 @@ export const ChargobPack = {
     const cfg = CombatConfig.chargob;
     const total = Math.max(1, (unit._beastTotal | 0) || unit.companions.length);
     const width = maxL - minL;
-    const cols = Math.max(1, Math.min(total, Math.ceil((width + cfg.beastSpacing) / cfg.beastSpacing)));
+    const sp = ChargobBody.beastSpacing(cfg);
+    const cols = Math.max(1, Math.min(total, Math.ceil((width + sp) / sp)));
 
     lay.cx = cx; lay.cz = cz;
     lay.fx = fx; lay.fz = fz;
@@ -144,13 +145,13 @@ export const ChargobPack = {
   // Lateral position (along the herd's right axis) of column `col` in `row`.
   colLateral(lay, row, col) {
     const inRow = Math.min(lay.cols, lay.total - row * lay.cols);
-    return lay.latCenter + (col - (inRow - 1) / 2) * CombatConfig.chargob.beastSpacing;
+    return lay.latCenter + (col - (inRow - 1) / 2) * ChargobBody.beastSpacing(CombatConfig.chargob);
   },
 
   // Forward position of `row` (row 0 is the front row).
   rowForward(lay, row) {
     const cfg = CombatConfig.chargob;
-    return lay.maxF + cfg.frontGap + (lay.rows - 1 - row) * cfg.rowPitch;
+    return lay.maxF + ChargobBody.frontGap(cfg) + (lay.rows - 1 - row) * ChargobBody.rowPitch(cfg);
   },
 
   toWorld(lay, lat, fwd, out) {
@@ -181,7 +182,7 @@ export const ChargobPack = {
   snap(unit) {
     if (unit.companionKind !== 'chargob') return;
     unit._beastFacing = unit.formationFacing;
-    unit._beastTurn = null;
+    unit._herd = null;
 
     const lay = ChargobPack.layout(unit, unit._beastFacing);
     if (!lay.ok) return;
@@ -196,11 +197,15 @@ export const ChargobPack = {
       b.terrainSafeZ = slot.z;
       b.formationSlot = { x: slot.x, z: slot.z };
       b.beastWalking = false;
+      b.beastStray = false;
+      b.herdVelX = 0;
+      b.herdVelZ = 0;
       b.facing = unit._beastFacing;
       b.desiredFacing = unit._beastFacing;
       b.moveFacing = unit._beastFacing;
       b.currentSpeed = 0;
       b.movedThisTick = false;
     }
+    ChargobRing.place(unit, unit.companions.filter(b => b.isAlive() && !b.chargeActive && !b.chargeSpent));
   }
 };

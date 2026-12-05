@@ -1,195 +1,352 @@
 import { CombatConfig } from '../config/CombatConfig.js';
-import { ChargobPack } from './ChargobPack.js';
-import { ChargobPanic } from './ChargobPanic.js';
+import { ChargobHerdConfig as H } from '../config/ChargobHerdConfig.js';
+import { ChargobBeasts } from './ChargobBeasts.js';
+import { ChargobRing } from './ChargobRing.js';
+import { ChargobFear } from './ChargobFear.js';
+import { ChargobStray } from './ChargobStray.js';
+import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobTurn } from './ChargobTurn.js';
+import { ChargobFetch } from './ChargobFetch.js';
+import { ChargobAvoid } from './ChargobAvoid.js';
 
-// The herd of beasts (see ChargobPack) while it is in line. The beasts are
-// wild and obey nobody; this module only works out WHERE each beast should be
-// and whether it needs help getting there. The movement itself is done by
-// handlers pushing / pulling (ChargobHandlerAI, ChargobForces).
+// A chargob unit as ONE herd. The player only picks a target position and a
+// facing; everything else follows from here.
 //
-//   place()        per tick: herd facing, the place of every beast, whether it
-//                  has to go there (herdNeed, with hysteresis) and whether it
-//                  strayed (beastStray); every beast's formation slot is its
-//                  own position so the normal movement leaves it alone
-//   afterFacing()  per tick, AFTER FacingSystem: a standing beast keeps the
-//                  facing it had (FacingSystem must not turn it towards the
-//                  unit's orders), a scuffling beast turns to its victim and
-//                  a charging beast turns to its course, all rate-limited
-//   scuffle()      cosmetic: now and then a beast snaps at the rear beasts
+// While unit._herd exists the herd owns the unit's orders: Unit does not march
+// its anchor (see Unit.update), and the order is read from
+// unit._marchDestination / focusTargetUnitId.
 //
-// herdNeed: the beast is farther than looseRadius from its place (settleRadius
-// once it panics, panic above panicFleeStart) and stays needy until it is
-// within settleRadius. beastStray: farther than strayDistance; ends within
-// strayReturn.
+// Phases:  idle -> move (walk to the target) -> turn (to the final facing)
+//          -> idle.  An attack order keeps moving at the enemy.
 //
-// The herd PLACES face unit._beastFacing, which follows the unit's facing at
-// no more than herdTurnRate rad/s, so the places sweep round instead of
-// jumping. The beasts' own facing is separate and never follows the unit.
+// unit._herd: cx, cz     herd centre (world)
+//             f          heading (= unit._beastFacing)
+//             phase      'idle' | 'move' | 'turn'
+//             motion     0..1, how hard the handlers push
+//             combat     an enemy within engageR; focusX / focusZ its centre
+//             control    0..1, handler control over the beasts
+//             drive      walking, attacking or in combat: the handlers gather
+//                        behind the beasts (open = current front opening)
+//             enemies    enemies within engageR; no handler walks into them
+//             offset     px the handler arc leads forward
+//             headLag    rad, how far the handlers lag behind their slots
+//             ring       herd boundary radii (px), see ChargobRing
 
-function normAngle(a) {
-  return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+const _beasts = [];
+const _strays = [];
+const _handlers = [];
+const _enemies = [];
+const _query = [];
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
 }
 
-function hold(b) {
-  ChargobPack.holdPosition(b);
-  b.beastWalking = false;
-  b.gaitRunning = false;
+// Speed scale of the unit: the beast walk, metres per second of one px/s (kv)
+// and the prototype seconds per game second (see ChargobHerdConfig).
+function speedOf(beasts) {
+  const scale = CombatConfig.movement.globalSpeedScale;
+  let sum = 0;
+  for (let i = 0; i < beasts.length; i++) sum += beasts[i].surfaceMoveSpeed * scale;
+  const walk = beasts.length > 0 ? sum / beasts.length : 0;
+  const kv = walk * H.speedMult / H.marchRef;
+  return { walk, kv, timeScale: kv / H.metersPerPx };
 }
 
-const _slot = { x: 0, z: 0 };
+function create(unit, beasts, anchors) {
+  let x = 0;
+  let z = 0;
+  for (let i = 0; i < beasts.length; i++) ChargobBeasts.stop(beasts[i]);
+  for (let i = 0; i < anchors.length; i++) {
+    x += anchors[i].pos.x;
+    z += anchors[i].pos.z;
+  }
+  const f = unit.formationFacing;
+  const herd = {
+    cx: x / anchors.length,
+    cz: z / anchors.length,
+    drive: false,
+    open: H.openAngle,
+    enemies: [],
+    f,
+    phase: 'idle',
+    walking: false,
+    motion: 0,
+    combat: false,
+    focusX: 0,
+    focusZ: 0,
+    control: 1,
+    offset: 0,
+    headLag: 0,
+    ring: new Float32Array(H.ringBins),
+    meanR: 0,
+    avoidSide: 0,
+    arcX: 0,
+    arcZ: 0,
+    crew: [],
+    seenDest: null,
+    seenFocus: null,
+    goalX: 0,
+    goalZ: 0,
+    finalF: f
+  };
+  unit._herd = herd;
+  return herd;
+}
+
+function scanEnemies(unit, herd, grid) {
+  _enemies.length = 0;
+  const r = H.engageR * H.metersPerPx;
+  const cells = Math.ceil(r / grid.cellSize) + 1;
+  const near = grid.queryNearbyIntoExcludingTeam(_query, herd.cx, herd.cz, cells, unit.teamId);
+  let x = 0;
+  let z = 0;
+  for (let i = 0; i < near.length; i++) {
+    const o = near[i];
+    if (!o.isAlive() || o.state === 'routing' || o.state === 'shattered') continue;
+    const dx = o.pos.x - herd.cx;
+    const dz = o.pos.z - herd.cz;
+    if (dx * dx + dz * dz > r * r) continue;
+    _enemies.push(o);
+    x += o.pos.x;
+    z += o.pos.z;
+  }
+  herd.enemies.length = 0;
+  for (let i = 0; i < _enemies.length; i++) herd.enemies.push(_enemies[i]);
+  herd.combat = _enemies.length > 0;
+  if (herd.combat) {
+    herd.focusX = x / _enemies.length;
+    herd.focusZ = z / _enemies.length;
+  }
+}
+
+// Picks up new / cancelled orders.
+function readOrder(unit, herd, unitsById) {
+  const focusId = unit.focusTargetUnitId || null;
+  const focus = focusId && unitsById ? unitsById.get(focusId) : null;
+  if (focus && !focus.isDefeated()) {
+    const c = focus.getCenter();
+    if (herd.seenFocus !== focusId) {
+      herd.seenFocus = focusId;
+      herd.phase = 'move';
+      herd.walking = false;
+    }
+    herd.goalX = c.x;
+    herd.goalZ = c.z;
+    if (herd.phase !== 'move') herd.phase = 'move';
+    return;
+  }
+  if (herd.seenFocus !== null) {
+    herd.seenFocus = null;
+    herd.phase = 'idle';
+  }
+
+  const dest = unit._marchDestination;
+  if (dest === herd.seenDest) {
+    if (herd.phase === 'turn') herd.finalF = unit.formationFacing;
+    return;
+  }
+  herd.seenDest = dest;
+  if (!dest) {
+    herd.phase = 'idle';
+    return;
+  }
+  const bb = CombatConfig.mapBounds;
+  const m = H.mapMargin;
+  herd.goalX = clamp(dest.x, bb.minX + m, bb.maxX - m);
+  herd.goalZ = clamp(dest.z, bb.minZ + m, bb.maxZ - m);
+  herd.finalF = unit.formationFacing;
+  herd.phase = 'move';
+  herd.walking = false;
+}
+
+function finishOrder(unit, herd) {
+  herd.phase = 'idle';
+  unit.hasActiveOrder = false;
+  unit.orderTarget = null;
+  unit._marchDestination = null;
+  herd.seenDest = null;
+}
+
+// Phase logic: sets herd.motion, the arc offset and turns the heading.
+function steerUnit(unit, herd, units, dt) {
+  const S = H.metersPerPx;
+  let want = null;
+  let motion = 0;
+  let moving = false;
+  let waiting = false;
+
+  if (herd.phase === 'move') {
+    const dx = herd.goalX - herd.cx;
+    const dz = herd.goalZ - herd.cz;
+    const dist = Math.hypot(dx, dz) / S;
+    if (dist <= H.arriveR && herd.seenFocus === null) {
+      herd.phase = 'turn';
+      herd.finalF = unit.formationFacing;
+    } else {
+      want = Math.atan2(dx, dz);
+      if (units) want = ChargobAvoid.detour(unit, herd, want, units);
+      if (!herd.walking) {
+        herd.walking = !H.turnFirst || Math.abs(ChargobTurn.norm(want - herd.f)) <= H.startDiff;
+      }
+      if (herd.walking) {
+        // An attack does not slow down: the beasts are driven onto the enemy.
+        motion = herd.seenFocus !== null ? 1 : clamp(dist / H.slowR, H.minMotion, 1);
+        if (dist <= H.arriveR) want = herd.f;
+        moving = true;
+      } else {
+        waiting = true;
+        motion = H.turnFirst ? 0 : H.prepMotion;
+      }
+    }
+  }
+  if (herd.phase === 'turn') {
+    want = herd.finalF;
+    motion = H.prepMotion;
+    if (Math.abs(ChargobTurn.norm(want - herd.f)) < H.doneDiff) {
+      finishOrder(unit, herd);
+      motion = 0;
+    }
+  }
+  if (herd.phase === 'idle' && herd.combat && H.autoFace) {
+    want = Math.atan2(herd.focusX - herd.cx, herd.focusZ - herd.cz);
+  }
+  if (herd.combat && H.combatPush && !(waiting && H.turnFirst)) motion = Math.max(motion, H.pushMin);
+  herd.motion = motion;
+
+  herd.drive = herd.phase === 'move' || herd.combat;
+  const open = herd.drive ? Math.max(H.openAngle, H.driveOpenAngle) : H.openAngle;
+  herd.open += (open - herd.open) * (1 - Math.exp(-H.openRate * dt));
+
+  const diff = want === null ? 0 : ChargobTurn.norm(want - herd.f);
+  const lead = moving ? H.moveOffset * Math.max(0, Math.cos(diff)) : 0;
+  herd.offset += (lead - herd.offset) * (1 - Math.exp(-H.offsetRate * dt));
+
+  if (want !== null) {
+    const step = H.headTurn / (1 + herd.headLag * 2) * dt;
+    herd.f += clamp(diff, -step, step);
+  }
+  unit._beastFacing = herd.f;
+}
 
 export const ChargobHerd = {
-  place(unit, line) {
-    const cfg = CombatConfig.chargob;
-    ChargobHerd._turnHerd(unit);
+  speedOf,
 
-    const n = line.length;
-    if (n === 0) return;
+  // Ends the herd: the handlers form up where they are.
+  release(unit) {
+    if (!unit._herd) return;
+    unit._herd = null;
+    ChargobFetch.release(unit);
+    unit.stopOrder();
+  },
 
-    const lay = ChargobPack.layout(unit, unit._beastFacing);
-    if (!lay.ok) {
-      for (let i = 0; i < n; i++) {
-        const b = line[i];
-        b.herdNeed = false;
-        b.beastStray = false;
-        hold(b);
-      }
-      return;
-    }
-
-    for (let i = 0; i < n; i++) {
+  // Per tick. `line` = the living beasts that belong to the unit (strays
+  // included). Returns the beasts that stand in the herd.
+  update(unit, line, unitsById, byId, grid, combat, units) {
+    const tick = 1 / CombatConfig.tickRateHz;
+    const strayOn = ChargobStray.enabled();
+    _beasts.length = 0;
+    _strays.length = 0;
+    for (let i = 0; i < line.length; i++) {
       const b = line[i];
-      ChargobPack.slotOf(lay, b, _slot);
-      b.herdTx = _slot.x;
-      b.herdTz = _slot.z;
+      ChargobBeasts.hold(b);
+      if (b.beastStray && !strayOn) b.beastStray = false;
+      (b.beastStray ? _strays : _beasts).push(b);
+    }
 
-      const dx = b.herdTx - b.pos.x;
-      const dz = b.herdTz - b.pos.z;
-      const d = Math.sqrt(dx * dx + dz * dz);
-
-      if (b.beastStray) {
-        if (d < cfg.strayReturn) b.beastStray = false;
-      } else if (d > cfg.strayDistance) {
-        b.beastStray = true;
+    const soldiers = unit.soldiers;
+    _handlers.length = 0;
+    let alive = 0;
+    for (let i = 0; i < soldiers.length; i++) {
+      const s = soldiers[i];
+      s.herdSelfSave = false;
+      if (!s.isAlive()) continue;
+      const st = s.state;
+      if (st === 'routing' || st === 'shattered') continue;
+      alive++;
+      if (st !== 'knockedDown') _handlers.push(s);
+    }
+    const speed = speedOf(line);
+    // Movement runs in prototype time; shock follows the combat, in game time.
+    const dt = tick * speed.timeScale;
+    ChargobFear.updateShock(unit, tick);
+    if (alive === 0 || (_beasts.length === 0 && _strays.length === 0)) {
+      ChargobHerd.release(unit);
+      // Not a single handler left: the beasts scatter and break loose.
+      for (let i = 0; i < _beasts.length; i++) {
+        if (strayOn) _beasts[i].beastStray = true;
+        _strays.push(_beasts[i]);
       }
+      _beasts.length = 0;
+      ChargobStray.step(null, _strays, speed.kv, dt);
+      ChargobFetch.lone(unit, _strays, grid, tick);
+      return _beasts;
+    }
 
-      const trigger = ChargobPanic.effective(b) > cfg.panicFleeStart ? cfg.settleRadius : cfg.looseRadius;
-      b.herdNeed = b.herdNeed ? d > cfg.settleRadius : d > trigger;
+    // With every beast astray the herd centre is the handlers'.
+    const anchors = _beasts.length > 0 ? _beasts : _handlers.length > 0 ? _handlers : _strays;
+    const herd = unit._herd || create(unit, _beasts, anchors);
+    let x = 0;
+    let z = 0;
+    for (let i = 0; i < anchors.length; i++) {
+      x += anchors[i].pos.x;
+      z += anchors[i].pos.z;
+    }
+    herd.cx = x / anchors.length;
+    herd.cz = z / anchors.length;
+    herd.control = ChargobFear.control(alive, _beasts.length);
+    unit.formationMarchOrigin = { x: herd.cx, z: herd.cz };
 
-      hold(b);
+    scanEnemies(unit, herd, grid);
+    readOrder(unit, herd, unitsById);
+    steerUnit(unit, herd, units, dt);
+    ChargobRing.update(herd, _beasts, dt);
+    ChargobFetch.update(unit, herd, _beasts, _strays, _handlers, speed.kv, speed.walk, dt);
+    ChargobRing.drive(unit, herd, _beasts, speed.kv, speed.walk, combat);
+    if (H.selfSave) ChargobHandlers.markSelfSave(_handlers, _enemies);
+
+    ChargobBeasts.step(unit, herd, _beasts, _handlers, _enemies, byId, speed.kv, dt);
+    ChargobStray.detect(herd, _beasts, dt);
+    ChargobStray.step(herd, _strays, speed.kv, dt);
+    ChargobFetch.lone(unit, _beasts, grid, tick);
+    ChargobFetch.lone(unit, _strays, grid, tick);
+    ChargobBeasts.scuffle(unit, _beasts, combat);
+    return _beasts;
+  },
+
+  // After FacingSystem: standing handlers look into the herd.
+  faceHandlers(unit) {
+    const herd = unit._herd;
+    if (!herd) return;
+    const soldiers = unit.soldiers;
+    for (let i = 0; i < soldiers.length; i++) {
+      const s = soldiers[i];
+      if (!s.isAlive() || s.movedThisTick || s.herdWalkSet !== true || s.state !== 'idle') continue;
+      const a = Math.atan2(herd.cx - s.pos.x, herd.cz - s.pos.z);
+      s.facing = a;
+      s.desiredFacing = a;
+      s.moveFacing = a;
     }
   },
 
-  // Turns the herd's places towards the unit's facing, at most herdTurnRate rad/s.
-  _turnHerd(unit) {
-    if (typeof unit._beastFacing !== 'number') {
-      unit._beastFacing = unit.formationFacing;
-      return;
-    }
-    const diff = normAngle(unit.formationFacing - unit._beastFacing);
-    const maxStep = CombatConfig.chargob.herdTurnRate / CombatConfig.tickRateHz;
-    unit._beastFacing += Math.max(-maxStep, Math.min(maxStep, diff));
-  },
-
-  // After FacingSystem.
-  afterFacing(unit) {
-    if (unit.companionKind !== 'chargob') return;
-    const c = CombatConfig.chargob;
-    const companions = unit.companions;
-
-    for (let i = 0; i < companions.length; i++) {
-      const b = companions[i];
+  // Numbers for the UI.
+  summary(unit) {
+    let beasts = 0;
+    let strays = 0;
+    let charging = 0;
+    for (const b of unit.companions) {
       if (!b.isAlive()) continue;
-
-      if (b.chargeActive) {
-        ChargobTurn.turn(b, Math.atan2(b.chargeDirX, b.chargeDirZ), c.chargeTurnRate);
-        continue;
-      }
-
-      if (!ChargobPack.isInLine(b)) continue;
-
-      const v = b.scuffleTicks > 0 ? b.scuffleTarget : null;
-      if (v && v.isAlive()) {
-        ChargobTurn.turn(b, Math.atan2(v.pos.x - b.pos.x, v.pos.z - b.pos.z), c.beastTurnRate);
-        b.beastKeepFacing = b.facing;
-        continue;
-      }
-
-      const st = b.state;
-      if (b.movedThisTick || b.targetId !== null
-          || st === 'engaged' || st === 'staggered' || st === 'knockedDown') {
-        b.beastKeepFacing = b.facing;
-        continue;
-      }
-
-      // Standing: undo whatever FacingSystem did, the beast keeps its facing.
-      b.facing = b.beastKeepFacing;
-      b.desiredFacing = b.beastKeepFacing;
-      b.moveFacing = b.beastKeepFacing;
+      if (b.beastDetached || b.chargeActive) charging++;
+      else if (b.state === 'routing' || b.state === 'shattered') continue;
+      else if (b.beastStray) strays++;
+      else beasts++;
     }
-  },
-
-  // Cosmetic scuffles: a beast near the rearmost beasts snaps at one of them.
-  // Only 'attack' events are emitted (the swing animation), nobody is hurt.
-  scuffle(unit, line, combat) {
-    if (!combat) return;
-    const cfg = CombatConfig.chargob;
-    const half = Math.floor(cfg.scuffleSwingTicks / 2);
-
-    for (let i = 0; i < line.length; i++) {
-      const b = line[i];
-      if (b.scuffleTicks <= 0) continue;
-      b.scuffleTicks--;
-      const v = b.scuffleTarget;
-      if (!v || !v.isAlive()) {
-        b.scuffleTicks = 0;
-        b.scuffleTarget = null;
-        continue;
-      }
-      if (b.scuffleTicks === cfg.scuffleSwingTicks - 1 || b.scuffleTicks === half) {
-        combat.events.push({ type: 'attack', attackerId: b.id, defenderId: v.id });
-      }
-      if (b.scuffleTicks === 0) b.scuffleTarget = null;
-    }
-
-    unit._scuffleCd = (unit._scuffleCd | 0) - 1;
-    if (unit._scuffleCd > 0 || line.length < 2) return;
-    unit._scuffleCd = cfg.scuffleMinTicks
-      + Math.floor(Math.random() * (cfg.scuffleMaxTicks - cfg.scuffleMinTicks));
-
-    const f = typeof unit._beastFacing === 'number' ? unit._beastFacing : unit.formationFacing;
-    const fx = Math.sin(f);
-    const fz = Math.cos(f);
-    let minF = Infinity;
-    for (let i = 0; i < line.length; i++) {
-      const fw = line[i].pos.x * fx + line[i].pos.z * fz;
-      if (fw < minF) minF = fw;
-    }
-    const rear = [];
-    for (let i = 0; i < line.length; i++) {
-      const fw = line[i].pos.x * fx + line[i].pos.z * fz;
-      if (fw <= minF + cfg.rowPitch * 0.6) rear.push(line[i]);
-    }
-
-    const swings = Math.random() < 0.5 ? 2 : 1;
-    const reachSq = cfg.scuffleReach * cfg.scuffleReach;
-    for (let s = 0; s < swings; s++) {
-      const victim = rear[Math.floor(Math.random() * rear.length)];
-      let attacker = null;
-      let bestD = reachSq;
-      for (let i = 0; i < line.length; i++) {
-        const o = line[i];
-        if (o === victim || o.scuffleTicks > 0 || o.targetId !== null) continue;
-        if (o.state === 'engaged' || o.state === 'staggered' || o.state === 'knockedDown') continue;
-        const dx = o.pos.x - victim.pos.x;
-        const dz = o.pos.z - victim.pos.z;
-        const d = dx * dx + dz * dz;
-        if (d < bestD) { bestD = d; attacker = o; }
-      }
-      if (!attacker) continue;
-      attacker.scuffleTicks = cfg.scuffleSwingTicks;
-      attacker.scuffleTarget = victim;
-    }
+    return {
+      beasts,
+      strays,
+      charging,
+      control: ChargobFear.control(unit.getAliveCount(), beasts),
+      shock: unit._chargobShock || 0
+    };
   }
 };

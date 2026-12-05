@@ -32,6 +32,10 @@ function isUnpaced(unit, s) {
   return unit.crewDontWaitActive === true && s.crewRole === 'carrier';
 }
 
+// Scratch lists for the pacing speed (reused every tick).
+const paceBuf = [];
+const speedBuf = [];
+
 // Waypoint reach radius for the marching anchor.
 const PATH_WAYPOINT_REACH = 1.5;
 // Repath when the goal has moved this far (attack orders chase a moving centre).
@@ -214,8 +218,11 @@ export class UnitMarch {
     const ourDepth = unit._formationDepth();
     const enemyDepth = focusUnit ? focusUnit._formationDepth() : 0;
 
-    const standoff =
-      maxRange + ourDepth + enemyDepth - FOCUS_TARGET_STANDOFF_BUFFER;
+    // Crew-served blocks are deep and slow to set up: halt only once the
+    // REAR cells can reach the enemy's front, not just the leading ones.
+    const standoff = typeDef.crew
+      ? maxRange + (enemyDepth - ourDepth) / 2 - FOCUS_TARGET_STANDOFF_BUFFER - 1
+      : maxRange + ourDepth + enemyDepth - FOCUS_TARGET_STANDOFF_BUFFER;
     // Never return 0 or negative: Unit.update treats a standoff of 0 as
     // "melee, march all the way to the enemy center".
     return Math.max(1.0, standoff);
@@ -227,18 +234,28 @@ export class UnitMarch {
   // the same global speed multiplier MovementSystem applies to every step.
   // MARCH_ANCHOR_SPEED remains a hard ceiling; with no qualifying soldier
   // the anchor falls back to it.
+  // Pace a block is held to. Foot march at their slowest member. Mounted
+  // blocks ignore the slowest fifth: one horse in mud or on a steep bank
+  // used to drag the whole squadron to a crawl.
+  static pacingSpeed(soldiers) {
+    speedBuf.length = 0;
+    for (let i = 0; i < soldiers.length; i++) speedBuf.push(soldiers[i].actualMoveSpeed);
+    speedBuf.sort((a, b) => a - b);
+    const mounted = soldiers[0].isMountedType === true;
+    return speedBuf[mounted ? Math.floor(speedBuf.length * 0.2) : 0];
+  }
+
   static computeAnchorSpeed(unit, aliveSoldiers) {
-    let minSpeed = Infinity;
-    let counted = 0;
+    paceBuf.length = 0;
     for (const s of aliveSoldiers) {
       if (s.state === 'routing' || s.state === 'shattered') continue;
       if (unit._marchReleased.has(s.id)) continue;
       if (isUnpaced(unit, s)) continue;
       if (!(s.actualMoveSpeed > 0)) continue;
-      if (s.actualMoveSpeed < minSpeed) minSpeed = s.actualMoveSpeed;
-      counted++;
+      paceBuf.push(s);
     }
-    if (counted === 0 || !isFinite(minSpeed)) return MARCH_ANCHOR_SPEED;
+    if (paceBuf.length === 0) return MARCH_ANCHOR_SPEED;
+    const minSpeed = UnitMarch.pacingSpeed(paceBuf);
 
     const scale = (CombatConfig.movement && CombatConfig.movement.globalSpeedScale) || 1;
     return Math.min(MARCH_ANCHOR_SPEED, minSpeed * scale);

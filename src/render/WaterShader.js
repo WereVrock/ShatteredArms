@@ -39,6 +39,7 @@ uniform vec3 uShallow;
 uniform vec3 uDeep;
 uniform vec3 uSky;
 uniform vec3 uFoam;
+uniform float uClarity;
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;
 varying vec2 vWater;
@@ -95,7 +96,10 @@ void main() {
   const float E = 0.18;
   float d0 = detail(p, t);
   vec2 g2 = vec2(detail(p + vec2(E, 0.0), t) - d0, detail(p + vec2(0.0, E), t) - d0) / E;
-  vec3 n = normalize(vec3(-(g.x + g2.x * 0.07), 1.0, -(g.y + g2.y * 0.07)));
+  // Far off the waves are smaller than a pixel: flatten them, or they
+  // alias into rings.
+  float calm = 1.0 / (1.0 + max(0.0, distance(cameraPosition, vWorld) - 60.0) / 90.0);
+  vec3 n = normalize(vec3(-(g.x + g2.x * 0.07) * calm, 1.0, -(g.y + g2.y * 0.07) * calm));
 
   vec3 v = normalize(cameraPosition - vWorld);
   float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
@@ -107,7 +111,7 @@ void main() {
   float cA = vnoise(p * 1.1 + vec2(t * 0.22, t * 0.17));
   float cB = vnoise(p * 1.45 - vec2(t * 0.19, t * 0.25) + 11.0);
   float caus = pow(clamp(1.0 - abs(cA - cB) * 4.0, 0.0, 1.0), 3.0);
-  col += vec3(0.55, 0.85, 0.80) * caus * 0.22 * (1.0 - smoothstep(0.0, 0.6, depth));
+  col += vec3(0.55, 0.85, 0.80) * caus * 0.22 * uClarity * (1.0 - smoothstep(0.0, 0.6, depth));
 
   col = mix(col, uSky, fres * 0.55);
 
@@ -117,7 +121,7 @@ void main() {
   float rv = max(dot(r, v), 0.0);
   col += uSunColor * pow(rv, 90.0) * 0.8;
   float glint = smoothstep(0.80, 0.94, vnoise(p * 6.0 + vec2(t * 1.3, -t * 0.9)));
-  col += uSunColor * glint * pow(rv, 6.0) * 0.9;
+  col += uSunColor * glint * pow(rv, 6.0) * 0.9 * uClarity;
 
   // Shore foam: a band that laps in and out, broken up by noise, plus a
   // thin line right at the edge.
@@ -126,6 +130,7 @@ void main() {
              * (1.0 - smoothstep(0.10 + 0.10 * lap, 0.28 + 0.12 * lap, sd));
   float fn = vnoise(p * 2.3 + vec2(t * 0.3, 0.0));
   float foam = clamp(band * (0.35 + fn * 0.9) + (1.0 - smoothstep(0.0, 0.12, sd)) * 0.55, 0.0, 1.0);
+  foam *= uClarity;
   col = mix(col, uFoam, foam * 0.75);
 
   float alpha = mix(0.52, 0.92, smoothstep(0.0, 0.6, depth));
@@ -168,7 +173,7 @@ const DEEP = 0x153f66;
 function toColor(v, fallback) {
   if (v && v.isColor) return v.clone();
   if (Array.isArray(v) && v.length >= 3) {
-    return new THREE.Color(v[0] / 255, v[1] / 255, v[2] / 255);
+    return new THREE.Color().setRGB(v[0] / 255, v[1] / 255, v[2] / 255, THREE.SRGBColorSpace);
   }
   if (typeof v === 'number') return new THREE.Color(v);
   return new THREE.Color(fallback);
@@ -191,6 +196,8 @@ function baseMaterial(uniforms, fragmentShader) {
   });
 }
 
+// opts.sky tints the reflection; opts.clarity (0..1) scales foam, caustics
+// and glints (0 = still, murky water).
 // opts.shallow / opts.deep override the biome water colours. Both accept
 // hex numbers, [r,g,b] byte arrays (BiomeVisuals format) or THREE.Color
 // instances. When omitted, the pre-biome defaults (SHALLOW / DEEP) are
@@ -203,7 +210,8 @@ export function createWaterMaterial(opts = {}) {
       uTime: { value: 0 },
       uShallow: { value: toColor(opts.shallow, SHALLOW) },
       uDeep: { value: toColor(opts.deep, DEEP) },
-      uSky: { value: new THREE.Color(0xa9cbe3) },
+      uSky: { value: toColor(opts.sky, 0xa9cbe3) },
+      uClarity: { value: opts.clarity ?? 1 },
       uFoam: { value: new THREE.Color(0xf2f8fa) },
       uSunColor: { value: new THREE.Color(0xfff0cc) },
       uSunDir: { value: SUN_DIR.clone() }

@@ -1,0 +1,233 @@
+// Battle-only death extras, render side (the sim knows nothing about them):
+//   - some fallen soldiers' weapons end up planted in the ground,
+//   - a living horse sometimes survives its rider and bolts off the field.
+// Props are drawn through the soldier instancer, so a planted spear costs no
+// extra draw call.
+import * as THREE from 'three';
+import { ActiveTerrain } from '../session/ActiveTerrain.js';
+import { SoldierMeshFactory } from './SoldierMeshFactory.js';
+import { WeaponViewFactory } from './WeaponViewFactory.js';
+import { LodTier } from './LodConfig.js';
+import { GraphicsMode } from './GraphicsMode.js';
+import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
+
+const HORSE_FLEE_CHANCE = 0.15;
+
+// Chance per weapon type that it sticks in the ground. Others never do.
+const STICK_CHANCE = { spear: 0.40, shortSpear: 0.40, lance: 0.40, sword: 0.25 };
+const MAX_PLANTED = 400;          // oldest disappear beyond this
+const DROP_SECONDS = 0.38;
+const QUIVER_SECONDS = 0.45;
+const BURY_DEPTH = 0.20;
+const MAX_LEAN_RAD = 0.50;        // from vertical
+const GOBLIN_WEAPON_SCALE = 0.7;  // as in SoldierModelComposer
+
+const FLEE_SPEED = 4.2;
+const FLEE_TURN_RATE = 3.5;       // rad/s
+const FLEE_MAX_SECONDS = 16;
+const FLEE_LOOKAHEAD = 2.0;
+
+const _box = new THREE.Box3();
+
+class PlantedWeapon {
+  constructor(soldier, tier) {
+    const type = soldier.unitTypeDef;
+    const variant = soldier.bodyVariant;
+    SoldierMeshFactory.setTier(tier);
+    const weapon = WeaponViewFactory.createForWeaponType(type.weaponType, variant, false);
+    SoldierMeshFactory.setTier(LodTier.DETAILED);
+    if (variant === 'goblin' || variant === 'goblinElite') {
+      weapon.scale.setScalar(GOBLIN_WEAPON_SCALE);
+    }
+    weapon.position.set(0, 0, 0);
+    weapon.rotation.set(0, 0, 0);
+    // Weapons are built along +Z, tip forward: length from hand to tip.
+    this.tipLength = _box.setFromObject(weapon).max.z;
+    this.weapon = weapon;
+
+    this.group = new THREE.Group();
+    this.group.add(weapon);
+
+    const angle = Math.random() * Math.PI * 2;
+    const reach = 0.35 + Math.random() * 0.45;
+    this.x = soldier.pos.x + Math.sin(angle) * reach;
+    this.z = soldier.pos.z + Math.cos(angle) * reach;
+    this.group.position.set(this.x, 0, this.z);
+    this.group.rotation.y = Math.random() * Math.PI * 2;
+
+    // rotation.x = PI/2 points the tip straight down.
+    this.endPitch = Math.PI / 2 - (Math.random() - 0.5) * 2 * MAX_LEAN_RAD;
+    this.ground = ActiveTerrain.heightAt(this.x, this.z);
+    this.endY = this.ground + this.tipLength * Math.sin(this.endPitch) - BURY_DEPTH;
+    this.age = 0;
+    this.done = false;
+    this._dirty = true;
+    this._apply(0);
+  }
+
+  update(dt) {
+    if (this.done || dt <= 0) return true;
+    this.age += dt;
+    this._apply(this.age);
+    this.done = this.age >= DROP_SECONDS + QUIVER_SECONDS;
+    this._dirty = true;
+    return true;
+  }
+
+  _apply(age) {
+    const t = Math.min(1, age / DROP_SECONDS);
+    const fall = t * t;
+    let pitch = 0.3 + (this.endPitch - 0.3) * fall;
+    if (t >= 1) {
+      const q = Math.min(1, (age - DROP_SECONDS) / QUIVER_SECONDS);
+      pitch += Math.sin(q * Math.PI * 7) * 0.10 * (1 - q);
+    }
+    this.weapon.rotation.x = pitch;
+    const startY = this.ground + 1.1;
+    this.group.position.y = startY + (this.endY - startY) * fall;
+  }
+}
+
+class FleeingHorse {
+  constructor(soldier, tier) {
+    SoldierMeshFactory.setTier(tier);
+    SoldierMeshFactory.setSeed(soldier.id);   // same coat as under the rider
+    const horse = SoldierMeshFactory.createHorseBase();
+    SoldierMeshFactory.setTier(LodTier.DETAILED);
+    horse.rotation.order = 'YXZ';
+    horse.traverse((o) => { if (o.isMesh) o.castShadow = o.parent === horse; });
+    this.horse = horse;
+    this.group = new THREE.Group();
+    this.group.add(horse);
+
+    this.soldierId = soldier.id;
+    this.x = soldier.pos.x;
+    this.z = soldier.pos.z;
+    this.heading = soldier.facing;
+    // Wheels round and bolts back the way it came, more or less.
+    this.goal = soldier.facing + Math.PI + (Math.random() - 0.5) * 2.0;
+    this.speed = 1.0;
+    this.phase = Math.random() * Math.PI * 2;
+    this.age = 0;
+    this._dirty = true;
+    this._place(0, 0);
+  }
+
+  // Returns false once the horse is gone.
+  update(dt) {
+    if (dt <= 0) return true;
+    this.age += dt;
+    if (this.age > FLEE_MAX_SECONDS) return false;
+
+    const terrain = ActiveTerrain.get();
+    if (terrain && this._blocked(terrain, this.goal)) {
+      // Water or rock ahead: swing to the nearest open direction.
+      let found = false;
+      for (let i = 1; i <= 8 && !found; i++) {
+        for (const sign of [1, -1]) {
+          const a = this.goal + sign * i * 0.4;
+          if (!this._blocked(terrain, a)) { this.goal = a; found = true; break; }
+        }
+      }
+      if (!found) return false;
+    }
+
+    let diff = this.goal - this.heading;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const step = FLEE_TURN_RATE * dt;
+    this.heading += Math.max(-step, Math.min(step, diff));
+    this.speed = Math.min(FLEE_SPEED, this.speed + dt * 5);
+    this.x += Math.sin(this.heading) * this.speed * dt;
+    this.z += Math.cos(this.heading) * this.speed * dt;
+    if (terrain && terrain.cellIndexAt(this.x, this.z) < 0) return false;
+
+    this._place(this.speed, dt);
+    this._dirty = true;
+    return true;
+  }
+
+  _blocked(terrain, angle) {
+    return terrain.isBlocked(
+      this.x + Math.sin(angle) * FLEE_LOOKAHEAD,
+      this.z + Math.cos(angle) * FLEE_LOOKAHEAD);
+  }
+
+  _place(speed, dt) {
+    const profile = gaitProfileFor(undefined);
+    this.phase = advanceGallopPhase(this.phase, profile, speed, dt);
+    const legs = this.horse.userData.horseLegs;
+    const g = applyGallop(legs, this.phase, 1, profile);
+    this.horse.rotation.x = g.pitch;
+    this.group.position.set(this.x, ActiveTerrain.heightAt(this.x, this.z) + g.bob, this.z);
+    this.group.rotation.y = this.heading;
+  }
+}
+
+export class DeathEffects {
+  constructor(scene, instancer) {
+    this.scene = scene;
+    this.instancer = instancer;
+    this.props = new Set();
+    this._planted = [];
+  }
+
+  // Call for every soldier view before its sync.
+  check(view) {
+    const s = view.soldier;
+    if (s.state !== 'dead') {
+      // Revived: his horse comes back to him.
+      if (view.deathHandled) this._removeHorseOf(s.id);
+      return;
+    }
+    if (view.deathHandled) return;
+    view.deathHandled = true;
+    if (GraphicsMode.disableAnimations) return;
+
+    const type = s.unitTypeDef;
+    const livingHorse = !!view.horseBase && !type.mountType
+      && s.bodyVariant !== 'skeleton' && !s.isThrall && !s.hideMount;
+    if (livingHorse && Math.random() < HORSE_FLEE_CHANCE) {
+      view.mountFled = true;
+      this._add(new FleeingHorse(s, view._tier));
+    }
+
+    const chance = STICK_CHANCE[type.weaponType];
+    if (chance && view.weapon && type.mountType !== 'beast' && !type.clubWeapon
+        && s.bodyVariant !== 'goblinSlave' && Math.random() < chance
+        && !this._inWater(s)) {
+      view.weaponDropped = true;
+      const weapon = new PlantedWeapon(s, view._tier);
+      this._add(weapon);
+      this._planted.push(weapon);
+      if (this._planted.length > MAX_PLANTED) this._remove(this._planted.shift());
+    }
+  }
+
+  update(dt) {
+    for (const prop of this.props) {
+      if (!prop.update(dt)) this._remove(prop);
+    }
+  }
+
+  _inWater(s) {
+    const terrain = ActiveTerrain.get();
+    return !!terrain && terrain.isBlocked(s.pos.x, s.pos.z);
+  }
+
+  _removeHorseOf(soldierId) {
+    for (const prop of this.props) {
+      if (prop.soldierId === soldierId) this._remove(prop);
+    }
+  }
+
+  _add(prop) {
+    this.props.add(prop);
+    this.scene.add(prop.group);
+    this.instancer.adopt(prop);
+  }
+
+  _remove(prop) {
+    this.props.delete(prop);
+    this.instancer.release(prop);
+  }
+}

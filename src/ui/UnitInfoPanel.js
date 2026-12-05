@@ -54,6 +54,8 @@
 import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
 import { raceOf, raceHasProperty, raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
+import { OfficerStats } from '../config/OfficerConfig.js';
+import { Officers } from '../sim/Officers.js';
 import { unitHasClass, UnitClass, getRangedRange, isCavalry } from '../config/UnitClasses.js';
 import { unitIconSvg } from './UnitIcon.js';
 
@@ -174,7 +176,7 @@ const WEAPON_TOOLTIPS = {
 const PROPERTY_INFO = {
   [Property.UNDEAD]: {
     label: 'Undead',
-    description: 'Does not rout.'
+    description: 'Does not rout or tire. Gains no experience and has no officers.'
   },
   [Property.DIRTY_FIGHTING]: {
     label: 'Dirty Fighting',
@@ -225,6 +227,10 @@ const PROPERTY_INFO = {
   [Property.FAST_TIRING]: {
     label: 'Fast Tiring',
     description: 'Drains stamina faster than a human on every swing, block, volley, and step.'
+  },
+  [Property.SELFISH_ROUT]: {
+    label: 'Selfish Rout',
+    description: 'Each soldier flees on its own. Units without this trait rout and rally together, or not at all.'
   }
 };
 
@@ -964,6 +970,9 @@ export class UnitInfoPanel {
     const progressionSection = this._buildProgressionSection(unit);
     if (progressionSection) bodyParts.push(progressionSection);
 
+    const officerSection = this._buildOfficerSection(typeDef, unit);
+    if (officerSection) bodyParts.push(officerSection);
+
     // --- combat stats ---
     bodyParts.push(this._buildCombatSection(typeDef, unit));
 
@@ -1102,17 +1111,41 @@ export class UnitInfoPanel {
       + `</div>`;
   }
 
-  // Chargob herd summary (beasts in the herd, charging, panic). The numbers
-  // come from Unit.chargobPanicInfo; empty string for every other unit.
+  // The unit's officers (see OfficerConfig). Skeletons have none. A live unit
+  // marks fallen ones; a preview lists them as they will deploy.
+  _buildOfficerSection(typeDef, unit) {
+    if (!unit || unit.isUndead) return '';
+    const live = unit.officers;
+    const defs = live
+      ? live.map(s => s.officer)
+      : Officers.plan(typeDef, unit.soldiers.length, false);
+    if (defs.length === 0) return '';
+    const rows = defs.map((def, i) => {
+      const fallen = live && Officers.hasFallen(live[i]);
+      return `<div class="uip-officer" style="margin-bottom:4px;${fallen ? 'opacity:.45' : ''}">`
+        + `<b>${def.name}</b> \u2014 ${OfficerStats[def.rank].label}${fallen ? ' (fallen)' : ''}`
+        + `</div>`;
+    });
+    return `<div class="uip-section">`
+      + `<div class="uip-section-title">Officers</div>`
+      + rows.join('')
+      + `<div style="opacity:.75">If every officer dies, the unit shatters and is lost.</div>`
+      + `</div>`;
+  }
+
+  // Chargob herd summary. The numbers come from Unit.chargobHerdInfo; empty
+  // string for every other unit.
   _buildBeastSection(unit) {
-    const info = typeof unit.chargobPanicInfo === 'function' ? unit.chargobPanicInfo() : null;
-    if (!info || (info.beasts === 0 && info.charging === 0)) return '';
+    const info = typeof unit.chargobHerdInfo === 'function' ? unit.chargobHerdInfo() : null;
+    if (!info || info.beasts + info.strays + info.charging === 0) return '';
+    const control = Math.round(info.control * 100);
     return `<div class="uip-section">`
       + `<div class="uip-section-title">Beasts</div>`
       + combatRow('In the herd', String(info.beasts))
+      + combatRow('Strayed', String(info.strays))
       + combatRow('Charging', String(info.charging))
-      + combatRow('Panic (avg / max)', `${Math.round(info.avg)} / ${Math.round(info.max)}`)
-      + statRow('panic', ICON_MORALE, 'Panic', info.avg, 100)
+      + combatRow('Handler control', `${control}%`)
+      + statRow('panic', ICON_MORALE, 'Control', control, 100)
       + `</div>`;
   }
 

@@ -32,14 +32,6 @@ export const HoundRoster = {
     return out;
   },
 
-  // Counts of a merged entry (target's handlers first, then the source's).
-  merged(target, source) {
-    return [
-      ...HoundRoster.normalized(target, target.aliveCount),
-      ...HoundRoster.normalized(source, source.aliveCount)
-    ];
-  },
-
   // After a battle: stores the surviving handlers' counts on the entries of
   // the player's handler units.
   record(roster, simUnits) {
@@ -59,7 +51,8 @@ export const HoundRoster = {
       if (!unit.soldiers[0]?.unitTypeDef.hounds) continue;
       const entry = roster.find(e => e.id === unit.id);
       if (!entry || !HoundRoster.hasHounds(entry)) continue;
-      HoundPack.applyCounts(unit, HoundRoster.normalized(entry, unit.soldiers.length));
+      HoundPack.applyCounts(unit,
+        HoundRoster.normalized(entry, unit.soldiers.filter(s => !s.officer).length));
     }
   }
 };

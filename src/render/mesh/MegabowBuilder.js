@@ -1,3 +1,4 @@
+// ===== MegabowBuilder.js =====
 // ===== src/render/mesh/MegabowBuilder.js =====
 // Goblin megabowman weapon: an over-engineered triple-prod crossbow, built
 // at GOBLIN scale (the stock is about as long as a goblin is tall, 0.84).
@@ -14,7 +15,9 @@
 //
 // THE THREE PRODS
 // Top and bottom prods curve forward. The middle prod is REVERSED (curves
-// back toward the shooter), the mixed-limb counter-bow layout.
+// back toward the shooter), the mixed-limb counter-bow layout. It is also
+// staggered AFT of the two forward prods so the three limbs read as three
+// distinct stations along the stock instead of a tangle in one plane.
 //
 // ANIMATION (two independent drivers)
 //   layoutMegabowDraw(group, p)    draw cycle: prods flex, strings tighten,
@@ -45,10 +48,18 @@ const CRANK_LENGTH = 0.06;
 const PROD_Y_OFFSETS = [0.055, 0.0, -0.055];
 const PROD_SPAN = 0.30;
 const PROD_MOUNT_Z = 0.22;
+// The reversed (middle) prod is staggered aft so its backward bow clears
+// the forward-bowing outer prods and reads as a distinct counter-limb
+// rather than a tangle in the same plane.
+const PROD_MOUNT_Z_REVERSED = 0.15;
 const PROD_BULGE = 0.028;
 const PROD_BULGE_REVERSED = 0.045;
 const REVERSED_PROD_INDEX = 1;
 const PROD_TUBE_RADIUS = 0.008;
+
+// Per-prod mount Z, indexed like PROD_Y_OFFSETS.
+const PROD_MOUNT_ZS = PROD_Y_OFFSETS.map((_, i) =>
+  i === REVERSED_PROD_INDEX ? PROD_MOUNT_Z_REVERSED : PROD_MOUNT_Z);
 
 // --- nock / strings --------------------------------------------------
 const NOCK_REST_Z = 0.20;
@@ -146,9 +157,10 @@ export function createMegabow() {
   for (let i = 0; i < PROD_Y_OFFSETS.length; i++) {
     const prodY = PROD_Y_OFFSETS[i];
     const isReversed = (i === REVERSED_PROD_INDEX);
+    const mountZ = PROD_MOUNT_ZS[i];
 
     const leftPivot = new THREE.Group();
-    leftPivot.position.set(0, prodY, PROD_MOUNT_Z);
+    leftPivot.position.set(0, prodY, mountZ);
     leftPivot.add(new THREE.Mesh(isReversed ? reversedLeftGeo : normalLeftGeo, woodMat));
     const leftCap = new THREE.Mesh(capGeo, metalMat);
     leftCap.position.set(-PROD_SPAN, 0, 0);
@@ -156,7 +168,7 @@ export function createMegabow() {
     group.add(leftPivot);
 
     const rightPivot = new THREE.Group();
-    rightPivot.position.set(0, prodY, PROD_MOUNT_Z);
+    rightPivot.position.set(0, prodY, mountZ);
     rightPivot.add(new THREE.Mesh(isReversed ? reversedRightGeo : normalRightGeo, woodMat));
     const rightCap = new THREE.Mesh(capGeo, metalMat);
     rightCap.position.set(PROD_SPAN, 0, 0);
@@ -208,7 +220,7 @@ export function createMegabow() {
   group.userData.prodStrings = prodStrings;
   group.userData.prodYs = PROD_Y_OFFSETS.slice();
   group.userData.prodSpan = PROD_SPAN;
-  group.userData.prodMountZ = PROD_MOUNT_Z;
+  group.userData.prodMountZs = PROD_MOUNT_ZS.slice();
   group.userData.maxLimbAngle = MAX_LIMB_ANGLE;
   group.userData.nockRestZ = NOCK_REST_Z;
   group.userData.nockDrawZ = NOCK_DRAW_Z;
@@ -269,7 +281,7 @@ export function layoutMegabowDraw(group, drawProgress) {
 
     const leftTipX = -ud.prodSpan * cosA;
     const rightTipX = ud.prodSpan * cosA;
-    const tipZ = ud.prodMountZ - ud.prodSpan * sinA;
+    const tipZ = ud.prodMountZs[i] - ud.prodSpan * sinA;
 
     layoutStringHalf(strings.left, leftTipX, prodY, tipZ, 0, 0, nockZ);
     layoutStringHalf(strings.right, 0, 0, nockZ, rightTipX, prodY, tipZ);

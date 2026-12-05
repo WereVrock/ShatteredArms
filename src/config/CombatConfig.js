@@ -709,6 +709,10 @@ export const CombatConfig = {
     // A shooter fires only while its carrier is within this distance
     // (world units).
     maxPairDistance: 3.0,
+    // Extra range a deploying or deployed shooter keeps: it stands behind
+    // its carrier, so at the range limit it would otherwise lose the target
+    // by stepping onto its own spot and shuffle forever.
+    shooterRangeSlack: 1.5,
     // Distance between the carrier and the shooter of one cell.
     pairGap: 0.7,
     // Distance between rows of cells. The lateral cell pitch is the unit
@@ -743,18 +747,16 @@ export const CombatConfig = {
     autoUnleashRadius: 5.0,
     autoUnleashSuppressTicks: 150,
 
-    // Flanking. A hound circles to a point flankRadius from its target, at
-    // 135 degrees off the target's facing, unless it is already beyond
-    // flankMinAngleDeg, closer than flankCommitDistance, or another enemy
-    // stands within flankClearRadius of its path. Gives up after
-    // flankMaxTicks.
-    flankCommitDistance: 3.5,
-    flankMinAngleDeg: 90,
-    flankRadius: 2.6,
-    flankClearRadius: 1.3,
-    flankReach: 1.2,
-    flankMaxTicks: 90,
-    flankRecheckTicks: 5,
+    // Flanking. A hound runs round the attacked unit (flankGap off its flank,
+    // then behind its rear rank) unless it is already beyond flankMinAngleDeg,
+    // closer than flankCommitDistance to an enemy, or other enemy units stand
+    // within flankClearRadius of both routes. Gives up after flankMaxTicks.
+    flankCommitDistance: 3.0,
+    flankMinAngleDeg: 100,
+    flankGap: 3.5,
+    flankClearRadius: 2.5,
+    flankReach: 1.5,
+    flankMaxTicks: 300,
 
     // Regeneration after a battle, per handler, per missing hound: the
     // chance a missing hound returns is regenMaxRate when the handler kept
@@ -767,6 +769,34 @@ export const CombatConfig = {
   },
 
   // --- Chargob (ChargobPack / ChargobCharge / ChargobPoke / ChargobSystem) ---
+// NOTE: the new herd / handler-formation system is configured in
+// src/config/ChargobHerdConfig.js. The keys below that NO LONGER HAVE ANY
+// READER (safe to delete):
+// looseRadius, settleRadius, stallTicks,
+// turnStartDeg, turnBunchSpacing, turnArriveDist, turnMaxTicks,
+// driveRadius, chainRadius,
+// pushRange, pushForce, pullForceMult, maxDriveFrac, crescentHandlers,
+// herdAvoidMargin, herdAvoidEnemyRadius, crescentStepDeg,
+// pullTurnDeg, pullTurnEndDeg, pullDangerRadius,
+// maxPushHandlers, resistMargin, maxPushDriveFrac,
+// linePushBase, linePushPerHandler, pushClearRadius, handlerLateral,
+// strayDistance, strayReturn,
+// wanderMinDist, wanderMaxDist, wanderSpeedFrac,
+// herdTurnRate,
+// panicFleeStart ... homeForce (the whole Panic block:
+// panicFleeStart, panicResistExp, panicBiasRange, panicDamageScale,
+// panicBeastDeath, panicBeastDeathRadius, panicHandlerDeath,
+// panicHandlerDeathRadius, panicLossFloor, panicCalmTicks, panicDecayCalm,
+// panicDecayHandler, enemyPushRadius, enemyPushForce, enemyPushCap, homeForce).
+// Still read: beastSpacing, rowPitch, frontGap, looseJitter (ChargobPack),
+// through*, charge*, edgeMargin, poke*, wild*, retreatDistance, abandonRange,
+// deathChargeSeconds, scuffle*, standoff + pullRange + pullStand (stand
+// distances), avoidRadius, avoidClear, endSkip, hit*, chargeSpeedMult,
+// chargeMassMult, deflect*, trample*, driveSpeedFrac, tugEngageDist,
+// tugReleaseDist, handlerSpeedMult, meleeContactReach, beastTurnRate,
+// chargeTurnRate, aim*, wanderIntervalTicks (only seeds b.wanderTicks).
+  // Herd behaviour lives in ChargobHerdConfig; many herding / panic keys below
+  // are no longer read.
   chargob: {
     // Line of beasts in front of the handler block.
     beastSpacing: 3.0,
@@ -802,6 +832,8 @@ export const CombatConfig = {
     pokeDistance: 0.9,
     pokeSpacing: 0.8,
     pokeReach: 2.0,
+    // m/s a goader adds to the beast's pace to close the gap to its rear.
+    pokeCatchUpSpeed: 2.4,
     // The beast to goad needs no other beast within this distance of its rear.
     pokeClearRadius: 1.8,
 
@@ -879,20 +911,52 @@ export const CombatConfig = {
     pushForce: 1.0,
     pullForceMult: 1.5,
     // Beast speed = walk speed * driveSpeedFrac * min(maxDriveFrac, force).
-    driveSpeedFrac: 1.3,
-    maxDriveFrac: 1.5,
+    // Handlers walk while tugging, so a beast faster than walk speed would outrun them.
+    driveSpeedFrac: 1.0,
+    maxDriveFrac: 1.2,
+    // Crescent: pushed beasts get this many handlers when available.
+    crescentHandlers: 3,
+    // Idle handlers walk round the herd box (BOUND_RADIUS + herdAvoidMargin
+    // around the beasts), unless the waypoint is within herdAvoidEnemyRadius of an enemy.
+    herdAvoidMargin: 0.5,
+    herdAvoidEnemyRadius: 3.5,
+    // Tugging: handlers RUN to the work spot and WALK once within tugEngageDist
+    // (back to running when farther than tugReleaseDist).
+    tugEngageDist: 1.6,
+    tugReleaseDist: 3.0,
+    // Crescent: handlers of one beast spread this many degrees apart behind it.
+    crescentStepDeg: 40,
+    // Pull instead of push when the beast must turn more than pullTurnDeg (until
+    // within pullTurnEndDeg), or an enemy is within pullDangerRadius of the push spot.
+    pullTurnDeg: 140,
+    pullTurnEndDeg: 50,
+    pullDangerRadius: 3.5,
     // A beast gets the smallest number of pushers (up to maxPushHandlers)
     // that beat its resistance by resistMargin; beyond that one handler pulls.
     maxPushHandlers: 3,
     resistMargin: 1.15,
+    // Own strength of the handler LINE behind (or beside) a beast, added to
+    // the pushForce curve: linePushBase once at least one handler pushes,
+    // linePushPerHandler for every handler beyond the first. 0 / 0 = old push.
+    // Speed ceiling (fraction of walk speed) of a beast that is only PUSHED.
+    // Handlers walk while tugging; a faster beast outruns them, leaves
+    // pushRange and stutters. Slightly under 1 so handlers can keep up.
+    maxPushDriveFrac: 0.95,
+    linePushBase: 0.6,
+    linePushPerHandler: 0.15,
+    // A push spot with another beast within this distance lies between the
+    // beasts (inside the herd). Handlers do not go there to push; they only
+    // enter the herd to goad (ChargobPoke). Must exceed rowPitch - standoff
+    // so a spot between two rows counts as inside.
+    pushClearRadius: 2.4,
     // Where handlers stand: pullStand in FRONT of a pulled beast, `standoff`
     // behind a pushed one, extra handlers handlerLateral apart.
     pullStand: 0.7,
     handlerLateral: 0.9,
     // A beast farther than strayDistance from its place is a stray (handlers
     // fetch it) until it is within strayReturn.
-    strayDistance: 5.0,
-    strayReturn: 2.4,
+    strayDistance: 6.5,
+    strayReturn: 3.0,
     // Nothing moves the beast: every ~wanderIntervalTicks (30 s) it walks
     // wanderMinDist..wanderMaxDist at wanderSpeedFrac of the drive speed.
     wanderIntervalTicks: 450,

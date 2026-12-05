@@ -229,6 +229,23 @@ export class ShieldBillboard {
     this._applyScale();
   }
 
+  // Sprite height at the current combined scale, ignoring any fit().
+  getFullHeight() {
+    return SPRITE_WORLD_H * this._worldScale * this._sizeMultiplier;
+  }
+
+  // Shrinks the drawn sprite to `ratio` of its combined scale (1 restores).
+  fit(ratio) {
+    const s = this._worldScale * this._sizeMultiplier * ratio;
+    this.sprite.scale.set(SPRITE_WORLD_W * s, SPRITE_WORLD_H * s, 1);
+  }
+
+  // Factor that keeps the screen size steady below the minimum-scale
+  // distance, where the banner would otherwise grow to fill the view.
+  static closeRangeRatio(distance) {
+    return Math.min(1, distance / (BANNER_SCALE_MIN * BANNER_REF_DIST));
+  }
+
   _applyScale() {
     const s = this._worldScale * this._sizeMultiplier;
     this.sprite.scale.set(

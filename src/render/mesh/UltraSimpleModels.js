@@ -39,6 +39,8 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { rollHumanLook, templateMaterial } from './HumanLook.js';
+import { HORSE_COATS, rollHorseLook } from './HorseBuilder.js';
 
 // ---------------------------------------------------------------------------
 // body dimensions
@@ -444,8 +446,9 @@ function buildUltraSimpleMount(bodyColor, matKeyPrefix, gaunt = false) {
   return group;
 }
 
-export function createUltraSimpleHorseBase() {
-  return buildUltraSimpleMount(0x4a2f1a, 'ultraSimple.horse', false);
+export function createUltraSimpleHorseBase(seed) {
+  const coat = rollHorseLook(seed).coat;
+  return buildUltraSimpleMount(HORSE_COATS[coat].side, `ultraSimple.horse.${coat}`, false);
 }
 
 export function createUltraSimpleSkeletonHorseBase() {

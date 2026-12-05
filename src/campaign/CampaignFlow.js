@@ -3,9 +3,10 @@ import { CampaignState } from './CampaignState.js';
 import { CampaignRoster } from './CampaignRoster.js';
 import { Champion } from './Champion.js';
 import { ChampionConfig, CHAMPION_IDS, areChampionsEnabled, previewStartingStats } from './ChampionConfig.js';
-import { effectiveUnitXp, unitLevelForXp, unitXpProgress, UNIT_LEVEL_THRESHOLDS } from './UnitXp.js';
+import { earnsUnitXp, effectiveUnitXp, unitLevelForXp, unitXpProgress, UNIT_LEVEL_THRESHOLDS } from './UnitXp.js';
 import { generateRewards } from './CampaignRewards.js';
 import { generateAIRoster, processAISurvivors } from './CampaignBattleBuilder.js';
+import { aliveRankAndFile, countAfterOfficerLosses, escapedRankAndFile, officerXpShare } from './OfficerOutcome.js';
 import { CampaignConfig } from './CampaignConfig.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { UnitFamilies } from './UnitFamilies.js';
@@ -17,7 +18,10 @@ import { ChampionPanelView } from '../ui/ChampionPanelView.js';
 import { ArmyManagerController } from './ArmyManagerController.js';
 import { CampaignArmy } from './CampaignArmy.js';
 import { HoundRoster } from './HoundRoster.js';
-import { unmergedSize, reinforceAmount, reinforce } from './UnitMerge.js';
+import {
+  baseSizeOf, reinforceAmount, reinforce,
+  canUpgrade, previewUpgrade, upgrade, sizeLabel
+} from './UnitSize.js';
 import { computeUnitPrice, buildPreviewUnit } from './UnitPreview.js';
 import { AITierPreference } from '../config/AITierPreference.js';
 import { installCampaignCheats } from './CampaignCheats.js';
@@ -242,7 +246,7 @@ export class CampaignFlow {
     };
     // Modal champion sheet. Built once per flow; show()/close() drive it.
     this.championPanel = new ChampionPanelView();
-    // Modal for merging units and choosing who is fielded.
+    // Modal for choosing who is fielded.
     this.armyManager = new ArmyManagerController();
     // Local profile select / create / delete. Same WC3-style wording as
     // the top-left badge; required when gating Campaign entry.
@@ -717,7 +721,12 @@ _showChampionPicker(state) {
       case 'pick-initial': this._showInitialPicker(state); break;
       case 'pick-reward':  this._showRewardPicker(state); break;
       case 'pick-recover': this._showReinforcePicker(state); break;
-      case 'battle':       this.onStartBattle(state); break;
+      case 'pick-upgrade': this._showUpgradePicker(state); break;
+      case 'battle':
+        // The camp and its checkbox would otherwise stay over the battle.
+        this._hideCamp();
+        this.onStartBattle(state);
+        break;
       case 'game-over':    this._showGameOver(state); break;
       default:             this.mainMenu.show(); break;
     }
@@ -754,12 +763,7 @@ _showChampionPicker(state) {
       // silently stand in for a lost guard slot on the next battle's
       // retinue rebuild — the warlord's retinue would mysteriously
       // recover a hobgoblin for every beast that survived the battle.
-      const alive = unit.getAliveSoldiers();
-      let count = 0;
-      for (const s of alive) {
-        if (!s.isRiderlessMount) count++;
-      }
-      result[unit.id] = count;
+      result[unit.id] = aliveRankAndFile(unit);
     }
     // Reserve units never entered the simulation, so the result map has no
     // entry for them. Keep their soldiers exactly as they were instead of
@@ -790,8 +794,11 @@ _showChampionPicker(state) {
       withdrawnByUnit.set(ex.unitId, ex.withdrawnCount || 0);
     }
 
+    const blueById = new Map(
+      simulation.units.filter(u => u.teamId === 'blue').map(u => [u.id, u]));
+
     for (const entry of state.roster) {
-      const escaped = extractedByUnit.get(entry.id) || 0;
+      const escaped = escapedRankAndFile(blueById.get(entry.id), extractedByUnit.get(entry.id) || 0);
       if (escaped <= 0) continue; // didn't rout — standard aliveCount > 0 rule applies
 
       // Snapshot whether the unit was FULLY routed (0 on-field alive)
@@ -809,6 +816,12 @@ _showChampionPicker(state) {
       if (wasFullyRouted && !withdrew && entry.aliveCount / entry.maxCount < 0.2) {
         entry.aliveCount = 0;
       }
+    }
+
+    // Officer losses: a unit without officers is gone for good; otherwise
+    // soldiers step into the empty places.
+    for (const entry of state.roster) {
+      entry.aliveCount = countAfterOfficerLosses(blueById.get(entry.id), entry.aliveCount);
     }
 
     state.roster = CampaignRoster.removeDestroyed(state.roster);
@@ -955,6 +968,7 @@ _showChampionPicker(state) {
       state.roster, state.champion?.def?.passive || null
     );
     state.recoveredThisReward = false;
+    state.upgradedThisReward = false;
     CampaignState.save(state);
     this._showRewardPicker(state);
   }
@@ -984,7 +998,7 @@ _showChampionPicker(state) {
 
     for (const entry of state.roster) {
       const unit = simUnitById.get(entry.id);
-      if (!unit) continue;
+      if (!unit || !earnsUnitXp(entry)) continue;
 
       let rawXp = 0;
       for (const s of unit.soldiers) {
@@ -992,7 +1006,7 @@ _showChampionPicker(state) {
       }
       if (rawXp <= 0) continue;
 
-      const gained = effectiveUnitXp(rawXp);
+      const gained = officerXpShare(unit, effectiveUnitXp(rawXp));
       entry.xp = (entry.xp || 0) + gained;
 
       const newLevel = unitLevelForXp(entry.xp);
@@ -1207,9 +1221,20 @@ _showDifficultyPicker(state) {
       });
     }
 
-    // Army management. Always offered: merging units and choosing who is
-    // fielded are free actions, and the card doubles as the "open slots"
-    // reminder before the player continues.
+    // One unit upgrade per reward phase (see UnitSize).
+    if (!state.upgradedThisReward && state.roster.some(canUpgrade)) {
+      cards.push({
+        id: 'upgrade',
+        name: 'Upgrade a unit',
+        description: 'Grow one unit to \u00d72 or \u00d73 size. Costs one base unit\'s price. One upgrade per turn.',
+        imageHtml: '',
+        disabled: false
+      });
+    }
+
+    // Army management. Always offered: choosing who is fielded is free, and
+    // the card doubles as the "open slots" reminder before the player
+    // continues.
     cards.push(this._buildArmyCard(state));
 
     // Champion sheet. Always shown when a champion exists so the player
@@ -1257,6 +1282,12 @@ _showDifficultyPicker(state) {
           state.phase = 'pick-recover';
           CampaignState.save(state);
           this._showReinforcePicker(state);
+          return;
+        }
+        if (cardDef.id === 'upgrade') {
+          state.phase = 'pick-upgrade';
+          CampaignState.save(state);
+          this._showUpgradePicker(state);
           return;
         }
         if (cardDef.id === 'army') {
@@ -1335,12 +1366,12 @@ _showReinforcePicker(state) {
     const depleted = state.roster.filter(e => e.aliveCount < e.maxCount);
     const costModifiers = state.champion?.costMultipliers || null;
 
-    // A reinforce always costs ONE unmerged unit's full price and restores
-    // at most one unmerged unit's worth of soldiers (see UnitMerge).
+    // A reinforce always costs ONE base unit's full price and restores at
+    // most one base unit's worth of soldiers (see UnitSize).
     const priceOf = (entry) => computeUnitPrice({
       typeDef: UnitTypes[entry.typeId],
       isUndead: entry.isUndead,
-      aliveCount: unmergedSize(entry),
+      aliveCount: baseSizeOf(entry),
       championCostMultipliers: costModifiers
     });
 
@@ -1369,7 +1400,7 @@ _showReinforcePicker(state) {
 
     this.picker.show({
       title: 'Reinforce a unit',
-      subtitle: 'Choose a depleted unit. A merged unit regains at most one unit\'s worth of soldiers.',
+      subtitle: 'Choose a depleted unit. An upgraded unit regains at most one base unit\'s worth of soldiers.',
       infoElement: this._buildInfoElement(state),
       cards,
       mode: 'single',
@@ -1394,6 +1425,71 @@ _showReinforcePicker(state) {
         CampaignState.save(state);
         this._showRewardPicker(state);
       }
+    });
+  }
+
+  // --- Upgrade picker ----------------------------------------------------
+
+  // One unit per reward phase grows by one base unit (x2, then x3). XP and
+  // level stay with the unit. Units that cannot be upgraded are not listed.
+  _showUpgradePicker(state) {
+    this._showCamp(state);
+    this._setActivePicker(state, () => this._showUpgradePicker(state));
+    const costModifiers = state.champion?.costMultipliers || null;
+    const priceOf = (entry) => computeUnitPrice({
+      typeDef: UnitTypes[entry.typeId],
+      isUndead: entry.isUndead,
+      aliveCount: previewUpgrade(entry).added,
+      championCostMultipliers: costModifiers
+    });
+    const back = () => {
+      state.phase = 'pick-reward';
+      CampaignState.save(state);
+      this._showRewardPicker(state);
+    };
+
+    const cards = state.roster.filter(canUpgrade).map(entry => {
+      const typeDef = UnitTypes[entry.typeId];
+      const plan = previewUpgrade(entry);
+      const price = priceOf(entry);
+      const baseName = entry.isUndead ? `Skeleton ${typeDef.displayName}` : typeDef.displayName;
+      const name = CampaignArmy.isFielded(entry) ? baseName : `${baseName} (reserve)`;
+      return {
+        id: entry.id,
+        name,
+        description: `${entry.maxCount} \u2192 ${plan.maxCount} soldiers \u2014 ${price} gold`,
+        imageHtml: unitIconSvg(typeDef, entry.isUndead),
+        disabled: price > state.gold,
+        ...this._optionalPower(typeDef, entry.isUndead, entry.aliveCount),
+        typeId: entry.typeId,
+        isUndead: entry.isUndead,
+        aliveCount: entry.aliveCount,
+        maxCount: entry.maxCount,
+        level: earnsUnitXp(entry) ? entry.level : undefined,
+        xp: earnsUnitXp(entry) ? entry.xp : undefined,
+        teamId: 'blue'
+      };
+    });
+
+    this.picker.show({
+      title: 'Upgrade a unit',
+      subtitle: 'Choose one unit to grow by one base unit. Level and experience are kept. The first upgrade adds a captain, the second a lieutenant.',
+      infoElement: this._buildInfoElement(state),
+      cards,
+      mode: 'single',
+      orientation: 'horizontal',
+      onCardRightClick: (cardDef, el) => this._openCardInfo(cardDef, el),
+      onSelect: (entryId) => {
+        const entry = state.roster.find(e => e.id === entryId);
+        if (!entry || state.upgradedThisReward || !canUpgrade(entry)) return;
+        const price = priceOf(entry);
+        if (price > state.gold) return;
+        state.gold -= price;
+        upgrade(entry);
+        state.upgradedThisReward = true;
+        back();
+      },
+      onBack: back
     });
   }
 
@@ -1492,7 +1588,7 @@ _priceOfOffer(offer, costModifiers = null) {
     const open = Math.max(0, cap - fielded);
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-    let description = 'Merge units of the same type and choose who fights.';
+    let description = 'Choose which units fight.';
     if (reserve > 0 && open > 0) {
       description = `${plural(open, 'open slot')} while ${plural(reserve, 'unit')} wait in reserve.`;
     } else if (reserve > 0) {
@@ -1578,7 +1674,8 @@ _buildInfoElement(state) {
 
     const card = document.createElement('div');
     card.className = 'campaign-info-card' + (inReserve ? ' reserve' : '');
-    card.title = `${name} \u2014 ${entry.aliveCount}/${entry.maxCount}`
+    const size = sizeLabel(entry);
+    card.title = `${name}${size ? ' ' + size : ''} \u2014 ${entry.aliveCount}/${entry.maxCount}`
       + (inReserve ? ' \u2014 reserve' : '')
       + ' (right-click for details)';
     card.style.cursor = 'pointer';
@@ -1591,12 +1688,12 @@ _buildInfoElement(state) {
     const icon = document.createElement('div');
     icon.className = 'campaign-info-card-icon';
     icon.innerHTML = unitIconSvg(typeDef, entry.isUndead);
-    attachRankBadge(icon, entry.level);
+    attachRankBadge(icon, earnsUnitXp(entry) ? entry.level : 1);
     card.appendChild(icon);
 
     const nameEl = document.createElement('div');
     nameEl.className = 'campaign-info-card-name';
-    nameEl.textContent = name;
+    nameEl.textContent = size ? `${name} ${size}` : name;
     card.appendChild(nameEl);
 
     const countEl = document.createElement('div');
@@ -1651,7 +1748,8 @@ _buildInfoElement(state) {
     // Roster entries carry a name and veterancy; shop offers do not. Copy
     // them onto the preview so UnitInfoPanel shows the Veterancy section.
     if (cardDef.customName) preview.customName = cardDef.customName;
-    if (typeof cardDef.level === 'number' || typeof cardDef.xp === 'number') {
+    if (!cardDef.isUndead
+        && (typeof cardDef.level === 'number' || typeof cardDef.xp === 'number')) {
       const level = Math.max(1, Math.floor(cardDef.level || 1));
       const levelFloor = UNIT_LEVEL_THRESHOLDS[
         Math.min(level, UNIT_LEVEL_THRESHOLDS.length) - 1
