@@ -1,0 +1,6 @@
+# secrets and local state
+.dev.vars
+.wrangler/
+
+# tool index
+.codesage/
