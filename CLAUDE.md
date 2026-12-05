@@ -66,8 +66,13 @@ in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
   harbors come from `sim/Terrain*Pass.js`. AI gets across via `ai/CrossingAdvance.js`
   (turns an advance into an attack order, so line slots never strand units).
 - An attack order on a unit with living hounds only sends the pack.
+- A move order's `orderTarget` is the march anchor's goal (back row), not the unit centre; the order ends via
+  `Unit.clearOrderIfArrived` / `UnitMarch.settledAtDestination`.
 - Unit-type tweaks to race stats go in `raceModifiers` / `excludesProperties`;
   always read race numbers through `raceOf(typeDef)`, never `Races[...]`.
+- Mounted views carry yaw on `view.group` (order YXZ) so deaths roll about the beast's spine: flank falls are
+  `SIDE_FALL` in `render/ChargobDeathMotion.js`, gallop is `render/MountGait.js`; fleeing horses and planted
+  weapons are visual only (`render/DeathEffects.js`).
 - Static preview caches ES modules: refetch edited files with `cache: 'reload'`
   before trusting a reload.
 - Phone support must not change PC: gate JS with `input/TouchDevice.js`, scope CSS to
@@ -80,6 +85,9 @@ in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
 - Skeletons: no XP/level (`earnsUnitXp`), no fatigue, no officers. Other units get EXTRA officer soldiers
   by upgrade level (`config/OfficerConfig.js`, `sim/Officers.js`, `soldier.officer`); rosters never count
   them (`campaign/OfficerOutcome.js`). All officers dead = shatter and the unit is lost (a living champion counts).
+- Warlord skills: data in `campaign/ChampionSkills.js`, applied in `sim/CombatResolutionSystem.js`; ranged hits
+  ignore champion mods except `damageTakenFlat`. His retinue has no lieutenant and no per-battle growth; its size
+  follows skills (`CampaignRoster.syncChampionRetinue`). Removed skill ids refund their point on load.
 - Version lives in `config/Version.js`. Bump `balanceVersion` when stats,
   prices, difficulty or scoring change enough to make old scores incomparable.
 

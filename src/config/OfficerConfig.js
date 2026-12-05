@@ -47,7 +47,6 @@ const NAMES = {
   goblinShortSpearman: ['Fizz', 'Brak', 'Yip'],
   eliteGoblinShortSpearman: ['Zagra', 'Krell', 'Vix'],
   hobgoblinSwordsman: ['Drogan', 'Mazga', 'Urok'],
-  goblinWarlordRetinue: ['Thuk', 'Ragna', 'Bogrum'],
   goblinArcher: ['Twig', 'Pox', 'Needle'],
   eliteGoblinArcher: ['Sirka', 'Nurk', 'Hesk'],
   goblinMegabowman: ['Boomer', 'Gidge', 'Clank'],
@@ -56,7 +55,8 @@ const NAMES = {
 };
 
 // Officer definitions { rank, name } of a unit type at an upgrade level, or
-// an empty list for types without any (companions such as hounds and beasts).
+// an empty list for types without any (companions such as hounds and beasts,
+// and the Warlord's retinue, which the champion leads himself).
 export function officersFor(typeDef, level = 0) {
   const id = typeDef && typeDef.id;
   if (!id) return [];

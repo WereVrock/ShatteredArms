@@ -836,6 +836,7 @@ _invalidatePath() {
     this._pathFinalFacing = null;
     this._directMarch = false;
     this._directPath = null;
+    this._arrivalStallTicks = 0;
   }
 
 // Rotates formationFacing toward `desired` at MARCH_TURN_RATE. Returns the
@@ -1818,7 +1819,10 @@ previewFormationSlots(x, z, facing, widthUnits) {
     const center = this.getCenter();
     const dx = this.orderTarget.x - center.x;
     const dz = this.orderTarget.z - center.z;
-    if (Math.sqrt(dx * dx + dz * dz) <= arrivalRadius) {
+    // The centre alone is not enough: orderTarget is where the ANCHOR ends up,
+    // and the centre rests half a formation depth ahead of it.
+    if (Math.sqrt(dx * dx + dz * dz) <= arrivalRadius ||
+        UnitMarch.settledAtDestination(this)) {
       this.hasActiveOrder = false;
       this.orderTarget = null;
       this._marchDestination = null;

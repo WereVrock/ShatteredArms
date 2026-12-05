@@ -581,16 +581,6 @@ function applyChampionToUnit(unit, champion) {
       bg.shieldHp = Math.round(bg.shieldHp * bodyguardMods.bodyguardShieldHpMult);
     }
 
-    if (bodyguardMods.bodyguardMoraleBonus) {
-      bg.maxMorale = Math.round(bg.maxMorale + bodyguardMods.bodyguardMoraleBonus);
-      bg.baseMaxMorale = bg.maxMorale;
-      bg.morale = bg.maxMorale;
-    }
-
-    if (bodyguardMods.bodyguardCannotRout) {
-      bg.cannotRoutWhileChampionLives = true;
-    }
-
     if (bodyguardMods.shoulderToShoulder) {
       bg.shoulderToShoulderActive = true;
     }

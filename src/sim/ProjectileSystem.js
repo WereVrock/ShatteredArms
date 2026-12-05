@@ -368,6 +368,10 @@ _resolveHit(proj, defender, byId) {
     // Officers (see OfficerConfig).
     if (shooter?.officer) damage *= OfficerStats[shooter.officer.rank].damageMult;
 
+    // Flat reduction (the Warlord's Ironbound) stops arrows too.
+    const flatReduction = defender.combatMods?.damageTakenFlat;
+    if (flatReduction) damage = Math.max(1, damage - flatReduction);
+
     defender.hp -= damage;
     this.events.push({
       type: 'hit',

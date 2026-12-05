@@ -948,11 +948,6 @@ _showChampionPicker(state) {
     // passives can shift the offer pool (guaranteed goblin, halved
     // skeleton chance) — passed through as a modifiers object.
     state.gold += CampaignConfig.battleReward;
-    // Champion retinue growth (Goblin Warlord: +1 current, +1 max).
-    CampaignRoster.growChampionRetinue(
-      state.roster,
-      state.champion?.def?.retinueGrowthPerBattle || 0
-    );
     // Mercenary Captains pseudo-commander: an extra payment per victory.
     // The def may not exist in a build with the feature disabled, so the
     // bonus is looked up defensively.
@@ -1306,6 +1301,7 @@ _showDifficultyPicker(state) {
           // reward picker afterwards so a spent point is reflected in
           // the champion card's description.
           this.championPanel.show(state.champion, () => {
+            CampaignRoster.syncChampionRetinue(state.roster, state.champion);
             CampaignState.save(state);
             this._showRewardPicker(state);
           });

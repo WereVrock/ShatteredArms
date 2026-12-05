@@ -229,12 +229,8 @@ export class Soldier {
     // Per-battle heal-on-kill accumulator (Blood Frenzy). Capped at
     // combatMods.healOnKillCap.
     this.championHealUsedThisBattle = 0;
-    // Back-reference so a bodyguard can check whether the champion is
-    // alive (Devoted). Set at unit build time on retinue bodyguards.
+    // The champion a retinue bodyguard belongs to. Set at unit build time.
     this.championRef = null;
-    // Devoted flag — a bodyguard with this set cannot enter routing while
-    // its championRef is alive. Read in MoraleSystem.
-    this.cannotRoutWhileChampionLives = false;
     // Shoulder to Shoulder marker — set on retinue bodyguards when the
     // champion has unlocked the node. Read in CombatResolutionSystem to
     // count living bodyguards and scale damage/to-hit.

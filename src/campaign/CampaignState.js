@@ -24,6 +24,7 @@
 
 import { CampaignConfig } from './CampaignConfig.js';
 import { Champion } from './Champion.js';
+import { CampaignRoster } from './CampaignRoster.js';
 import { areChampionsEnabled } from './ChampionConfig.js';
 import { ProfileStore } from '../profile/ProfileStore.js';
 
@@ -65,6 +66,7 @@ function hydrateChampion(parsed) {
     parsed.champion = null;
   } else if (parsed.champion && typeof parsed.champion === 'object') {
     parsed.champion = Champion.fromJSON(parsed.champion);
+    CampaignRoster.syncChampionRetinue(parsed.roster, parsed.champion);
   }
   // Score fields default for older saves.
   if (typeof parsed.campaignScore !== 'number') parsed.campaignScore = 0;

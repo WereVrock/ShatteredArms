@@ -240,7 +240,7 @@ export const Races = {
     fatigueDrainMultiplier: 1.0,
     unitSizeMultiplier: 0.9,
     incomingDamageMultipliers: {},
-    properties: [Property.DIRTY_FIGHTING, Property.SELFISH_ROUT],
+    properties: [Property.DIRTY_FIGHTING],
     dirtyFighting: {
       flankDamageMult: 1.5,
       frontalDamageMult: 0.75
@@ -296,7 +296,7 @@ export const Races = {
     incomingDamageMultipliers: {
       spear: 0.75
     },
-    properties: [Property.DIRTY_FIGHTING, Property.SELFISH_ROUT],
+    properties: [Property.DIRTY_FIGHTING],
     dirtyFighting: {
       flankDamageMult: 1.5,
       frontalDamageMult: 0.75

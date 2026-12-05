@@ -693,15 +693,6 @@ export class MoraleSystem {
     const rallyThreshold = this._rallyThresholdFor(soldier);
 
     if (!soldier.isRouting && soldier.morale <= 0) {
-      // Devoted bodyguards (champion Retinue tier 2) never break while
-      // their champion still stands AND still fights.
-      if (this._isHeldByChampion(soldier)) {
-        // Clamped to 1 so the soldier does not sit at 0 and re-trigger.
-        soldier.morale = Math.max(1, soldier.morale);
-        soldier.justKilled = false;
-        return;
-      }
-
       // A fresh rout. Increment the per-battle counter, then decide
       // whether this break is a rout or a shatter.
       soldier.routCountThisBattle = (soldier.routCountThisBattle || 0) + 1;
@@ -742,8 +733,7 @@ export class MoraleSystem {
           routing++;
           if (s.morale >= this._rallyThresholdFor(s)) recovered++;
         } else if (s.morale <= 0) {
-          if (this._isHeldByChampion(s)) s.morale = 1;
-          else broken++;
+          broken++;
         }
       }
 
@@ -753,7 +743,6 @@ export class MoraleSystem {
         const shatter = this._rollRepeatShatter(routCount) ||
           this._shouldShatterForStrength(members[0], unitsById, aliveByUnit);
         for (const s of members) {
-          if (this._isHeldByChampion(s)) continue;
           s.routCountThisBattle = routCount;
           s.morale = Math.min(0, s.morale);
           this._breakSoldier(s, shatter);
@@ -770,10 +759,10 @@ export class MoraleSystem {
         AIDebugLog.log('morale', this._tick,
           `RALLY-UNIT unit=${unitId} recovered=${recovered}/${routing}`);
       } else if (routing < members.length) {
-        // Anyone still standing in a broken unit (a guard whose champion has
-        // now fled) runs with it. Not a new rout of the unit.
+        // Anyone still standing in a broken unit runs with it. Not a new
+        // rout of the unit.
         for (const s of members) {
-          if (s.isRouting || this._isHeldByChampion(s)) continue;
+          if (s.isRouting) continue;
           s.routCountThisBattle = routCount;
           s.morale = Math.min(0, s.morale);
           this._breakSoldier(s, false);
@@ -785,16 +774,6 @@ export class MoraleSystem {
   // Rally threshold of a soldier: see the long note in _updateSoldier.
   _rallyThresholdFor(soldier) {
     return MoraleConfig.rallyThreshold * (soldier.baseMaxMorale / MoraleConfig.maxMorale);
-  }
-
-  // The gate is on the champion ROUTING, not merely being alive: once the
-  // Warlord breaks and runs, the guard's composure breaks with them. A dead
-  // champion also releases it.
-  _isHeldByChampion(soldier) {
-    return !!(soldier.cannotRoutWhileChampionLives
-      && soldier.championRef
-      && soldier.championRef.isAlive()
-      && !soldier.championRef.isRouting);
   }
 
   // Second break: 30% rout, 70% shatter. Third and later: always shatter.

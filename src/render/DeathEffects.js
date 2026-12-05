@@ -44,6 +44,7 @@ class PlantedWeapon {
     // Weapons are built along +Z, tip forward: length from hand to tip.
     this.tipLength = _box.setFromObject(weapon).max.z;
     this.weapon = weapon;
+    this.soldierId = soldier.id;
 
     this.group = new THREE.Group();
     this.group.add(weapon);
@@ -175,8 +176,8 @@ export class DeathEffects {
   check(view) {
     const s = view.soldier;
     if (s.state !== 'dead') {
-      // Revived: his horse comes back to him.
-      if (view.deathHandled) this._removeHorseOf(s.id);
+      // Revived: horse and weapon come back.
+      if (view.deathHandled) this._removePropsOf(s.id);
       return;
     }
     if (view.deathHandled) return;
@@ -214,10 +215,11 @@ export class DeathEffects {
     return !!terrain && terrain.isBlocked(s.pos.x, s.pos.z);
   }
 
-  _removeHorseOf(soldierId) {
+  _removePropsOf(soldierId) {
     for (const prop of this.props) {
       if (prop.soldierId === soldierId) this._remove(prop);
     }
+    this._planted = this._planted.filter((p) => p.soldierId !== soldierId);
   }
 
   _add(prop) {

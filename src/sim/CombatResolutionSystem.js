@@ -19,6 +19,13 @@ import { TerrainConfig } from '../config/TerrainConfig.js';
 // (set in CampaignBattleBuilder.applyChampionToUnit).
 const BODYGUARD_CHAMPION_XP_SHARE = 0.5;
 
+// Shoulder to Shoulder: damage and to-hit bonus per other living blood guard.
+const SHOULDER_TO_SHOULDER_PER_GUARD = 0.04;
+
+// Unbroken: how long the whole unit must stay idle before HP comes back, so
+// the gap between a kill and the next target does not count as rest.
+const UNBROKEN_REST_DELAY_SECONDS = 1;
+
 // Runs one tick of melee attack resolution for all engaged soldiers.
 //
 // Damage modifiers, in the order they apply:
@@ -175,6 +182,7 @@ export class CombatResolutionSystem {
     }
 
     this._regenerateIdleFatigue(allSoldiers);
+    this._regenerateRestingChampions(allSoldiers, unitsById);
   }
 
 _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
@@ -404,7 +412,7 @@ const baseSpeedMult = frontalVsSpearman
     if (championMods?.toHitMult) toHitChance *= championMods.toHitMult;
     if (attacker.shoulderToShoulderActive) {
       const allies = this._countLivingBodyguards(attacker, unitsById);
-      toHitChance *= (1 + 0.05 * allies);
+      toHitChance *= (1 + SHOULDER_TO_SHOULDER_PER_GUARD * allies);
     }
     toHitChance = Math.min(1, toHitChance);
 
@@ -631,7 +639,7 @@ const baseSpeedMult = frontalVsSpearman
     // Shoulder to Shoulder damage bonus (bodyguards only).
     if (attacker.shoulderToShoulderActive) {
       const allies = this._countLivingBodyguards(attacker, unitsById);
-      damage *= (1 + 0.05 * allies);
+      damage *= (1 + SHOULDER_TO_SHOULDER_PER_GUARD * allies);
     }
 
     // --- Champion striker marking ----------------------------------------
@@ -665,7 +673,7 @@ const baseSpeedMult = frontalVsSpearman
     // counter-punched. Uses the charge formula (damage, knockback, throw,
     // knockdown) driven off the champion's mass × blastMassMult.
     if (defender.isChampion) {
-      this._maybeFireBloodFury(defender, attacker, defenderMods);
+      this._maybeFireBloodFury(defender, attacker, defenderMods, unitsById);
     }
 
     if (defenderMods?.damageTakenFlat) {
@@ -693,9 +701,8 @@ const baseSpeedMult = frontalVsSpearman
     // --- Wide Arc ---------------------------------------------------------
     // Champion-only splash. Pick one other enemy in engagement range of
     // the attacker (excluding the primary target) and apply a fraction of
-    // the primary damage. Skipped if the primary target is already dead —
-    // the swing is spent.
-    if (championMods?.wideArcFraction && defender.isAlive()) {
+    // the primary damage, whether or not the primary target survived.
+    if (championMods?.wideArcFraction) {
       const splash = this._findWideArcTarget(attacker, defender, unitsById);
       if (splash) {
         this._applyDamageToSoldier(
@@ -947,8 +954,8 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
 
   // Count of living bodyguards in the source soldier's unit, EXCLUDING the
   // source soldier. Used by Shoulder to Shoulder: the bonus scales with
-  // other bodyguards, so 3 bodyguards alive and one swinging gives +10%
-  // (2 others × 5%), not +15%.
+  // other bodyguards, so 3 bodyguards alive and one swinging gives +8%
+  // (2 others × 4%), not +12%.
   _countLivingBodyguards(sourceSoldier, unitsById) {
     const unit = unitsById ? unitsById.get(sourceSoldier.unitId) : null;
     if (!unit) return 0;
@@ -1049,20 +1056,23 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
       // gate at the top of this method), so the champion is the killer
       // and the champion-tier raise chance applies.
       this._maybeRaiseThrall(defender, attacker, 'champion');
+      // The retaliating blow can also be the champion's last act.
+      if (defender.isAlive()) this._applyHealOnKill(defender);
     }
   }
 
-// Blood Fury: the champion's counter-punch against a melee attacker when
-  // the champion is below the skill's HP threshold. Uses the charge
-  // formula (see _applyThrow and the charge block in _resolveAttack), but
-  // driven off an effective mass that is the champion's own mass
-  // multiplied by the skill's blastMassMult.
+// Blood Fury: the champion's area counter-blast when struck in melee below
+  // the skill's HP threshold. Hits every enemy within
+  // CombatConfig.bloodFury.radius. Uses the charge formula (see _applyThrow
+  // and the charge block in _resolveAttack), but driven off an effective
+  // mass that is the champion's own mass multiplied by the skill's
+  // blastMassMult.
   //
   // Fires at most once per CombatConfig.bloodFury.cooldownTicks, tracked
-  // per-soldier on bloodFuryCooldownUntil. If the blast kills the attacker,
-  // the normal kill-credit path runs (killsThisBattle++, justKilled,
+  // per-soldier on bloodFuryCooldownUntil. Each enemy killed by the blast
+  // runs the normal kill-credit path (killsThisBattle++, justKilled,
   // healOnKill if the champion has Blood Rite).
-_maybeFireBloodFury(defender, attacker, defenderMods) {
+_maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
     if (!defenderMods?.blastOnHitBelowHpThreshold) return;
     if (this._tick < (defender.bloodFuryCooldownUntil || 0)) return;
     if (defender.maxHp <= 0) return;
@@ -1073,7 +1083,8 @@ _maybeFireBloodFury(defender, attacker, defenderMods) {
 
     // Effective blast mass: the champion's own mass scaled by the skill.
     const blastMass = defender.effectiveMass * (defenderMods.blastMassMult ?? 1.0);
-    this.applyBloodFuryBlast(defender, attacker, blastMass);
+    this.applyBloodFuryArea(defender, unitsById, blastMass,
+      CombatConfig.bloodFury.radius, defender, attacker);
 
     // Arm the cooldown regardless of damage landed. A blast that fizzled
     // still cost the champion the cooldown.
@@ -1081,8 +1092,30 @@ _maybeFireBloodFury(defender, attacker, defenderMods) {
       this._tick + (CombatConfig.bloodFury.cooldownTicks || 900);
   }
 
-  // The blast itself, with no trigger or cooldown checks. Shared by the
-  // warlord's Blood Fury (_maybeFireBloodFury) and the debug cheat.
+  // Blasts every living enemy of `champion` within `radius` of `origin`, and
+  // `alwaysHit` even from further out (a second-rank strike). Shared by Blood
+  // Fury and the debug cheat. Returns the number of soldiers blasted.
+  applyBloodFuryArea(champion, unitsById, blastMass, radius, origin = champion, alwaysHit = null) {
+    const radiusSq = radius * radius;
+    // Snapshot first: the blast kills soldiers while we go.
+    const targets = [];
+    for (const unit of unitsById.values()) {
+      if (unit.teamId === champion.teamId) continue;
+      for (const list of [unit.soldiers, unit.companions]) {
+        for (const s of list) {
+          if (!s.isAlive()) continue;
+          const dx = s.pos.x - origin.pos.x;
+          const dz = s.pos.z - origin.pos.z;
+          if (s !== alwaysHit && dx * dx + dz * dz > radiusSq) continue;
+          targets.push(s);
+        }
+      }
+    }
+    for (const t of targets) this.applyBloodFuryBlast(champion, t, blastMass, origin);
+    return targets.length;
+  }
+
+  // The blast on one soldier, with no trigger or cooldown checks.
   //   champion  gets the kill credit, events and thrall roll
   //   target    the soldier hit
   //   blastMass effective mass of the blast
@@ -1386,37 +1419,6 @@ _maybeFireBloodFury(defender, attacker, defenderMods) {
   // entirely, on the reasoning that a soldier who is meant to be
   // marching is not resting even if collision or a stalled anchor
   // briefly pins them.
-// Idle-only recovery, and only when the soldier ACTUALLY stood still
-  // this tick.
-  //
-  // The state field alone is not enough. A soldier whose unit's
-  // formation anchor is advancing — or a released soldier whose
-  // formationSlot is being recomputed — can be in `state === 'idle'`
-  // while still walking toward a moving slot through the main movement
-  // loop in MovementSystem. That walk sets movedThisTick = true and
-  // incurs the walking drain, but if regen keyed on state alone it
-  // would ALSO credit idle recovery on the same tick, and the two
-  // would partially cancel: net +0.05/tick for a walking-but-idle
-  // soldier. Cavalry on the flank were the visible case — they sit in
-  // idle state far from enemy target-search radius while their
-  // formation anchor creeps forward, so their stamina bar slowly
-  // climbed during what was visibly a march.
-  //
-  // Requiring !movedThisTick makes the two predicates mutually
-  // exclusive on the same flag:
-  //   movedThisTick === true  → walking drain fires, no idle regen.
-  //   movedThisTick === false → idle regen fires, no walking drain.
-  // No tick can do both; no tick can cancel out.
-  //
-  // Marchers that happen not to move (blocked, waiting on the anchor)
-  // still do not regenerate — the state check keeps 'marching' out
-  // entirely, on the reasoning that a soldier who is meant to be
-  // marching is not resting even if collision or a stalled anchor
-  // briefly pins them.
-  //
-  // Champion Resilient (combatMods.idleRegen) additionally regenerates
-  // HP on the same trigger — same-state, same-stillness gate, so a
-  // champion who is walking or fighting does not passively heal.
   _regenerateIdleFatigue(allSoldiers) {
     for (const s of allSoldiers) {
       if (!s.isAlive()) continue;
@@ -1424,9 +1426,24 @@ _maybeFireBloodFury(defender, attacker, defenderMods) {
         const regen = CombatConfig.fatigue.regenPerTickIdle *
           (s.inHeat === true ? TerrainConfig.heat.regenMult : 1);
         s.fatigue = Math.min(CombatConfig.fatigue.max, s.fatigue + regen);
-        if (s.isChampion && s.combatMods?.idleRegen) {
-          s.hp = Math.min(s.maxHp, s.hp + s.combatMods.idleRegen);
-        }
+      }
+    }
+  }
+
+  // Unbroken: the champion heals only while his whole unit is at rest: no
+  // order, nobody fighting, marching or fleeing, and himself standing still.
+  _regenerateRestingChampions(allSoldiers, unitsById) {
+    const delayTicks = UNBROKEN_REST_DELAY_SECONDS * CombatConfig.tickRateHz;
+    for (const s of allSoldiers) {
+      const perSecond = s.isChampion ? s.combatMods?.idleRegenPerSecond : 0;
+      if (!perSecond || !s.isAlive()) continue;
+      const unit = unitsById ? unitsById.get(s.unitId) : null;
+      const resting = !!unit && !s.movedThisTick
+        && !unit.hasActiveOrder && !unit.focusTargetUnitId
+        && unit.soldiers.every(m => !m.isAlive() || m.state === 'idle');
+      s.restTicks = resting ? (s.restTicks || 0) + 1 : 0;
+      if (s.restTicks > delayTicks) {
+        s.hp = Math.min(s.maxHp, s.hp + perSecond / CombatConfig.tickRateHz);
       }
     }
   }
