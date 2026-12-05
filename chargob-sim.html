@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Chargob Simülasyonu</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #14170f; color: #ddd; font: 13px sans-serif; }
+  body { display: grid; grid-template-columns: 1fr 360px; }
+  main { position: relative; min-width: 0; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #status { position: absolute; left: 8px; top: 8px; margin: 0; padding: 6px 8px; background: #000a; font: 12px monospace; pointer-events: none; }
+  #help { position: absolute; left: 8px; bottom: 8px; padding: 4px 8px; background: #000a; pointer-events: none; }
+  aside { overflow-y: auto; padding: 8px; background: #1d2118; }
+  aside h3 { margin: 12px 0 4px; font-size: 13px; color: #ffcc44; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; align-items: center; }
+  .slider { display: grid; grid-template-columns: 150px 1fr 44px; gap: 6px; align-items: center; }
+  .slider input { min-width: 0; }
+  .toggle { display: block; margin: 2px 0; }
+  .changed { color: #7fdcff; }
+  .value { text-align: right; font: 12px monospace; }
+  .export { width: 100%; box-sizing: border-box; font: 11px monospace; background: #0d0f0a; color: #cfc; }
+  select, input[type=number] { max-width: 100%; }
+  #legend { color: #7fdcff; cursor: help; }
+  #tuning h3 { cursor: help; }
+  .slider:hover, .toggle:hover { background: #ffffff12; }
+  #tip { display: none; position: fixed; z-index: 10; width: 380px; max-width: 55vw; max-height: calc(100vh - 16px); box-sizing: border-box; overflow: hidden; padding: 10px 12px; background: #0b0d08f2; border: 1px solid #ffcc4488; border-radius: 6px; pointer-events: none; line-height: 1.4; }
+  #tip h4 { margin: 0 0 6px; color: #ffcc44; font-size: 14px; }
+  #tip p { margin: 6px 0; }
+  #tip .up { color: #a8e6a1; }
+  #tip .down { color: #f0b5a8; }
+  #tip .note { color: #7fdcff; }
+  #tip .foot { color: #999; font: 11px monospace; border-top: 1px solid #333; padding-top: 6px; }
+  input[type=number] { width: 60px; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="field"></canvas>
+  <pre id="status"></pre>
+  <div id="help">Sağ tık: yürü / düşmana saldır · Sağ sürükle: son yön · Shift+sol tık: düşman koy · Sol sürükle / tekerlek: kamera · Boşluk: durdur · R: sıfırla</div>
+</main>
+<aside>
+  <div class="row"><span id="legend" tabindex="0">ⓘ Ekranda ne ne? (üstüne gel)</span></div>
+  <div class="row">
+    <button type="button" id="pause">Durdur (boşluk)</button>
+    <button type="button" id="step">1 tick</button>
+    <button type="button" id="reset">Sıfırla</button>
+    <label>Hız <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option></select></label>
+  </div>
+  <div class="row">
+    <label>Goblin sayısı <input type="number" id="handlers" min="3"></label>
+    <label><input type="checkbox" id="follow"> Kamera takip</label>
+    <label><input type="checkbox" id="autoCharge"> Kendiliğinden charge</label>
+  </div>
+  <h3>Düşman</h3>
+  <div class="row"><label>Senaryo <select id="preset"></select></label></div>
+  <div class="row"><label>Davranış <select id="enemyMode"><option value="attack">Saldır</option><option value="hold">Bekle</option><option value="ai">Oyun AI'ı</option></select></label></div>
+  <div class="row"><label>Shift+tık <select id="enemyType"></select></label></div>
+  <div id="tuning"></div>
+</aside>
+<script type="module" src="src/chargobsim/main.js"></script>
+</body>
+</html>

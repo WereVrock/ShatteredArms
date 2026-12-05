@@ -1,0 +1,126 @@
+// ===== src/render/mesh/BlobBodyBuilder.js =====
+// Bad-North-style blob body: a nearly straight lathe torso, sphere head, hair
+// on the back of the head, the shared legs, and a per-soldier outfit (see
+// HumanLook.js). Built from primitives with no external assets.
+//
+// COLOUR
+// Upper torso = team colour (the dominant colour). Everything else is chosen
+// per soldier by rollHumanLook(helmetType, seed): skin, hair, trousers (the
+// legs and the band below the belt), belt and armor. The same seed always
+// yields the same look, so a soldier does not change when the LOD tier
+// rebuilds its model.
+//
+// MATERIALS
+// Torso, head and hair carry per-instance base colours, so they stay separate
+// meshes. Legs and outfit use shared template materials flagged with
+// userData.tintGroup; SoldierView tints them via ExtraTints.js. Every geometry
+// is cached (MeshCache.js).
+//
+// Legs stay separate: each hip and knee is a live pivot. For foot soldiers the
+// composer bakes the walk cycle into one pose mesh; SoldierView then gives that
+// mesh userData.legMaterial (the trousers) via ExtraTints.initExtraTints.
+//
+// The helmet (from HelmetFactory) is added on top of the head; hair pokes out
+// from under it at the back.
+import * as THREE from 'three';
+import { HelmetFactory } from '../HelmetFactory.js';
+import { addLegs } from './LegBuilder.js';
+import { cachedGeometry } from './MeshCache.js';
+import {
+  humanTorsoProfile,
+  rollHumanLook,
+  templateMaterial,
+  addHumanOutfit
+} from './HumanLook.js';
+
+// Head centre. HelmetFactory.HEAD_Y MUST match this value (1.02).
+// Kept as a literal on purpose: importing HUMAN_TORSO_TOP_Y from HumanLook.js
+// made this module fail to load whenever the copy on disk was stale and did
+// not export that name, which took down every tier-1 soldier.
+export const BLOB_HEAD_Y = 1.02;
+
+const HEAD_RADIUS = 0.16;
+
+const TORSO_RADIAL_SEGMENTS = 12;
+const HEAD_LAT_SEGMENTS = 10;
+const HEAD_LON_SEGMENTS = 8;
+
+// Hair geometry builders: SphereGeometry sectors centred on the head centre
+// covering the BACK (-Z) of the head. HAIR_RADIUS sits just outside the head
+// sphere and inside every helmet's rim radius, so hair never pokes through a
+// helmet. Theta length sets how far down the back of the head the hair reaches.
+const HAIR_RADIUS = HEAD_RADIUS + 0.002;
+
+function makeHairCap(downThetaLength) {
+  return new THREE.SphereGeometry(
+    HAIR_RADIUS, 8, 6,
+    Math.PI, Math.PI,
+    Math.PI / 2, downThetaLength
+  );
+}
+
+function buildShortHair() {
+  return makeHairCap(0.15 * Math.PI);
+}
+
+function buildMediumHair() {
+  return makeHairCap(0.25 * Math.PI);
+}
+
+function buildLongHair() {
+  return makeHairCap(0.35 * Math.PI);
+}
+
+const HAIR_BUILDERS = [buildShortHair, buildMediumHair, buildLongHair];
+
+// seed: any integer (SoldierMeshFactory passes the soldier id). Omit for a
+// random look.
+export function createBlobBody(color, helmetType, seed) {
+  const look = rollHumanLook(helmetType, seed);
+  const group = new THREE.Group();
+
+  // Torso FIRST: the instancer's flicker audit treats the first emitted mesh
+  // as the body origin.
+  const torsoMat = new THREE.MeshLambertMaterial({ color });
+  const torsoGeo = cachedGeometry('blob.torsoGeo.v2', () =>
+    new THREE.LatheGeometry(humanTorsoProfile(), TORSO_RADIAL_SEGMENTS));
+  group.add(new THREE.Mesh(torsoGeo, torsoMat));
+
+  // Head: skin tone from the look.
+  const headGeo = cachedGeometry('blob.headGeo', () =>
+    new THREE.SphereGeometry(HEAD_RADIUS, HEAD_LAT_SEGMENTS, HEAD_LON_SEGMENTS));
+  const headMat = new THREE.MeshLambertMaterial({ color: look.skin });
+  const headMesh = new THREE.Mesh(headGeo, headMat);
+  headMesh.position.y = BLOB_HEAD_Y;
+  group.add(headMesh);
+
+  // Hair: style + colour from the look.
+  const hairStyle = look.hairStyle % HAIR_BUILDERS.length;
+  const hairGeo = cachedGeometry(
+    `blob.hairGeo.${hairStyle}`,
+    () => HAIR_BUILDERS[hairStyle]()
+  );
+  const hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
+  const hairMesh = new THREE.Mesh(hairGeo, hairMat);
+  hairMesh.position.y = BLOB_HEAD_Y;
+  group.add(hairMesh);
+
+  // Legs are trousers (same colour as the band below the belt).
+  const legMat = templateMaterial(look.pants);
+  addLegs(group, legMat);
+
+  // Pants band, belt, armor, scarf, sash, mantle.
+  addHumanOutfit(group, look);
+
+  // Helmet is data-driven from UnitType.helmetType. null / unknown leaves the
+  // head sphere bare.
+  const helmet = HelmetFactory.createForType(helmetType, color);
+  if (helmet) group.add(helmet);
+
+  group.userData.baseMaterial = torsoMat;
+  group.userData.skinMaterial = headMat;
+  group.userData.hairMaterial = hairMat;
+  // Used by ExtraTints.initExtraTints to colour the baked walk-pose leg mesh.
+  group.userData.legMaterial = legMat;
+  return group;
+}
