@@ -22,3 +22,7 @@ Git internals, in case someone deploys from a checkout that hasn't
 been cleaned.
 .git/
 .gitignore
+
+# Local secrets and tool index
+.dev.vars
+.codesage/
