@@ -238,6 +238,8 @@ function paintPond(terrain, x, z, radius, spec) {
   // is pure sand and the ring gives the pond a lush green halo.
   if (spec.grassRing) {
     paintConditional(terrain, start.x, start.z, radius * 1.9, TerrainType.GRASS, DRY_GROUND);
+    // The road stops at the greenery and goes on beyond it.
+    (terrain.roadGaps || (terrain.roadGaps = [])).push({ x, z, r: radius * 1.65 });
   }
 
   paintConditional(terrain, start.x, start.z, radius * 1.3, TerrainType.MUD, DRY_GROUND);
@@ -675,6 +677,9 @@ function placeDuneRidge(terrain, rng, region, cells, spec) {
         }
         if (GRASS_LIKE.has(cellT) || cellT === TerrainType.SAND) {
           terrain.types[idx] = TerrainType.SAND;
+          // Remembered so the cursor tooltip can call it a dune.
+          if (!terrain.duneMask) terrain.duneMask = new Uint8Array(terrain.types.length);
+          terrain.duneMask[idx] = 1;
         }
       }
 

@@ -1,6 +1,7 @@
 // ===== SceneSetup.js =====
 import * as THREE from 'three';
 import { GrassField } from './GrassField.js';
+import { watchContextLoss } from './ContextRecovery.js';
 import { HorizonView } from './HorizonView.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { viewRangeFor, clampZoom, zoomStepScale } from './ViewRange.js';
@@ -30,6 +31,8 @@ const SHADOW_MAX_INTERVAL_MS = 100;
 // first: three.js creates its empty 3D textures at start-up, and WebGL
 // rejects that upload while FLIP_Y or PREMULTIPLY_ALPHA is still on.
 const contextByCanvas = new WeakMap();
+// Context-loss listeners of the previous renderer on the same canvas.
+const unwatchByCanvas = new WeakMap();
 
 function resetPixelStore(gl) {
   if (!gl) return;
@@ -138,6 +141,22 @@ export class SceneSetup {
       antialias: !!(options.settings && options.settings.antialias)
     });
     contextByCanvas.set(canvas, this.renderer.getContext());
+    // main.js holds a single-player battle while this is true.
+    this.contextLost = false;
+    const unwatch = unwatchByCanvas.get(canvas);
+    if (unwatch) unwatch();
+    unwatchByCanvas.set(canvas, watchContextLoss(canvas, {
+      onLost: () => { this.contextLost = true; },
+      onRestored: () => {
+        this.contextLost = false;
+        this._shadowStale = true;
+        this._lastShadowUpdateMs = -Infinity;
+        // The stall must not count as slow frames for Auto resolution.
+        this._lastRenderMs = undefined;
+        this._frameMsEma = undefined;
+        this._workMsEma = undefined;
+      }
+    }));
     // Cap the device pixel ratio at 1.5 so a 4K/high-DPR display does not
     // silently quadruple fill cost. applySettings may further scale this
     // by the user's renderScale setting; _appliedPixelRatio tracks the
@@ -990,7 +1009,13 @@ _createGroundTexture() {
         c.width = spriteSize;
         c.height = spriteSize;
         const cx = c.getContext('2d');
-        cx.fillStyle = `rgb(${rr}, ${gg}, ${bb})`;
+        const soft = cx.createRadialGradient(
+          MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, 0,
+          MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS);
+        soft.addColorStop(0, `rgba(${rr}, ${gg}, ${bb}, 1)`);
+        soft.addColorStop(0.45, `rgba(${rr}, ${gg}, ${bb}, 0.75)`);
+        soft.addColorStop(1, `rgba(${rr}, ${gg}, ${bb}, 0)`);
+        cx.fillStyle = soft;
         cx.beginPath();
         cx.arc(MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, MOTTLE_MAX_RADIUS, 0, Math.PI * 2);
         cx.fill();
@@ -1023,7 +1048,7 @@ _createGroundTexture() {
     // Mottling pass. Same patch count and radius distribution as before,
     // same alpha, same colour gradient — just sampled through the sprite
     // lookup instead of rebuilt per patch.
-    ctx.globalAlpha = 0.28;
+    ctx.globalAlpha = 0.36;
     const patches = 5500;
     for (let i = 0; i < patches; i++) {
       const x = rng() * SIZE;
@@ -1036,34 +1061,30 @@ _createGroundTexture() {
     }
     ctx.globalAlpha = 1;
 
-    // Fine single-pixel speckle so the texture still has texture at close
-    // zoom instead of reading as smooth blobs. Single pixels cannot cross
-    // an edge, so no wraparound is needed here — the pixel is either fully
-    // inside or fully outside.
-    //
-    // Written via ImageData rather than 24,000 fillRect(x, y, 1, 1) calls.
-    // Each fillRect pays full canvas-API overhead for a single pixel; the
-    // compositing here is three multiplies per touched pixel in a tight
-    // loop, and the whole pass collapses to one getImageData/putImageData
-    // round-trip on the full 1024² buffer.
-    const speckles = 24000;
-    const img = ctx.getImageData(0, 0, SIZE, SIZE);
-    const data = img.data;
-    const A = 0.35;
-    const INV = 1 - A;
-    for (let i = 0; i < speckles; i++) {
-      const x = (rng() * SIZE) | 0;
-      const y = (rng() * SIZE) | 0;
-      const v = rng();
-      const rr = 0x2a + v * 0x30;
-      const gg = 0x3a + v * 0x40;
-      const bb = 0x1a + v * 0x20;
-      const idx = (y * SIZE + x) * 4;
-      data[idx]     = data[idx]     * INV + rr * A;
-      data[idx + 1] = data[idx + 1] * INV + gg * A;
-      data[idx + 2] = data[idx + 2] * INV + bb * A;
+    // Short blade strokes so the ground still has a grain at close zoom.
+    // One path per shade; strokes near an edge are repeated on the far side.
+    const BLADE_COLOURS = ['#6f8844', '#566e35', '#34471f', '#283a18'];
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.4;
+    for (const colour of BLADE_COLOURS) {
+      ctx.strokeStyle = colour;
+      ctx.beginPath();
+      for (let i = 0; i < 2600; i++) {
+        const x = rng() * SIZE;
+        const y = rng() * SIZE;
+        const dx = (rng() - 0.5) * 5;
+        const dy = -3 - rng() * 6;
+        for (const ox of edgeOffsets(x, 10)) {
+          for (const oy of edgeOffsets(y, 10)) {
+            ctx.moveTo(x + ox, y + oy);
+            ctx.lineTo(x + ox + dx, y + oy + dy);
+          }
+        }
+      }
+      ctx.stroke();
     }
-    ctx.putImageData(img, 0, 0);
+    ctx.globalAlpha = 1;
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
@@ -1148,6 +1169,10 @@ _updateCameraTransform() {
     else if (this.camera.position.x > camMaxX) this.camera.position.x = camMaxX;
     if (this.camera.position.z < camMinZ) this.camera.position.z = camMinZ;
     else if (this.camera.position.z > camMaxZ) this.camera.position.z = camMaxZ;
+
+    // Never inside a mountain behind the target.
+    const floor = ActiveTerrain.heightAt(this.camera.position.x, this.camera.position.z) + 4;
+    if (this.camera.position.y < floor) this.camera.position.y = floor;
 
     this.camera.lookAt(tx, gy, tz);
 

@@ -29,6 +29,7 @@
 // focus target the unit falls back to the general nearest-enemy pick only if
 // allowAnyTarget is true (line alarm active); otherwise it returns null and
 // normal line behavior continues.
+import { SpecialUnitTactics } from '../SpecialUnitTactics.js';
 import { AIConfig } from '../../config/AIConfig.js';
 import { SpearWallConfig } from '../../config/SpearWallConfig.js';
 import { centerTowardUnit, unitTypeOf } from '../behaviorUtils.js';
@@ -290,7 +291,8 @@ export class LineAssault {
     return LineAssault._pickSticky(infantry, intent, enemy => {
       let score = distanceBetween(unit, enemy);
       if (isFightingUs(enemy)) score *= AIConfig.lineAssaultEngagedPreference;
-      return score * LineAssault._wallMult(unit, enemy, worldCtx);
+      return score * LineAssault._wallMult(unit, enemy, worldCtx)
+        * SpecialUnitTactics.targetScoreMult(unit, enemy);
     });
   }
 
@@ -304,7 +306,8 @@ export class LineAssault {
     return LineAssault._pickSticky(candidates, intent, enemy => {
       let score = distanceBetween(unit, enemy);
       if (isFightingUs(enemy)) score *= AIConfig.lineAssaultEngagedPreference;
-      return score * LineAssault._wallMult(unit, enemy, worldCtx);
+      return score * LineAssault._wallMult(unit, enemy, worldCtx)
+        * SpecialUnitTactics.targetScoreMult(unit, enemy);
     });
   }
 

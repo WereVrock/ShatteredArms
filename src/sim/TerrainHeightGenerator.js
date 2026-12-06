@@ -32,6 +32,11 @@ export const TerrainHeightGenerator = {
     return RELIEF[preset] ?? RELIEF.normal;
   },
 
+  // Water (or lava) surface height for a relief.
+  lakeLevelFor(relief) {
+    return relief * WATER_LEVEL_FRACTION;
+  },
+
   // 0..1 hill value without edge fade. The ground generator also uses it to
   // bias wetness so water collects in valleys.
   rawHill(x, z, seed) {

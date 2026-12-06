@@ -34,6 +34,9 @@
 //      because they only absorb damage from the frontal arc — the same
 //      shield pool is worth nothing against a flank attack.
 //
+//   Weapon modifiers (skeleton, cavalry, race resistances, shield damage)
+//      enter both, averaged over a reference enemy (see FOE_* below).
+//
 //   3. STATE MULTIPLIERS — applied to (offense + durability * weight):
 //        moraleFactor   avg(morale / maxMorale) among fighters
 //        healthFactor   avg(hp / maxHp) among fighters
@@ -56,7 +59,10 @@
 // Consumers: Unit.getPower() is the public entry point. AI behaviors
 // (target selection, reinforcement dispatch, plan role scoring) read the
 // scalar total; UI and debugging read the breakdown.
-import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
+import {
+  CombatConfig, WeaponMatchup, SkeletonDamageModifiers, DefenderCategoryDamageModifiers
+} from '../config/CombatConfig.js';
+import { UncannyApproach } from './UncannyApproach.js';
 import { unitHasClass, UnitClass, getRangedRange, isCavalry } from '../config/UnitClasses.js';
 import { raceOf, raceHasProperty, soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
@@ -196,6 +202,19 @@ const RANGED_POWER_BASELINE = 8.0;
 // to lower archer power.
 const RANGED_ENVELOPE_DIVISOR = 4.25;
 
+// Weapon modifiers in the score. The sim scales a hit by who it lands on; a
+// score has no particular opponent, so each modifier is averaged over a
+// reference enemy army. Offense: the attacker's weapon against that army.
+// Durability: that army's weapons against the unit. Scoring only.
+const FOE_CAVALRY_SHARE = 0.2;
+const FOE_UNDEAD_SHARE = 0.2;
+const FOE_WEAPON_MIX = { spear: 0.35, sword: 0.35, bow: 0.2, lance: 0.1 };
+const SWORD_FLANK_KILL_WORTH = 0.1;   // flanking sword vs skeleton kills outright
+const SLOW_CAVALRY_SHARE = 0.5;       // how often cavalry is caught slow
+const SHIELD_BREAK_WEIGHT = 0.1;
+const REFERENCE_SHIELD_DAMAGE = 9;
+const UNCANNY_POWER_MULT = 1.08;
+
 export class UnitPower {
   // Compute a power breakdown for the given Unit. `options`:
   //   includeRanged     (default true)  — set false to read melee-only
@@ -230,6 +249,7 @@ export class UnitPower {
     const perSoldierOffense = isRangedUnit
       ? this.rangedPerSoldierOffense(typeDef)
       : this.meleePerSoldierOffense(typeDef);
+    const incomingMult = this.incomingWeaponMult(typeDef, unit.isUndead === true);
 
     const maxFatigue = CombatConfig.fatigue.max ?? 100;
 
@@ -260,7 +280,7 @@ export class UnitPower {
         // s.maxHp is the authoritative post-modifier value — the Soldier
         // constructor already applied race HP multiplier and skeleton
         // brittleness to it. Reapplying either here would double-count.
-        durability += s.maxHp;
+        durability += s.maxHp / incomingMult;
         if (s.hasShield && s.shieldHp > 0) {
           durability += s.shieldHp * SHIELD_DURABILITY_WEIGHT;
         }
@@ -282,7 +302,7 @@ export class UnitPower {
         // spent, it counts for half (WORTHLESS_POWER_MULT). Scoring only.
         const w = soldierHasProperty(h, Property.WORTHLESS) ? WORTHLESS_POWER_MULT : 1.0;
         meleeOffense += this.meleePerSoldierOffense(h.unitTypeDef) * w;
-        if (includeDurability) durability += h.maxHp * w;
+        if (includeDurability) durability += h.maxHp * w / this.incomingWeaponMult(h.unitTypeDef, false);
       }
     }
 
@@ -340,7 +360,8 @@ export class UnitPower {
       offense * OFFENSE_WEIGHT + durability * DURABILITY_WEIGHT;
     const total = raw * moraleFactor * healthFactor * fatigueFactor
                 * undeadMult * staminaDurabilityMult * worthlessMult
-                * disciplineMult * moraleCoeff;
+                * disciplineMult * moraleCoeff
+                * (UncannyApproach.appliesTo(typeDef, unit.isUndead === true) ? UNCANNY_POWER_MULT : 1.0);
 
     return {
       total,
@@ -384,7 +405,8 @@ export class UnitPower {
       * attacksPerSecond
       * toHitMod
       * raceDamageMult
-      * weaponPowerMult;
+      * weaponPowerMult
+      * this.weaponModifierMult(typeDef, typeDef.weaponType);
   }
 
   // Per-soldier ranged offense (damage-per-second, scaled by to-hit, race
@@ -414,7 +436,63 @@ export class UnitPower {
       * toHitMod
       * raceDamageMult
       * weaponPowerMult
+      * this.weaponModifierMult(typeDef, typeDef.rangedWeaponType ?? typeDef.weaponType)
       * this.rangedEnvelopeScale(typeDef);
+  }
+
+  // Average damage multiplier of a weapon over the reference enemy army.
+  static weaponModifierMult(typeDef, weaponType) {
+    // A club (noSwordSpecialistBonuses) gets none of the blade's bone rules.
+    const club = typeDef?.noSwordSpecialistBonuses === true && weaponType === 'sword';
+    let undead = club ? 1 : (SkeletonDamageModifiers[weaponType] ?? 1);
+    if (weaponType === 'sword' && !club) undead += SWORD_FLANK_KILL_WORTH;
+    let cavalry = DefenderCategoryDamageModifiers.cavalry[weaponType] ?? 1;
+    if (weaponType === 'shortSpear') {
+      cavalry *= 1 + (CombatConfig.shortSpear.slowCavalryDamageMult - 1) * SLOW_CAVALRY_SHARE;
+    }
+    const shield = WeaponMatchup[weaponType]?.shieldDamage ?? REFERENCE_SHIELD_DAMAGE;
+    return (1 + FOE_UNDEAD_SHARE * (undead - 1))
+      * (1 + FOE_CAVALRY_SHARE * (cavalry - 1))
+      * (1 + SHIELD_BREAK_WEIGHT * (shield / REFERENCE_SHIELD_DAMAGE - 1));
+  }
+
+  // Average damage multiplier the reference enemy's weapons get against a type.
+  static incomingWeaponMult(typeDef, isUndead) {
+    let sum = 0;
+    let weight = 0;
+    for (const weaponType in FOE_WEAPON_MIX) {
+      const share = FOE_WEAPON_MIX[weaponType];
+      sum += share * this._incomingMult(weaponType, typeDef, isUndead);
+      weight += share;
+    }
+    return weight > 0 && sum > 0 ? sum / weight : 1;
+  }
+
+  // Damage multiplier of one unit type's weapon against another (the sim's
+  // race, skeleton and cavalry tables). Public for AI matchup reads.
+  static matchupMult(attackerTypeDef, defenderTypeDef, defenderUndead = false) {
+    if (!attackerTypeDef || !defenderTypeDef) return 1;
+    const weaponType = unitHasClass(attackerTypeDef, UnitClass.RANGED)
+      ? (attackerTypeDef.rangedWeaponType ?? attackerTypeDef.weaponType)
+      : attackerTypeDef.weaponType;
+    const undead = defenderUndead &&
+      !(weaponType === 'sword' && attackerTypeDef.noSwordSpecialistBonuses === true);
+    let mult = this._incomingMult(weaponType, defenderTypeDef, undead);
+    if (weaponType === 'shortSpear' && isCavalry(defenderTypeDef)) {
+      mult *= 1 + (CombatConfig.shortSpear.slowCavalryDamageMult - 1) * SLOW_CAVALRY_SHARE;
+    }
+    return mult;
+  }
+
+  static _incomingMult(weaponType, defenderTypeDef, defenderUndead) {
+    const table = defenderTypeDef?.incomingDamageMultipliers
+      ?? raceOf(defenderTypeDef).incomingDamageMultipliers ?? {};
+    let mult = table[weaponType] ?? 1;
+    if (defenderUndead) mult *= SkeletonDamageModifiers[weaponType] ?? 1;
+    if (defenderTypeDef && isCavalry(defenderTypeDef)) {
+      mult *= DefenderCategoryDamageModifiers.cavalry[weaponType] ?? 1;
+    }
+    return mult;
   }
 
   // Envelope scale for a ranged unit type. Three factors, multiplied:

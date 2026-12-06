@@ -6,6 +6,7 @@ import { numberScenarios } from './helpers.js';
 
 // Core archetype sanity / baseline
 import eliteGoblinsVsHumans from './eliteGoblinsVsHumans.js';
+import { bridgeCrossing, wallGapCrossing } from './bridgeCrossing.js';
 import sanity from './sanity.js';
 import baseline from './baseline.js';
 
@@ -56,6 +57,10 @@ import arrowFriendlyIntermingled from './arrowFriendlyIntermingled.js';
 // Chargob beasts + handlers
 import chargobHerd from './chargobHerdScript.js';
 import chargobBattleAI from './chargobBattleAI.js';
+import { arenaMixed, arenaCavalry, arenaArchers, arenaInfantry } from './aiArenaExperimental.js';
+import chargobCrossing from './chargobCrossing.js';
+import groupRoutCheck from './groupRoutCheck.js';
+import houndsAcrossWater from './houndsAcrossWater.js';
 
 export const SCENARIOS = [
   sanity,
@@ -100,8 +105,17 @@ export const SCENARIOS = [
 
   chargobHerd,
   chargobBattleAI,
+  arenaMixed,
+  arenaCavalry,
+  arenaArchers,
+  arenaInfantry,
+  chargobCrossing,
+  groupRoutCheck,
+  houndsAcrossWater,
 
-  eliteGoblinsVsHumans
+  eliteGoblinsVsHumans,
+  bridgeCrossing,
+  wallGapCrossing
 ];
 
 numberScenarios(SCENARIOS);

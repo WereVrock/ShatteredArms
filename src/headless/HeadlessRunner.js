@@ -42,6 +42,8 @@ export async function runScenario(scenario, options = {}) {
   // signal.aborted flips true, the tick loop breaks at the next yield.
   const abortSignal = options.abortSignal || { aborted: false };
 
+  // Seeding is switched off: seedRng() did not give repeatable battles yet
+  // (see the TODO in sim/Rng.js). A/B runs use many unseeded games instead.
   const prevLogEnabled = AIDebugLog.enabled;
   AIDebugLog.enabled = verbose;
 
@@ -51,7 +53,8 @@ export async function runScenario(scenario, options = {}) {
     const aiTeams = scenario.aiTeams ?? ['red'];
     if (aiTeams.length > 0) {
       sim.battleAI = new BattleAI(sim.units, aiTeams, {
-        valiantDefenceTeamIds: scenario.valiantDefenceTeamIds
+        valiantDefenceTeamIds: scenario.valiantDefenceTeamIds,
+        tierNameByTeamId: scenario.aiTierByTeamId
       });
     }
 
@@ -103,7 +106,7 @@ export async function runScenario(scenario, options = {}) {
       // button and the log-refresh interval timer both get a chance to
       // fire during these gaps.
       const now = performance.now();
-      if (now - lastYield > YIELD_INTERVAL_MS) {
+      if (now - lastYield > (options.yieldIntervalMs ?? YIELD_INTERVAL_MS)) {
         lastYield = now;
         await new Promise(resolve => setTimeout(resolve, 0));
         if (typeof options.onProgress === 'function') {

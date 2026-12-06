@@ -8,55 +8,110 @@
 // reassemble. The hilt (crossguard, grip, pommel) never breaks, so a
 // wiped-out team is left with a bare hilt rather than an empty slot.
 //
+// An untouched sword is drawn as one whole blade, so no seams show. The
+// shards take over only once something has broken.
+//
 // Every shard is three nested layers so the flight can be an arc using
 // plain CSS transitions:
 //   x    -- horizontal travel (decelerating, like air drag)
 //   fall -- vertical travel, bezier with a negative control point so the
 //           shard pops UP first and then falls with gravity
-//   body -- the shard itself: clip-path shape, steel gradient, spin, fade
+//   body -- the shard itself: clip-path shape, blade picture, spin, fade
 // All layers cover the whole blade box; only the clip-path differs per
-// shard, which keeps the gradient aligned across pieces.
+// shard, which keeps the blade picture aligned across pieces.
 //
 // Pure presentation. The owner calls setRatios() with current/start power
 // per team (1 = untouched, 0 = wiped out).
 import {
-  LEFT_TEAM, RIGHT_TEAM, BRASS_LIGHT, BRASS_MID, BRASS_DARK, px
+  LEFT_TEAM, RIGHT_TEAM, BRASS_LIGHT, BRASS_MID, px
 } from './PowerWidgetTheme.js';
 
 // --- sword anatomy, tip to pommel -----------------------------------------
-const SWORD_BLADE_HEIGHT  = 60;
-const SWORD_GUARD_HEIGHT  = 4;
-const SWORD_GRIP_HEIGHT   = 8;
-const SWORD_POMMEL_HEIGHT = 6;
+const SWORD_BLADE_HEIGHT  = 66;
+const SWORD_GUARD_HEIGHT  = 8;
+const SWORD_GRIP_HEIGHT   = 12;
+const SWORD_POMMEL_HEIGHT = 9;
 const SWORD_HEIGHT = SWORD_BLADE_HEIGHT + SWORD_GUARD_HEIGHT +
   SWORD_GRIP_HEIGHT + SWORD_POMMEL_HEIGHT;
 
 // Overall sword width equals the crossguard width; blade, grip and pommel
 // are narrower and centred on it.
-const SWORD_WIDTH        = 24;
-const SWORD_BLADE_WIDTH  = 10;
-const SWORD_GRIP_WIDTH   = 4;
-const SWORD_POMMEL_WIDTH = 7;
+const SWORD_WIDTH        = 32;
+const SWORD_BLADE_WIDTH  = 14;
 
 // Gap between the two swords. Wide enough that they read as a pair.
-const SWORD_GAP = 34;
+const SWORD_GAP = 26;
 
 // Shards per blade. Each one is 1/8 of the sword's power.
 const SWORD_PIECES = 8;
 
-// Team-tinted steel with a darker central fuller.
+const OUTLINE = '#15100a';
+const TIP_SHOULDER = 14;   // blade-space y where the point reaches full width
+
+function svgUrl(width, height, body) {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width +
+    '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">' +
+    body + '</svg>';
+  return 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '") 0 0/100% 100% no-repeat';
+}
+
+function path(d, fill, extra) {
+  return '<path d="' + d + '" fill="' + fill + '"' + (extra || '') + '/>';
+}
+
+// Two flat bevels meeting on a ridge, a dark fuller and a thin edge glint.
+// The silhouette must match the outer corners in SHARD_CORNERS. The outline
+// is stroked on the edge and clipped, so half of its width shows.
+function bladePicture(lit, shade, groove) {
+  const w = SWORD_BLADE_WIDTH;
+  const h = SWORD_BLADE_HEIGHT;
+  const m = w / 2;
+  const s = h * TIP_SHOULDER / 100;
+  const outline = 'M' + m + ' 0L' + w + ' ' + s + 'V' + h + 'H0V' + s + 'Z';
+  return svgUrl(w, h,
+    path('M' + m + ' 0L0 ' + s + 'V' + h + 'H' + m + 'Z', lit) +
+    path('M' + m + ' 0L' + w + ' ' + s + 'V' + h + 'H' + m + 'Z', shade) +
+    path('M' + (m - 1) + ' ' + (s + 2) + 'L' + m + ' ' + (s - 1) + 'L' + (m + 1) +
+      ' ' + (s + 2) + 'V' + h + 'H' + (m - 1) + 'Z', groove) +
+    path('M2 ' + (s + 1) + 'V' + h, 'none', ' stroke="#fff" stroke-opacity="0.55"') +
+    path(outline, 'none', ' stroke="' + OUTLINE + '" stroke-width="2"'));
+}
+
+// Team-coloured steel, bright enough to tell the sides apart over terrain.
 const SWORD_TINT = {
-  blue: 'linear-gradient(90deg, #26405c 0%, #b4cce4 25%, #3a5c80 50%, #b4cce4 75%, #26405c 100%)',
-  red:  'linear-gradient(90deg, #5c2626 0%, #e4b4b4 25%, #803a3a 50%, #e4b4b4 75%, #5c2626 100%)'
+  blue: bladePicture('#a8d0f5', '#4a82bc', '#274b73'),
+  red:  bladePicture('#f5b0a4', '#bc4c42', '#73281f')
 };
 
-// Detached-shard colour. Desaturated, cooler than either team tint, and
-// slightly darker overall, so a broken piece reads as dead steel rather
-// than as coloured debris. Same left-to-right band structure as
-// SWORD_TINT, so the fuller line still runs down the middle of each
-// shard -- the piece is the same shape, it has just lost its team colour.
-const BROKEN_TINT =
-  'linear-gradient(90deg, #2c2c2c 0%, #9a9a9a 25%, #4a4a4a 50%, #9a9a9a 75%, #2c2c2c 100%)';
+// Detached-shard picture: same shape, team colour gone.
+const BROKEN_TINT = bladePicture('#a4a29c', '#66645f', '#43423f');
+
+// Pommel stone, the one team mark left on a bare hilt.
+const GEM_COLOR = { blue: '#6fb0ee', red: '#ee6a5c' };
+
+// Down-swept brass crossguard, wrapped leather grip and a round pommel.
+function hiltPicture(gem) {
+  const w = SWORD_WIDTH;
+  const m = w / 2;
+  const g = SWORD_GUARD_HEIGHT;
+  const p = g + SWORD_GRIP_HEIGHT;
+  const line = ' stroke="' + OUTLINE + '" stroke-width="1" stroke-linejoin="round"';
+  let wraps = '';
+  for (let y = g + 3; y < p; y += 3) {
+    wraps += path('M' + (m - 3) + ' ' + y + 'l6 -2', 'none', ' stroke="#a57a4c" stroke-width="1"');
+  }
+  return svgUrl(w, SWORD_HEIGHT - SWORD_BLADE_HEIGHT,
+    path('M' + (m - 3) + ' ' + (g - 2) + 'H' + (m + 3) + 'V' + (p + 1) + 'H' + (m - 3) + 'Z',
+      '#503420', line) +
+    wraps +
+    path('M1 7Q3 1 ' + (m - 5) + ' 0.5H' + (m + 5) + 'Q' + (w - 3) + ' 1 ' + (w - 1) + ' 7' +
+      'Q' + (w - 5) + ' 4.5 ' + (m + 4) + ' ' + (g - 1) + 'H' + (m - 4) + 'Q5 4.5 1 7Z',
+      BRASS_MID, line) +
+    path('M4 3.5Q7 1.8 ' + (m - 5) + ' 1.7H' + (m + 5) + 'Q' + (w - 7) + ' 1.8 ' + (w - 4) + ' 3.5',
+      'none', ' stroke="' + BRASS_LIGHT + '"') +
+    '<circle cx="' + m + '" cy="' + (p + 4.5) + '" r="4" fill="' + BRASS_MID + '"' + line + '/>' +
+    '<circle cx="' + m + '" cy="' + (p + 4.5) + '" r="1.9" fill="' + gem + '"/>');
+}
 
 // --- shard geometry ---------------------------------------------------------
 // All values are percentages of the blade box (x 0 = left edge, 100 =
@@ -89,8 +144,6 @@ const BROKEN_TINT =
 //
 // Every shard polygon is CLOSED automatically by the builder, so only the
 // corner vertices are listed here. Coordinates are blade-space percent.
-const TIP_SHOULDER = 14;   // y where the point widens to full blade width
-
 const SHARD_CORNERS = [
   // 0 -- tip. Bottom edge is the crack with L1 (left half) and R1 (right
   //      half); the vertex at x = 58 is where those two meet.
@@ -123,16 +176,17 @@ const SHARD_CORNERS = [
 
 // Amplitude of the deterministic jitter applied to the interior of each
 // crack. Per-axis, because blade-space x and y are not the same pixel
-// scale: the blade is ~10 px wide and ~60 px tall, so a percent of x is
-// one-sixth of a percent of y in pixels. These values give a crack wobble
+// scale: the blade is much taller than it is wide, so a percent of x is
+// far fewer pixels than a percent of y. These values give a crack wobble
 // of roughly one pixel on either axis -- enough to read as jagged, not
 // enough to look noisy.
 const CRACK_JITTER_X = 7.0;
 const CRACK_JITTER_Y = 1.8;
 
 // --- deterministic crack jitter ---------------------------------------------
-// Cracks are not straight lines. Every straight segment between two shard
-// corners is replaced by a jagged polyline whose interior points are
+// Cracks are not straight lines. Every segment between two shard corners
+// that lies inside the blade (the silhouette stays straight) is replaced by
+// a jagged polyline whose interior points are
 // offset perpendicular to the segment, by a deterministic amount.
 //
 // Adjacent shards share the segment between their shared corners, so the
@@ -161,7 +215,15 @@ function _seedFromKey(key) {
 
 const _segmentCache = new Map();
 
+function onSilhouette(a, b) {
+  if (a[0] === b[0] && (a[0] === 0 || a[0] === 100)) return true;
+  if (a[1] === 100 && b[1] === 100) return true;
+  return a[1] === 0 || b[1] === 0;   // the two edges of the point
+}
+
 function jitteredSegment(a, b) {
+  if (onSilhouette(a, b)) return [a, b];
+
   // Canonical endpoint order: the same physical segment always maps to
   // the same cache key regardless of which shard asks for it first.
   const flip = (a[0] > b[0]) || (a[0] === b[0] && a[1] > b[1]);
@@ -335,6 +397,17 @@ export class SwordGaugeView {
     for (let i = 0; i < SWORD_PIECES; i++) {
       this._setPieceBroken(sword.pieces[i], i < broken);
     }
+    this._showWhole(sword, broken === 0);
+  }
+
+  // Swaps between the seamless blade and the shards. Breaking swaps at once;
+  // mending waits for the shards to fly home first.
+  _showWhole(sword, whole) {
+    const wait = whole ? 'visibility 0s linear 0.5s' : 'none';
+    sword.whole.style.transition = wait;
+    sword.whole.style.visibility = whole ? 'visible' : 'hidden';
+    sword.shards.style.transition = wait;
+    sword.shards.style.visibility = whole ? 'hidden' : 'visible';
   }
 
   // Idempotent: the transition set depends only on the target state, so
@@ -377,10 +450,10 @@ export class SwordGaugeView {
       'height:' + px(SWORD_HEIGHT),
       // drop-shadow on the container (rather than per-part) keeps the
       // whole sword casting one coherent shadow as it breaks apart.
-      'filter:drop-shadow(0 2px 3px rgba(0,0,0,0.6))'
+      'filter:drop-shadow(0 2px 3px rgba(0,0,0,0.75))'
     ].join(';');
 
-    this._appendHilt(el);
+    this._appendHilt(el, teamId);
 
     const blade = document.createElement('div');
     blade.style.cssText = [
@@ -392,12 +465,20 @@ export class SwordGaugeView {
     ].join(';');
     el.appendChild(blade);
 
+    const whole = document.createElement('div');
+    whole.style.cssText = LAYER_CSS + ';background:' + SWORD_TINT[teamId];
+    blade.appendChild(whole);
+
+    const shards = document.createElement('div');
+    shards.style.cssText = LAYER_CSS + ';visibility:hidden';
+    blade.appendChild(shards);
+
     const pieces = [];
     for (let i = 0; i < SWORD_PIECES; i++) {
-      pieces.push(this._buildPiece(blade, i, teamId, mirror));
+      pieces.push(this._buildPiece(shards, i, teamId, mirror));
     }
 
-    return { el: el, pieces: pieces, broken: 0 };
+    return { el: el, whole: whole, shards: shards, pieces: pieces, broken: 0 };
   }
 
   _buildPiece(blade, index, teamId, mirror) {
@@ -434,46 +515,16 @@ export class SwordGaugeView {
   }
 
   // Crossguard, grip and pommel. Never touched after construction.
-  _appendHilt(el) {
-    const addPart = (width, height, top, background, radius) => {
-      const part = document.createElement('div');
-      part.style.cssText = [
-        'position:absolute',
-        'left:' + px((SWORD_WIDTH - width) / 2),
-        'top:' + px(top),
-        'width:' + px(width),
-        'height:' + px(height),
-        'background:' + background,
-        'border-radius:' + radius,
-        'box-shadow:inset 0 1px 0 rgba(255,220,150,0.35)'
-      ].join(';');
-      el.appendChild(part);
-    };
-
-    const guardTop  = SWORD_BLADE_HEIGHT;
-    const gripTop   = guardTop + SWORD_GUARD_HEIGHT;
-    const pommelTop = gripTop + SWORD_GRIP_HEIGHT;
-
-    // Crossguard: wide brass bar, lit on top, shadowed underneath.
-    addPart(
-      SWORD_WIDTH, SWORD_GUARD_HEIGHT, guardTop,
-      'linear-gradient(180deg,' + BRASS_LIGHT + ' 0%,' + BRASS_MID +
-        ' 50%,' + BRASS_DARK + ' 100%)',
-      '2px'
-    );
-    // Grip: dark leather with thin wrap bands.
-    addPart(
-      SWORD_GRIP_WIDTH, SWORD_GRIP_HEIGHT, gripTop,
-      'repeating-linear-gradient(180deg,#5a3d26 0px,#5a3d26 1.5px,' +
-        '#2e1e12 1.5px,#2e1e12 3px)',
-      '1px'
-    );
-    // Pommel: small brass ball closing off the grip.
-    addPart(
-      SWORD_POMMEL_WIDTH, SWORD_POMMEL_HEIGHT, pommelTop,
-      'radial-gradient(circle at 38% 32%,' + BRASS_LIGHT + ' 0%,' +
-        BRASS_MID + ' 60%,' + BRASS_DARK + ' 100%)',
-      '50%'
-    );
+  _appendHilt(el, teamId) {
+    const hilt = document.createElement('div');
+    hilt.style.cssText = [
+      'position:absolute',
+      'left:0',
+      'top:' + px(SWORD_BLADE_HEIGHT),
+      'width:' + px(SWORD_WIDTH),
+      'height:' + px(SWORD_HEIGHT - SWORD_BLADE_HEIGHT),
+      'background:' + hiltPicture(GEM_COLOR[teamId])
+    ].join(';');
+    el.appendChild(hilt);
   }
 }

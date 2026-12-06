@@ -134,13 +134,15 @@ export const Races = {
     // — see that method for how rows/cols are expanded.
     unitSizeMultiplier: 2.0,
 
-    // 10% less damage from spears. Other weapon types default to 1.0 —
+    // 25% less damage from long spears (short spears are unaffected). At
+    // 0.75 a human spear needs 4 frontal hits on a basic goblin, not 3;
+    // 0.9 rarely changed the hit count. Other weapon types default to 1.0 —
     // the incoming-damage table is a spot modifier, not a full armour
     // profile. A goblin cavalry added later will still take the cavalry
     // category modifier (DefenderCategoryDamageModifiers.cavalry) on top
     // of this, because race and category are separate layers.
     incomingDamageMultipliers: {
-      spear: 0.9
+      spear: 0.75
     },
 
     // Qualitative trait flags. See Properties.js for the concept and the
@@ -150,7 +152,8 @@ export const Races = {
     properties: [
       Property.DIRTY_FIGHTING,
       Property.EXPENDABLE,
-      Property.FAST_TIRING
+      Property.FAST_TIRING,
+      Property.SELFISH_ROUT
     ],
 
     // DIRTY_FIGHTING numeric tuning. Read by CombatResolutionSystem
@@ -214,7 +217,7 @@ export const Races = {
       spear: 1.5,
       shortSpear: 1.5
     },
-    properties: []
+    properties: [Property.SELFISH_ROUT]
   },
 
   // Hobgoblin race. Extracted from the previous "hobgoblinSwordsman
@@ -277,7 +280,7 @@ export const Races = {
   //                                supplied by championHp override on
   //                                ChampionConfig (126)
   //   fatigueDrainMultiplier 1.0 — preserves current rate
-  //   incomingDamageMultipliers { spear: 0.9 } — goblin spear resist
+  //   incomingDamageMultipliers { spear: 0.75 } — goblin spear resist
   //   properties [DIRTY_FIGHTING] — personal effect
   //   dirtyFighting { flank 1.5, frontal 0.75 } — same as goblin
   goblin_warlord_champion: {
@@ -291,7 +294,7 @@ export const Races = {
     fatigueDrainMultiplier: 1.0,
     unitSizeMultiplier: 1.0,
     incomingDamageMultipliers: {
-      spear: 0.9
+      spear: 0.75
     },
     properties: [Property.DIRTY_FIGHTING],
     dirtyFighting: {

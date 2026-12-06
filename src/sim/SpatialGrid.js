@@ -136,6 +136,74 @@ export class SpatialGrid {
     return out;
   }
 
+  // --- tallies -----------------------------------------------------------
+  //
+  // Running sums over each team layer, so a neighbourhood's mass is two
+  // reads per column instead of a walk over every soldier in it. Taken from
+  // the current build; call again after a rebuild or when masses change.
+  buildTallies() {
+    if (this._dirty) this._rebuildFromPending();
+    const order = this._teamOrder;
+    for (let k = 0; k < order.length; k++) {
+      const layer = this._teamLayers[order[k]];
+      const n = layer.start[this._cellCount];
+      if (!layer.mass || layer.mass.length <= n) {
+        layer.mass = new Float64Array(n * 2 + 64);
+        layer.routing = new Int32Array(n * 2 + 64);
+      }
+      const { items, mass, routing } = layer;
+      for (let i = 0; i < n; i++) {
+        const s = items[i];
+        const alive = s.isAlive();
+        mass[i + 1] = mass[i] + (alive ? s.effectiveMass : 0);
+        routing[i + 1] = routing[i] + (alive && s.isRouting ? 1 : 0);
+      }
+    }
+  }
+
+  // The (2r+1)^2 cells around (x, z), per team: fills out.ownMass,
+  // out.foeMass and out.spans[0 .. out.count - 1] (one slice of a layer's
+  // items per column, with the number of routers in it at buildTallies).
+  // False when the neighbourhood leaves the dense window.
+  tallyAround(x, z, r, teamId, out) {
+    const cx = Math.floor(x / this.cellSize);
+    const cz = Math.floor(z / this.cellSize);
+    if (!(cx - r >= this._minCx && cx + r <= this._maxCx &&
+          cz - r >= this._minCz && cz + r <= this._maxCz)) return false;
+    const rows = this._rows;
+    let own = 0;
+    let foe = 0;
+    let count = 0;
+    const order = this._teamOrder;
+    for (let k = 0; k < order.length; k++) {
+      const ti = order[k];
+      const layer = this._teamLayers[ti];
+      const mine = this._teamIds[ti] === teamId;
+      const { start, mass, routing } = layer;
+      for (let ix = cx - r - this._minCx; ix <= cx + r - this._minCx; ix++) {
+        const base = ix * rows - this._minCz;
+        const begin = start[base + cz - r];
+        const end = start[base + cz + r + 1];
+        if (begin === end) continue;
+        if (mine) own += mass[end] - mass[begin];
+        else foe += mass[end] - mass[begin];
+        let span = out.spans[count];
+        if (!span) span = out.spans[count] = { items: null, begin: 0, end: 0, own: false, routers: 0 };
+        span.items = layer.items;
+        span.begin = begin;
+        span.end = end;
+        span.own = mine;
+        span.routers = routing[end] - routing[begin];
+        count++;
+      }
+    }
+    // Differences of running sums pick up float dust; masses are coarse.
+    out.ownMass = Math.round(own * 1e6) / 1e6;
+    out.foeMass = Math.round(foe * 1e6) / 1e6;
+    out.count = count;
+    return true;
+  }
+
   // --- internals ---------------------------------------------------------
 
   _rebuildFromPending() {

@@ -19,9 +19,7 @@
 //   - Cavalry get a white horse head and neck ONLY, hound units a hound
 //     head, chargob units the beast's side silhouette. No weapon is drawn
 //     with them. Skeleton cavalry get a white horse skull.
-//   - The Goblin Warlord keeps his hooded-face identity: white cowl
-//     silhouette, gold war-crown accent. The crown is the one color
-//     accent on any silhouette because it is the character's whole read.
+//   - The Goblin Warlord gets a white five-pointed star.
 //   - Race is communicated by the BANNER SHAPE itself (BannerShape.js),
 //     not by a corner accent.
 //
@@ -175,23 +173,12 @@ function skeletonHorseFaceLayer() {
   `;
 }
 
-// --- Goblin Warlord silhouette -------------------------------------------
+// --- Goblin Warlord star -------------------------------------------------
 
-// Hooded Warlord face. White cowl silhouette, gold war-crown preserved
-// as the one color accent. Warlord renders at natural position — the
-// cowl is already centered around (50, 46) in the viewBox.
+// A plain five-pointed star marks the commander (user's call). Centered a
+// little low so it looks centered to the eye.
 function goblinWarlordSilhouette() {
-  const crown = '#c8b060';
-  return `
-    <path d="M 22 80 Q 8 68 10 44 Q 14 16 50 12
-             Q 86 16 90 44 Q 92 68 78 80
-             L 70 72 L 66 56 L 34 56 L 30 72 Z"
-          fill="${SIL}"/>
-    <path d="M 30 32 L 36 14 L 44 32 L 50 10 L 56 32 L 64 14 L 70 32
-             L 68 42 L 32 42 Z"
-          fill="${crown}" stroke="${CUT}" stroke-width="0.8"
-          stroke-linejoin="round"/>
-  `;
+  return `<polygon points="50,9 60.6,38.4 91.8,39.4 67.1,58.6 75.9,88.6 50,71 24.1,88.6 32.9,58.6 8.2,39.4 39.4,38.4" fill="${SIL}"/>`;
 }
 
 // --- centering tables -----------------------------------------------------
@@ -264,8 +251,8 @@ export function unitBannerIconSvg(unitTypeDef, isUndead) {
   );
   const hasShield = !!(unitTypeDef && unitTypeDef.hasShield);
 
-  // --- Warlord: hooded face silhouette as-is ----------------------------
-  // No frame even for a shielded warlord — the cowl IS the identity.
+  // --- Warlord: star ----------------------------------------------------
+  // No frame even for a shielded warlord — the star IS the identity.
   if (isWarlord) {
     return svgWrapper(goblinWarlordSilhouette());
   }

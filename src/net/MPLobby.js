@@ -316,6 +316,7 @@ export class MPLobby {
       }
       const scenario = mod(payload.blueRoster, payload.redRoster, 'blue');
       scenario.aiTeamIds = [];
+      scenario.terrainBiome = null; // no biome picker here: single biome
       return scenario;
     }
 

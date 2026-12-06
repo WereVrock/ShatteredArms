@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildWaterField } from './WaterField.js';
 import { createWaterMaterial, createSimpleWaterMaterial } from './WaterShader.js';
+import { createLavaMaterial } from './LavaShader.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { BiomeVisuals } from '../config/BiomeVisuals.js';
 
@@ -11,6 +12,30 @@ const WATER_LIFT = 0.04;
 // tiles that contain water get a mesh, and each is frustum-culled on its
 // own.
 const CHUNK_CELLS = 16;
+
+export function biomeWaterColors(terrain) {
+  const biomeId = terrain && terrain.dominantBiome;
+  const v = biomeId && BiomeVisuals[biomeId];
+  if (v && v.water) {
+    const { shallow, deep, sky, clarity } = v.water;
+    return { shallow, deep, sky, clarity };
+  }
+  return {};
+}
+
+// A cell of lava, or the shore right next to one.
+function nearLava(terrain, ix, iz) {
+  const mask = terrain.lavaMask;
+  if (!mask) return false;
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const x = ix + dx, z = iz + dz;
+      if (x < 0 || z < 0 || x >= terrain.cols || z >= terrain.rows) continue;
+      if (mask[z * terrain.cols + x]) return true;
+    }
+  }
+  return false;
+}
 
 // Water effects are ON unless the setting is explicitly false.
 function effectsOn() {
@@ -25,11 +50,13 @@ function effectsOn() {
 // `waterEffects` setting live.
 export class TerrainWaterView {
   constructor(parent, terrain) {
+    this.terrain = terrain;
     this._parent = parent;
     this._meshes = [];
     this._geometries = [];
     this._full = null;
     this._simple = null;
+    this._lava = null;
     this._disposed = false;
     this._unsub = null;
     this._effects = effectsOn();
@@ -39,6 +66,9 @@ export class TerrainWaterView {
     this._tick = () => {
       if (this._effects && this._full) {
         this._full.uniforms.uTime.value = performance.now() * 0.001;
+      }
+      if (this._effects && this._lava) {
+        this._lava.uniforms.uTime.value = performance.now() * 0.001;
       }
     };
 
@@ -53,25 +83,14 @@ export class TerrainWaterView {
   }
 
   _currentMaterial() {
-    const wc = this._biomeWaterColors();
+
+    const wc = biomeWaterColors(this.terrain);
     if (this._effects) {
       if (!this._full) this._full = createWaterMaterial(wc);
       return this._full;
     }
     if (!this._simple) this._simple = createSimpleWaterMaterial(wc);
     return this._simple;
-  }
-
-  // Per-biome water tint. Reads terrain.dominantBiome; falls back to the
-  // shader defaults when the terrain predates biome data or the biome
-  // has no water block.
-  _biomeWaterColors() {
-    const biomeId = this.terrain && this.terrain.dominantBiome;
-    const v = biomeId && BiomeVisuals[biomeId];
-    if (v && v.water) {
-      return { shallow: v.water.shallow, deep: v.water.deep };
-    }
-    return {};
   }
 
   _buildChunks(field, terrain) {
@@ -110,6 +129,7 @@ export class TerrainWaterView {
 
         // Same winding as the terrain surface: faces up.
         const indices = [];
+        const lavaIndices = [];
         for (let j = 0; j < nz; j++) {
           for (let i = 0; i < nx; i++) {
             const a = j * vx + i;
@@ -117,25 +137,29 @@ export class TerrainWaterView {
             const c = a + vx;
             const d = c + 1;
             if (wat[a * 2] <= 0 && wat[bb * 2] <= 0 && wat[c * 2] <= 0 && wat[d * 2] <= 0) continue;
-            indices.push(a, c, bb, bb, c, d);
+            const list = nearLava(terrain, ix0 + ci + i, iz0 + cj + j) ? lavaIndices : indices;
+            list.push(a, c, bb, bb, c, d);
           }
         }
-        if (indices.length === 0) continue;
+        for (const [list, lava] of [[indices, false], [lavaIndices, true]]) {
+          if (list.length === 0) continue;
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+          geo.setAttribute('aWater', new THREE.BufferAttribute(wat, 2));
+          geo.setIndex(new THREE.BufferAttribute(new Uint16Array(list), 1));
 
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        geo.setAttribute('aWater', new THREE.BufferAttribute(wat, 2));
-        geo.setIndex(new THREE.BufferAttribute(new Uint16Array(indices), 1));
+          if (lava && !this._lava) this._lava = createLavaMaterial();
+          const mesh = new THREE.Mesh(geo, lava ? this._lava : material);
+          mesh.userData.lava = lava;
+          mesh.renderOrder = 2;
+          mesh.receiveShadow = false;
+          mesh.castShadow = false;
+          mesh.onBeforeRender = this._tick;
+          this._parent.add(mesh);
 
-        const mesh = new THREE.Mesh(geo, material);
-        mesh.renderOrder = 2;
-        mesh.receiveShadow = false;
-        mesh.castShadow = false;
-        mesh.onBeforeRender = this._tick;
-        this._parent.add(mesh);
-
-        this._geometries.push(geo);
-        this._meshes.push(mesh);
+          this._geometries.push(geo);
+          this._meshes.push(mesh);
+        }
       }
     }
   }
@@ -147,7 +171,7 @@ export class TerrainWaterView {
     this._effects = on;
     const material = this._currentMaterial();
     for (let i = 0; i < this._meshes.length; i++) {
-      this._meshes[i].material = material;
+      if (!this._meshes[i].userData.lava) this._meshes[i].material = material;
     }
   }
 
@@ -158,6 +182,8 @@ export class TerrainWaterView {
     for (const g of this._geometries) g.dispose();
     if (this._full) this._full.dispose();
     if (this._simple) this._simple.dispose();
+    if (this._lava) this._lava.dispose();
+    this._lava = null;
     this._meshes.length = 0;
     this._geometries.length = 0;
     this._full = null;

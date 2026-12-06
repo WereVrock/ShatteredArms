@@ -17,6 +17,7 @@
 // per flank cluster (see CavalryGroup.js) and passes THIS unit's group in.
 // A follower defers to its group leader's target unless it has a strictly
 // better local option.
+import { SpecialUnitTactics } from '../SpecialUnitTactics.js';
 import { AIConfig } from '../../config/AIConfig.js';
 import { CombatConfig } from '../../config/CombatConfig.js';
 import { toSimSpeed } from '../../config/SpeedScale.js';
@@ -27,6 +28,7 @@ import { AIDebugLog } from '../AIDebugLog.js';
 import { WeightedSelect } from '../WeightedSelect.js';
 import { TerrainSense } from '../TerrainSense.js';
 import { Gait } from '../../sim/Gait.js';
+import { aiRand } from '../../sim/Rng.js';
 
 // Convergence radius for the pure-cavalry mass charge. When the team has
 // no melee line and no ranged units, all cavalry converge to within this
@@ -1318,7 +1320,7 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
 
     // 9) Roll. Last so a failed roll only costs one draw on chases that
     //    would otherwise have started.
-    if (Math.random() < AIConfig.routerChaseFailProbability) {
+    if (aiRand() < AIConfig.routerChaseFailProbability) {
       if (worldCtx.setRouterChaseCooldown) {
         worldCtx.setRouterChaseCooldown(tick + AIConfig.routerChaseCooldownTicks);
       }
@@ -1659,8 +1661,9 @@ _hasEnoughAlliesNearby(unit, worldCtx) {
       }
 
       const type = unitTypeOf(enemy);
-      if (type && isRanged(type) && dist < nearestRangedDist) {
-        nearestRangedDist = dist;
+      const shooterDist = dist * SpecialUnitTactics.cavalryShooterMult(enemy);
+      if (type && isRanged(type) && shooterDist < nearestRangedDist) {
+        nearestRangedDist = shooterDist;
         nearestRanged = enemy;
       }
     }
@@ -1755,6 +1758,11 @@ _hasEnoughAlliesNearby(unit, worldCtx) {
     // Archers are exempt from every other gate — an open archer unit is
     // exactly the target cavalry should be hunting.
     if (isRanged(type)) return true;
+
+    // Herds are left to the spears; short spearmen cannot brace.
+    const special = SpecialUnitTactics.cavalryTarget(enemy);
+    if (special === false && this._teamHasMeleeLine(worldCtx)) return false;
+    if (special === true && this._hasFriendlySupport(enemy, unit, worldCtx)) return true;
 
     // No-melee-line exemption, checked FIRST after the ranged branch. With
     // no melee line of our own, both remaining gates are meaningless:

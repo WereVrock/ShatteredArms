@@ -1,6 +1,7 @@
 import { CampaignRoster } from './CampaignRoster.js';
 import { HoundRoster } from './HoundRoster.js';
-import { effectiveUnitXp, unitLevelForXp } from './UnitXp.js';
+import { aliveRankAndFile, countAfterOfficerLosses, escapedRankAndFile, officerXpShare } from './OfficerOutcome.js';
+import { earnsUnitXp, effectiveUnitXp, unitLevelForXp } from './UnitXp.js';
 import { battleScore, teamPowerFromSim } from './CampaignScore.js';
 
 // Pure post-battle bookkeeping for a campaign state. No UI, no storage.
@@ -22,11 +23,7 @@ export const CampaignBattleResolver = {
     const result = {};
     for (const unit of simulation.units) {
       if (unit.teamId !== 'blue') continue;
-      let count = 0;
-      for (const s of unit.getAliveSoldiers()) {
-        if (!s.isRiderlessMount) count++;
-      }
-      result[unit.id] = count;
+      result[unit.id] = aliveRankAndFile(unit);
     }
     CampaignRoster.applyBattleResult(state.roster, result);
 
@@ -40,8 +37,11 @@ export const CampaignBattleResolver = {
       withdrawnByUnit.set(ex.unitId, ex.withdrawnCount || 0);
     }
 
+    const blueById = new Map(
+      simulation.units.filter(u => u.teamId === 'blue').map(u => [u.id, u]));
+
     for (const entry of state.roster) {
-      const escaped = extractedByUnit.get(entry.id) || 0;
+      const escaped = escapedRankAndFile(blueById.get(entry.id), extractedByUnit.get(entry.id) || 0);
       if (escaped <= 0) continue;
       const wasFullyRouted = entry.aliveCount === 0;
       entry.aliveCount += escaped;
@@ -51,6 +51,10 @@ export const CampaignBattleResolver = {
       if (wasFullyRouted && !withdrew && entry.aliveCount / entry.maxCount < 0.2) {
         entry.aliveCount = 0;
       }
+    }
+
+    for (const entry of state.roster) {
+      entry.aliveCount = countAfterOfficerLosses(blueById.get(entry.id), entry.aliveCount, entry);
     }
 
     state.roster = CampaignRoster.removeDestroyed(state.roster);
@@ -69,13 +73,13 @@ export const CampaignBattleResolver = {
 
     for (const entry of state.roster) {
       const unit = simUnitById.get(entry.id);
-      if (!unit) continue;
+      if (!unit || !earnsUnitXp(entry)) continue;
 
       let rawXp = 0;
       for (const s of unit.soldiers) rawXp += s.championXpRaw || 0;
       if (rawXp <= 0) continue;
 
-      entry.xp = (entry.xp || 0) + effectiveUnitXp(rawXp);
+      entry.xp = (entry.xp || 0) + officerXpShare(unit, effectiveUnitXp(rawXp));
       const newLevel = unitLevelForXp(entry.xp);
       if (newLevel > (entry.level || 1)) entry.level = newLevel;
     }

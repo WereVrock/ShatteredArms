@@ -3,6 +3,36 @@
 // so a fast sim tick doesn't cause jittery re-issuing of orders.
 
 export const AIConfig = {
+  // Hounds, chargobs, megabowmen and short spearmen (ai/SpecialUnitTactics,
+  // ChargobDirector). Target multipliers scale a distance score: < 1 attracts.
+  specialUnits: {
+    spearVsHerd: 0.55,
+    otherVsHerd: 1.35,
+    meleeVsCrew: 0.7,
+    spearVsShortSpear: 0.85,
+    shortSpearVsSpear: 1.3,
+    shortSpearVsBoggedCavalry: 0.6,
+    herdVsSpear: 1.7,
+    herdVsRanged: 0.7,
+    houndsVsSpear: 1.4,
+    // Swords carve hounds (x1.5), so swordsmen prefer a hound unit as a target.
+    swordVsHounds: 0.8,
+    // ...and a hound unit avoids swordsmen (they take x1.5 from swords).
+    houndsVsSword: 1.3,
+    objectiveCrew: 0.65,
+    objectiveHerd: 1.25,
+    cavalryVsCrew: 0.7,
+    // A crew weapon holds still while anything is within this share of range.
+    crewHoldRangeShare: 0.95,
+    crewFleeRange: 12,
+    goadMinRange: 7,
+    goadMaxRange: 28,
+    goadArcDeg: 40,
+    goadMinVictims: 5,
+    goadAtOnce: 2,
+    goadKeepShare: 0.5,
+    goadLaneWidth: 6
+  },
   decisionIntervalTicks: 15,
   assessmentIntervalTicks: 15,
 

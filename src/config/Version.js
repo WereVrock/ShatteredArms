@@ -10,5 +10,5 @@ export const VERSION = {
   // difficulty modifiers, or scoring rules change in a way that makes
   // old high scores incomparable. High-score boards are partitioned by
   // this value so a rebalance does not bury or inflate historical runs.
-  balanceVersion: 2
+  balanceVersion: 7
 };

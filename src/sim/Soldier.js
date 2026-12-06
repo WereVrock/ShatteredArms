@@ -221,18 +221,16 @@ export class Soldier {
     // combatMods shape is defined by ChampionSkills.computeCombatMods.
     // null when the soldier has no champion-style modifiers.
     this.combatMods = null;
+    // Officer definition { rank, name } (see Officers), or null.
+    this.officer = null;
     // Raw in-battle XP accumulated for this soldier. Read by the campaign
     // layer at battle end. Reset at battle start by construction.
     this.championXpRaw = 0;
     // Per-battle heal-on-kill accumulator (Blood Frenzy). Capped at
     // combatMods.healOnKillCap.
     this.championHealUsedThisBattle = 0;
-    // Back-reference so a bodyguard can check whether the champion is
-    // alive (Devoted). Set at unit build time on retinue bodyguards.
+    // The champion a retinue bodyguard belongs to. Set at unit build time.
     this.championRef = null;
-    // Devoted flag — a bodyguard with this set cannot enter routing while
-    // its championRef is alive. Read in MoraleSystem.
-    this.cannotRoutWhileChampionLives = false;
     // Shoulder to Shoulder marker — set on retinue bodyguards when the
     // champion has unlocked the node. Read in CombatResolutionSystem to
     // count living bodyguards and scale damage/to-hit.
@@ -635,6 +633,8 @@ get isMountedType() {
   // (walking) — so a race tweak in RaceConfig propagates without
   // touching call sites.
   get fatigueDrainMultiplier() {
+    // Skeletons never tire.
+    if (this.isUndead) return 0;
     // Per-type override wins over the race value. Used by hobgoblins,
     // which are goblin-race but tire at the normal rate.
     const base = this.unitTypeDef.fatigueDrainMultiplier ??

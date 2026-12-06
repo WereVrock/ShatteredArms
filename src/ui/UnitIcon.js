@@ -8,8 +8,8 @@
 //
 // SPECIAL CASES
 //   - Goblin Warlord (bodyVariant or championBodyVariant ===
-//     'goblinWarlord'): the icon is the hooded warlord FACE ONLY. No
-//     weapon, no shield, no horse. The cowl + war-crown + green face is
+//     'goblinWarlord'): the icon is the hooded warlord BUST ONLY. No
+//     weapon, no shield, no horse. The cowl + green face is
 //     the character's whole identity at icon scale, and it is drawn to
 //     fill most of the viewbox.
 //
@@ -209,50 +209,38 @@ function goblinLayer() {
   `;
 }
 
-// Hooded Goblin Warlord FACE, drawn to fill most of the viewbox. Used as
-// the WHOLE icon when the unit's body variant is 'goblinWarlord' — no
-// weapon, no shield, no other accents. A dark cowl wraps the head with a
-// green face in the opening and a gold war-crown on the brow.
+// Goblin Warlord bust, drawn to fill the viewbox. Used as the WHOLE icon
+// when the unit's body variant is 'goblinWarlord': no weapon, no shield,
+// no other accents. Black cowl, spiked pauldrons, no crown (user's call).
 function goblinWarlordFaceLayer() {
-  const crown = '#c8b060';
   return `
-    <!-- Hood silhouette: peaked cowl, side rims hanging past the cheeks -->
-    <path d="M 26 74
-             Q 14 62 16 44
-             Q 20 20 50 16
-             Q 80 20 84 44
-             Q 86 62 74 74
-             L 68 68
-             L 66 56
-             L 34 56
-             L 32 68
-             Z"
-          fill="#08080c" stroke="#2a2a3a" stroke-width="1.6"
-          stroke-linejoin="round"/>
-
-    <!-- Face opening: green skin visible in the hood's gap -->
-    <ellipse cx="50" cy="52" rx="16" ry="14" fill="#5a6a32"/>
-
-    <!-- Mean narrow eyes -->
-    <ellipse cx="44" cy="50" rx="3" ry="3.4" fill="#1a1408"/>
-    <ellipse cx="56" cy="50" rx="3" ry="3.4" fill="#1a1408"/>
-
-    <!-- Nose -->
-    <polygon points="50,55 45,64 55,64" fill="#4a5a20"/>
-
-    <!-- War-crown heraldry on the hood brow -->
-    <path d="M 34 32
-             L 39 18
-             L 44 32
-             L 50 16
-             L 56 32
-             L 61 18
-             L 66 32
-             L 64 40
-             L 36 40 Z"
-          fill="${crown}" stroke="#4a3a10" stroke-width="1"
-          stroke-linejoin="round"/>
-  `;
+    <!-- Pauldrons with bone spikes and gold rivets -->
+    <path d="M 4 98 Q 4 74 24 70 Q 36 70 40 80 L 40 98 Z" fill="#5a5a68" stroke="#15151c" stroke-width="2"/>
+    <path d="M 96 98 Q 96 74 76 70 Q 64 70 60 80 L 60 98 Z" fill="#5a5a68" stroke="#15151c" stroke-width="2"/>
+    <polygon points="12,76 9,62 20,71" fill="#d8d0b8" stroke="#15151c" stroke-width="1.2"/>
+    <polygon points="88,76 91,62 80,71" fill="#d8d0b8" stroke="#15151c" stroke-width="1.2"/>
+    <circle cx="17" cy="84" r="2.6" fill="#d4af37"/>
+    <circle cx="83" cy="84" r="2.6" fill="#d4af37"/>
+    <!-- Hood: peaked black cowl, pale rim so it reads on dark cards -->
+    <path d="M 50 12 Q 74 14 83 34 Q 90 52 80 70 L 70 90 L 50 98 L 30 90 L 20 70 Q 10 52 17 34 Q 26 14 50 12 Z" fill="#14141c" stroke="#6a6a82" stroke-width="2.2"/>
+    <!-- Face, with the brow in the shadow of the hood -->
+    <path d="M 50 31 Q 70 32 73 48 Q 75 62 67 74 Q 59 88 50 90 Q 41 88 33 74 Q 25 62 27 48 Q 30 32 50 31 Z" fill="#6f8c3a" stroke="#050508" stroke-width="2.4"/>
+    <path d="M 28 48 Q 31 33 50 32 Q 69 33 72 48 L 50 54 Z" fill="#47602a"/>
+    <!-- Angry brows over slit-pupilled yellow eyes -->
+    <polygon points="29,43 48,52 47,55.5 30,49" fill="#15170c"/>
+    <polygon points="71,43 52,52 53,55.5 70,49" fill="#15170c"/>
+    <polygon points="32,50.5 46,56 43,60 35,58" fill="#ffc928" stroke="#15170c" stroke-width="1.4"/>
+    <polygon points="68,50.5 54,56 57,60 65,58" fill="#ffc928" stroke="#15170c" stroke-width="1.4"/>
+    <ellipse cx="40.5" cy="56.6" rx="1.2" ry="2.8" fill="#15170c"/>
+    <ellipse cx="59.5" cy="56.6" rx="1.2" ry="2.8" fill="#15170c"/>
+    <!-- Long hooked nose -->
+    <path d="M 47.5 54 L 52.5 54 L 57 67 Q 56 72 50 74 Q 44 72 43 67 Z" fill="#87a648" stroke="#34461a" stroke-width="1.4"/>
+    <!-- Snarling mouth with teeth and two big tusks -->
+    <path d="M 35 73 Q 42 77 50 77 Q 58 77 65 73 Q 61 85 50 85 Q 39 85 35 73 Z" fill="#1c0e0a"/>
+    <polygon points="43,76.5 45.5,80 48,77" fill="#e8dfc4"/>
+    <polygon points="52,77 54.5,80 57,76.5" fill="#e8dfc4"/>
+    <polygon points="37.5,83 37,70 44,81.5" fill="#f2ead0" stroke="#4a3a20" stroke-width="1"/>
+    <polygon points="62.5,83 63,70 56,81.5" fill="#f2ead0" stroke="#4a3a20" stroke-width="1"/>  `;
 }
 
 // --- composer --------------------------------------------------------------

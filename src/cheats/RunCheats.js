@@ -7,7 +7,7 @@
 // is marked as cheated, its score is zeroed, and CampaignFlow awards 0 for
 // every later battle and skips highscore submission.
 
-import { UNIT_LEVEL_THRESHOLDS, UNIT_MAX_LEVEL } from '../campaign/UnitXp.js';
+import { earnsUnitXp, UNIT_LEVEL_THRESHOLDS, UNIT_MAX_LEVEL } from '../campaign/UnitXp.js';
 
 const GOLD_GRANT = 1000;
 
@@ -47,6 +47,7 @@ export const RUN_CHEATS = [
     run(state) {
       let leveled = 0;
       for (const entry of state.roster) {
+        if (!earnsUnitXp(entry)) continue;
         const current = entry.level || 1;
         if (current >= UNIT_MAX_LEVEL) continue;
         const next = current + 1;

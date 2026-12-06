@@ -58,6 +58,17 @@ export const ChargobHerdConfig = {
   jitter: 25,
   ringBins: 32,
   ringMargin: 22,
+
+  // Going round each other (ChargobAvoid). Metres and degrees, not prototype px.
+  avoid: {
+    beastLook: 2.8,       // how far ahead a beast looks
+    beastWidth: 1.0,      // lateral distance that counts as 'in the way'
+    beastTurnStep: 25,    // bends tried for a clear way, in steps of this
+    beastTurnMax: 75,     // up to this
+    slowerThan: 0.1,      // only a beast ahead (nearly) standing is in the way
+    herdLook: 8,          // beyond contact, how early a herd starts to bend
+    herdRadiusMult: 0.85  // share of the two ring radii the herds keep apart
+  },
   ringWindow: 0.35,          // rad, half window of one ring bin
   ringShrink: 6,             // 1/s
   look: 0.5,                 // handler look-ahead along the arc (rad)

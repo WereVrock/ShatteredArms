@@ -20,6 +20,7 @@ import { addLegs } from './LegBuilder.js';
 import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
 import { colored, shadedPart, addTaper } from './MountParts.js';
 import { HORSE_COATS, rollHorseLook } from './HorseBuilder.js';
+import { HOBGOBLIN_SKINS, rollHobgoblinLook } from './HobgoblinLook.js';
 
 // ---------------------------------------------------------------------------
 // weapons
@@ -459,10 +460,11 @@ function buildSimpleGoblinLeg(mat, geo, x) {
 // green), and an armor mesh that merges the cuirass box + helmet dome
 // (dark steel). The skirt is a third, team-coloured mesh. Legs shared
 // with the goblin simple leg builder.
-export function createSimpleHobgoblinBody(color) {
+export function createSimpleHobgoblinBody(color, seed) {
   const group = new THREE.Group();
 
-  const skinColor = new THREE.Color(color).lerp(new THREE.Color(0x5a6a3a), 0.50);
+  const skinColor = new THREE.Color(color).lerp(
+    new THREE.Color(HOBGOBLIN_SKINS[rollHobgoblinLook(seed).skin]), 0.50);
   const mat = new THREE.MeshLambertMaterial({ color: skinColor });
 
   // Body + head, merged.

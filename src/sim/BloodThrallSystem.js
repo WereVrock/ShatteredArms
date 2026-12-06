@@ -50,7 +50,7 @@ const THRALL_UNIT_PREFIX = 'thrall-';
 // Thrall lifetime, in real seconds. Converted to a per-tick HP drain at
 // spawn using the sim's fixed tick rate.
 // Overridable via CombatConfig.thrall.lifetimeSeconds if present.
-const DEFAULT_THRALL_LIFETIME_SECONDS = 30;
+const DEFAULT_THRALL_LIFETIME_SECONDS = 60;
 
 let nextThrallUnitId = 1;
 

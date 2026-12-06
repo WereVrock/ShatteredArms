@@ -4,63 +4,57 @@
 // for the goblinHound unit type (mountType: 'hound', bodyVariant
 // 'riderlessBeast'), so the whole visual lives in this builder.
 //
-// SILHOUETTE
-//   - Hunched: chest higher than haunch, shoulder blades standing proud of
-//     the back, neck carrying the head low and forward.
-//   - Gaunt: rib ridges on the flanks, hip bumps, thin legs.
-//   - Wedge head: ellipsoid skull, tapered snout, pale lower jaw with a dark
-//     mouth line, slanted brow ridges, laid-back ears.
-//   - Glowing eyes (MeshBasicMaterial, a separate tiny mesh).
-//   - Upper canines plus lower fangs; low dark bristles along the topline
-//     (the old bone spikes were removed by request and stay removed).
-//   - Three-segment drooping whip tail, jointed legs with clawed paws.
+// SHAPE
+// Rump, torso, neck and head are ONE smooth lofted surface (HoundShape).
+// Thigh masses, jaw, ears, tail and legs are smooth ellipsoids and tapered
+// tubes whose roots are buried in that surface, so nothing floats. Ribs,
+// countershading and the chest patch are vertex colour; flank welts lie in the
+// hide. The old bone
+// spikes were removed by request and stay removed.
 //
-// INDIVIDUALITY. createHoundBase(seed) rolls a look from the soldier id (see
-// rollHoundLook): one of 4 coats, one feature (plain, pale chest scar patch,
-// torn left ear, flank scar) and an eye colour (red / orange / sick yellow).
-// Body geometry is cached per (coat, feature); the eye mesh is shared and
-// only its unlit material differs. BeastLodModels reuses HOUND_COATS and
-// HOUND_EYES so the colours match at every LOD tier.
+// LOD: all four tiers are the same shape at falling resolution.
+//   1 detailed, 2 medium, 3 simple (no small parts), 4 ultra (legs baked in).
+//
+// INDIVIDUALITY. A look is rolled from the soldier id (see rollHoundLook): one
+// of 4 coats, one feature (plain, pale chest scar patch, torn left ear, flank
+// scar) and an eye colour (red / orange / sick yellow). Geometry is cached per
+// (tier, coat, feature). Team gear (collar, armour, war paint, emblems) comes
+// from HoundWarKit.
 //
 // INTERFACE CONTRACT (same as HorseBuilder / BeastMountBuilder):
-//   group.userData.horseLegs = { fl, fr, bl, br }  — leg pivots
+//   group.userData.horseLegs = { fl, fr, bl, br }  — leg pivots (tiers 1-3)
 //   group.userData.riderMountHeight = 0.30 (unused: hounds are riderless)
 //   group.scale = 1.4
-// Leg geometry is authored pivot-relative (top at Y = 0, paw bottom at
-// Y = -0.24), pivots at Y = 0.24 so the paws touch the ground.
+// Leg geometry is authored pivot-relative (paw bottom at Y = -0.24), pivots at
+// Y = 0.24 so the paws touch the ground.
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
-import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
-import { colored, scaledMatrix, shadedPart, addTaper, mountRng, weightedIndex } from './MountParts.js';
+import { mergeGeometries, mergeColoredGeometries, paint, partMatrix } from './MeshMerge.js';
+import { scaledMatrix, mountRng, weightedIndex } from './MountParts.js';
+import { densify, ringAt, REAR_APEX, NOSE_APEX, THIGHS, HOUND_SURFACE } from './HoundShape.js';
+import { surfaceAt } from './BeastWarPaint.js';
+import { addHoundKit } from './HoundWarKit.js';
 
 const MOUNT_SCALE = 1.4;
 const RIDER_MOUNT_HEIGHT = 0.30;
-const HAS_CAPSULE = !!THREE.CapsuleGeometry;
-
-// --- body layout (unscaled local units) ---------------------------------
-const CHEST_Y = 0.26, CHEST_Z = 0.06, CHEST_RADIUS = 0.10, CHEST_CYL_LEN = 0.20;
-const HAUNCH_Y = 0.24, HAUNCH_Z = -0.16, HAUNCH_RADIUS = 0.09, HAUNCH_CYL_LEN = 0.14;
-
-const NECK_Y = 0.34, NECK_Z = 0.26, NECK_TILT_RAD = 0.9, NECK_LEN = 0.20;
-
-const SKULL_Y = 0.40, SKULL_Z = 0.40;
-const SNOUT_Y = SKULL_Y - 0.035, SNOUT_Z = SKULL_Z + 0.12;
-
 const LEG_TOP_Y = 0.24;
+const LEG_X = 0.072;
+const LEG_Z_FRONT = 0.122;
+const LEG_Z_BACK = -0.188;
 
 // --- palette ------------------------------------------------------------
-const DARK_COLOR  = 0x080606;
+const DARK_COLOR  = 0x0c0808;
 const BONE_COLOR  = 0xd8d0b0;
 const CLAW_COLOR  = 0xb8ad88;
 const SCAR_COLOR  = 0xb89888;   // pale scar tissue (chest patch, flank scar)
 
-// Coats. top/side/belly: countershaded body. rib: rib ridges. jaw: lower jaw.
+// Coats. top/side/belly: countershaded body. rib: rib shading. jaw: lower jaw.
 // bristle: topline tufts. paw: lower legs and paws.
 export const HOUND_COATS = [
-  { name: 'blood', weight: 40, top: 0x350a0a, side: 0x4a1010, belly: 0x6e2a22, rib: 0x5e1e18, jaw: 0x5a1c18, bristle: 0x1a0606, paw: 0x1c0808 },
-  { name: 'ember', weight: 20, top: 0x1a0606, side: 0x2a0c0a, belly: 0x4a1c18, rib: 0x3a1410, jaw: 0x3a1210, bristle: 0x0c0404, paw: 0x0e0404 },
-  { name: 'rust',  weight: 20, top: 0x4a2410, side: 0x62301a, belly: 0x8a5236, rib: 0x7a4028, jaw: 0x6a3a26, bristle: 0x2a1408, paw: 0x2a1408 },
-  { name: 'ashen', weight: 20, top: 0x40302c, side: 0x58443e, belly: 0x7e6a60, rib: 0x6a544c, jaw: 0x6a554c, bristle: 0x241a18, paw: 0x241a18 }
+  { name: 'blood', weight: 40, top: 0x350a0a, side: 0x4a1010, belly: 0x6e2a22, rib: 0x6a241e, jaw: 0x5a1c18, bristle: 0x1a0606, paw: 0x1c0808 },
+  { name: 'ember', weight: 20, top: 0x1a0606, side: 0x2a0c0a, belly: 0x4a1c18, rib: 0x461a14, jaw: 0x3a1210, bristle: 0x0c0404, paw: 0x0e0404 },
+  { name: 'rust',  weight: 20, top: 0x4a2410, side: 0x62301a, belly: 0x8a5236, rib: 0x86482e, jaw: 0x6a3a26, bristle: 0x2a1408, paw: 0x2a1408 },
+  { name: 'ashen', weight: 20, top: 0x40302c, side: 0x58443e, belly: 0x7e6a60, rib: 0x766258, jaw: 0x6a554c, bristle: 0x241a18, paw: 0x241a18 }
 ];
 export const HOUND_EYES = [0xff2020, 0xff7a18, 0xc8e030];
 
@@ -73,169 +67,287 @@ export function rollHoundLook(seed) {
   return { coat, feature, eye };
 }
 
-// Top-of-back Y at a given Z (local, unscaled): the higher of the chest and
-// haunch capsules. Seats the bristles on the real topline.
-function topY(z) {
-  const sample = (cy, cz, r, half) => {
-    const dz = z - cz;
-    const d = dz - Math.max(-half, Math.min(half, dz));
-    const sq = r * r - d * d;
-    return sq > 0 ? cy + Math.sqrt(sq) : -Infinity;
+const DETAIL = {
+  1: { sub: 3, radial: 18, sw: 10, sh: 8, tube: 12, round: 8, legRound: 7, small: true, eyes: true },
+  2: { sub: 2, radial: 11, sw: 7, sh: 5, tube: 7, round: 6, legRound: 5, small: true, eyes: true },
+  3: { sub: 1, radial: 8, sw: 6, sh: 4, tube: 5, round: 4, legRound: 4, small: false, eyes: true },
+  4: { sub: 1, radial: 5, sw: 4, sh: 3, tube: 3, round: 3, legRound: 3, small: false, eyes: false }
+};
+
+const smooth = (a, b, x) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+// Coat colour of a hide point. `up` is the vertical part of its normal.
+function coatColor(H, feature) {
+  const top = new THREE.Color(H.top), side = new THREE.Color(H.side), belly = new THREE.Color(H.belly);
+  const rib = new THREE.Color(H.rib), scar = new THREE.Color(SCAR_COLOR), dark = new THREE.Color(DARK_COLOR);
+  return (x, y, z, up, out) => {
+    out.copy(side);
+    if (up >= 0) out.lerp(top, smooth(0, 0.9, up));
+    else out.lerp(belly, smooth(0, 0.75, -up));
+    // Soft mottling.
+    out.multiplyScalar(0.93 + 0.07 * (Math.sin(x * 71 + z * 43) + Math.sin(y * 57 - z * 29)));
+    // Ribs: slanted soft bands on the flank.
+    const flank = smooth(0.055, 0.075, Math.abs(x)) * smooth(-0.03, 0.0, z) * smooth(0.15, 0.12, z)
+      * smooth(0.31, 0.28, y);
+    out.lerp(rib, flank * smooth(0.2, 0.9, Math.sin((z + y * 0.35) * 150)));
+    // Dark mask over the eyes and down the muzzle.
+    out.lerp(dark, 0.45 * smooth(0.40, 0.47, z) * smooth(0.1, 0.7, up));
+    if (feature === 1) {
+      const d = ((x / 0.06) ** 2) + (((y - 0.22) / 0.06) ** 2) + (((z - 0.21) / 0.05) ** 2);
+      out.lerp(scar, 0.85 * smooth(1.3, 0.6, d));
+    }
   };
-  return Math.max(
-    sample(CHEST_Y, CHEST_Z, CHEST_RADIUS, CHEST_CYL_LEN / 2),
-    sample(HAUNCH_Y, HAUNCH_Z, HAUNCH_RADIUS, HAUNCH_CYL_LEN / 2)
-  );
 }
 
-export function createHoundBase(seed) {
-  const group = new THREE.Group();
-  const look = rollHoundLook(seed);
-  const H = HOUND_COATS[look.coat];
+function colorGeometry(geo, matrix, colorFn) {
+  if (matrix) geo.applyMatrix4(matrix);
+  geo.deleteAttribute('uv');
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const col = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    colorFn(pos.getX(i), pos.getY(i), pos.getZ(i), nor.getY(i), c);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return { geometry: geo };
+}
 
-  const mat = cachedMaterial('hound.vcMat', () =>
-    new THREE.MeshLambertMaterial({ vertexColors: true }));
-  // Eyes: unlit so they read as a faint glow even in the darkest biome.
-  const eyeMat = cachedMaterial(`hound.eyeMat.${look.eye}`, () =>
-    new THREE.MeshBasicMaterial({ color: HOUND_EYES[look.eye] }));
-
-  const bodyGeo = cachedGeometry(
-    `hound.v3.body.${HAS_CAPSULE ? 'cap' : 'cyl'}.${look.coat}.${look.feature}`,
-    () => {
-      const e = [];
-      const shade = (geo, m) => e.push(shadedPart(geo, m, H.top, H.side, H.belly));
-      const part = (geo, hex, m) => e.push(colored(geo, hex, m));
-      const sphere = (w = 8, h = 6) => new THREE.SphereGeometry(1, w, h);
-
-      // --- torso -------------------------------------------------------
-      const chestGeo = HAS_CAPSULE
-        ? new THREE.CapsuleGeometry(CHEST_RADIUS, CHEST_CYL_LEN, 4, 8)
-        : new THREE.CylinderGeometry(CHEST_RADIUS, CHEST_RADIUS, CHEST_CYL_LEN + CHEST_RADIUS * 2, 8);
-      const haunchGeo = HAS_CAPSULE
-        ? new THREE.CapsuleGeometry(HAUNCH_RADIUS, HAUNCH_CYL_LEN, 4, 8)
-        : new THREE.CylinderGeometry(HAUNCH_RADIUS, HAUNCH_RADIUS, HAUNCH_CYL_LEN + HAUNCH_RADIUS * 2, 8);
-      shade(chestGeo, partMatrix(0, CHEST_Y, CHEST_Z, Math.PI / 2, 0, 0));
-      shade(haunchGeo, partMatrix(0, HAUNCH_Y, HAUNCH_Z, Math.PI / 2, 0, 0));
-
-      shade(new THREE.CylinderGeometry(0.06, 0.10, NECK_LEN, 8),
-        partMatrix(0, NECK_Y, NECK_Z, NECK_TILT_RAD, 0, 0));
-
-      for (const side of [-1, 1]) {
-        // Shoulder blades standing proud of the back: the hunch.
-        shade(sphere(), scaledMatrix(side * 0.055, 0.345, 0.11, 0.045, 0.05, 0.07, 0, 0, side * 0.2));
-        // Hip bumps.
-        shade(sphere(), scaledMatrix(side * 0.06, 0.295, -0.16, 0.04, 0.05, 0.06));
-        // Rib ridges on the flanks: the gaunt read.
-        for (let i = 0; i < 4; i++) {
-          part(sphere(5, 4), H.rib,
-            scaledMatrix(side * 0.094, 0.255, i * 0.045, 0.012, 0.055, 0.02, 0, 0, side * 0.12));
-        }
-      }
-
-      // Individual marks (detailed tier only).
-      if (look.feature === 1) {
-        // Pale scar patch on the front of the chest.
-        part(sphere(6, 5), SCAR_COLOR, scaledMatrix(0, 0.225, 0.235, 0.06, 0.055, 0.03));
-      } else if (look.feature === 3) {
-        // Long scar across the left flank.
-        part(sphere(5, 4), SCAR_COLOR,
-          scaledMatrix(-0.099, 0.27, 0.04, 0.008, 0.012, 0.075, 0.5, 0, -0.1));
-      }
-
-      // --- head --------------------------------------------------------
-      shade(sphere(), scaledMatrix(0, SKULL_Y, SKULL_Z, 0.08, 0.062, 0.09));
-      shade(new THREE.CylinderGeometry(0.03, 0.05, 0.16, 7),
-        scaledMatrix(0, SNOUT_Y, SNOUT_Z, 1, 1, 0.75, Math.PI / 2 + 0.12, 0, 0));
-      part(sphere(6, 5), DARK_COLOR, scaledMatrix(0, SNOUT_Y - 0.01, SNOUT_Z + 0.08, 0.032, 0.024, 0.02));
-      part(new THREE.CylinderGeometry(0.02, 0.035, 0.14, 6), H.jaw,
-        scaledMatrix(0, 0.31, SNOUT_Z - 0.01, 1, 1, 0.6, Math.PI / 2 + 0.03, 0, 0));
-      part(new THREE.BoxGeometry(0.085, 0.012, 0.15), DARK_COLOR, partMatrix(0, 0.332, SNOUT_Z));
-
-      for (const side of [-1, 1]) {
-        part(new THREE.BoxGeometry(0.07, 0.025, 0.05), DARK_COLOR,
-          partMatrix(side * 0.04, SKULL_Y + 0.035, SKULL_Z + 0.03, 0, 0, side * 0.3));
-        part(new THREE.BoxGeometry(0.035, 0.028, 0.02), DARK_COLOR,
-          partMatrix(side * 0.045, SKULL_Y + 0.015, SKULL_Z + 0.062));
-        part(new THREE.BoxGeometry(0.014, 0.012, 0.012), DARK_COLOR,
-          partMatrix(side * 0.018, SNOUT_Y + 0.012, SNOUT_Z + 0.098));
-        // Ears: laid back and out. A torn ear is short and blunt.
-        if (look.feature === 2 && side === -1) {
-          addTaper(e, [side * 0.05, 0.445, 0.37], 0.045, 0.026, 0.013, 4,
-            -1.0, -side * 0.4, DARK_COLOR);
-        } else {
-          addTaper(e, [side * 0.05, 0.445, 0.37], 0.09, 0.026, 0.004, 4,
-            -1.0, -side * 0.4, DARK_COLOR);
-        }
-        // Upper canines: big outer, small inner. Lower fang pointing up.
-        addTaper(e, [side * 0.03, SNOUT_Y - 0.037, SNOUT_Z + 0.05], 0.05, 0.011, 0.002, 4, Math.PI, 0, BONE_COLOR);
-        addTaper(e, [side * 0.015, SNOUT_Y - 0.037, SNOUT_Z + 0.06], 0.03, 0.008, 0.002, 4, Math.PI, 0, BONE_COLOR);
-        addTaper(e, [side * 0.028, 0.31, SNOUT_Z + 0.05], 0.04, 0.010, 0.002, 4, 0, 0, BONE_COLOR);
-      }
-
-      // --- bristles: low dark tufts along the topline -------------------
-      const BRISTLES = 7;
-      for (let i = 0; i < BRISTLES; i++) {
-        const z = 0.18 - i * 0.07;
-        const h = 0.03 + 0.012 * Math.sin((i / (BRISTLES - 1)) * Math.PI);
-        part(new THREE.ConeGeometry(0.014, h, 3), H.bristle,
-          partMatrix(0, topY(z) - 0.012 + h / 2, z, -0.25, 0, 0));
-      }
-
-      // --- tail: three-segment drooping whip ---------------------------
-      const t1 = addTaper(e, [0, 0.235, -0.30], 0.12, 0.04, 0.026, 5, -1.9, 0, H.side);
-      const t2 = addTaper(e, t1, 0.11, 0.026, 0.014, 5, -2.4, 0, H.side);
-      addTaper(e, t2, 0.09, 0.014, 0.003, 4, -2.7, 0, H.side);
-
-      return mergeColoredGeometries(e);
-    }
-  );
-  group.add(new THREE.Mesh(bodyGeo, mat));
-
-  // --- glowing eyes: tiny spheres half-buried in the sockets -------------
-  const eyeGeo = cachedGeometry('hound.v2.eyeGeo', () =>
-    mergeGeometries([
-      { geometry: new THREE.SphereGeometry(0.014, 5, 4),
-        matrix: partMatrix(-0.047, SKULL_Y + 0.015, SKULL_Z + 0.072) },
-      { geometry: new THREE.SphereGeometry(0.014, 5, 4),
-        matrix: partMatrix(0.047, SKULL_Y + 0.015, SKULL_Z + 0.072) }
-    ])
-  );
-  group.add(new THREE.Mesh(eyeGeo, eyeMat));
-
-  // --- four jointed legs, each on a pivot (trot-cycle contract) ---------
-  const legGeo = cachedGeometry(`hound.v3.leg.${look.coat}`, () => {
-    const e = [];
-    e.push(colored(new THREE.CylinderGeometry(0.034, 0.024, 0.11, 5), H.side,
-      partMatrix(0, -0.05, 0)));
-    e.push(colored(new THREE.SphereGeometry(0.026, 6, 4), H.side,
-      partMatrix(0, -0.11, 0)));
-    e.push(colored(new THREE.CylinderGeometry(0.02, 0.016, 0.09, 5), H.paw,
-      partMatrix(0, -0.16, 0)));
-    e.push(colored(new THREE.SphereGeometry(1, 6, 4), H.paw,
-      scaledMatrix(0, -0.224, 0.012, 0.026, 0.016, 0.034)));
-    for (const cx of [-0.01, 0, 0.01]) {
-      addTaper(e, [cx, -0.228, 0.04], 0.03, 0.006, 0.001, 4, 1.5, 0, CLAW_COLOR);
-    }
-    return mergeColoredGeometries(e);
-  });
-
-  const horseLegs = {};
-  for (const lx of [-0.075, 0.075]) {
-    for (const lz of [-0.16, 0.12]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(lx, LEG_TOP_Y, lz);
-      pivot.add(new THREE.Mesh(legGeo, mat));
-      group.add(pivot);
-
-      const end = lz > 0 ? 'f' : 'b';
-      const side = lx < 0 ? 'l' : 'r';
-      horseLegs[end + side] = pivot;
+// Smooth-normal skin over the body rings, closed at rump and nose.
+function loft(d, colorFn) {
+  const rings = densify(d.sub);
+  const R = rings.length, N = d.radial;
+  const pos = [], idx = [];
+  for (const [z, cy, rx, ry] of rings) {
+    for (let j = 0; j < N; j++) {
+      const a = (j / N) * Math.PI * 2;
+      pos.push(rx * Math.sin(a), cy + ry * Math.cos(a), z);
     }
   }
-  group.userData.horseLegs = horseLegs;
+  for (let i = 0; i < R - 1; i++) {
+    for (let j = 0; j < N; j++) {
+      const j2 = (j + 1) % N;
+      const a = i * N + j, b = i * N + j2, c = a + N, e = b + N;
+      idx.push(a, c, b, b, c, e);
+    }
+  }
+  const back = pos.length / 3;
+  pos.push(0, REAR_APEX[1], REAR_APEX[0]);
+  pos.push(0, NOSE_APEX[1], NOSE_APEX[0]);
+  for (let j = 0; j < N; j++) {
+    const j2 = (j + 1) % N;
+    idx.push(back, j, j2);
+    idx.push(back + 1, (R - 1) * N + j2, (R - 1) * N + j);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return colorGeometry(g, null, colorFn);
+}
 
+// Smooth tapered tube through `points` with one radius per point. `colorAt(u)`
+// gives the colour along it. The ends close to a point.
+function tube(points, radii, steps, round, colorAt) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+  const g = new THREE.TubeGeometry(curve, steps, 1, round, false);
+  const pos = g.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  const p = new THREE.Vector3();
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps;
+    curve.getPointAt(u, p);
+    const f = u * (radii.length - 1);
+    const k = Math.min(radii.length - 2, Math.floor(f));
+    const r = i === 0 || i === steps ? 0.0005 : radii[k] + (radii[k + 1] - radii[k]) * (f - k);
+    const c = colorAt(u);
+    for (let j = 0; j <= round; j++) {
+      const v = i * (round + 1) + j;
+      pos.setXYZ(v, p.x + (pos.getX(v) - p.x) * r, p.y + (pos.getY(v) - p.y) * r, p.z + (pos.getZ(v) - p.z) * r);
+      col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b;
+    }
+  }
+  g.deleteAttribute('uv');
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return { geometry: g };
+}
+
+const flat = (hex) => { const c = new THREE.Color(hex); return () => c; };
+const blend = (a, b, from, to) => {
+  const A = new THREE.Color(a), B = new THREE.Color(b), c = new THREE.Color();
+  return (u) => c.copy(A).lerp(B, smooth(from, to, u));
+};
+
+// Leg paths, pivot-relative. Hind legs carry the dog's backward hock.
+const FRONT_LEG = {
+  points: [[0, 0.030, 0], [0, -0.050, -0.012], [0, -0.110, -0.006], [0, -0.175, -0.002], [0, -0.222, 0.014]],
+  radii: [0.036, 0.029, 0.019, 0.015, 0.015]
+};
+const HIND_LEG = {
+  points: [[0, 0.030, 0], [0, -0.055, 0.030], [0, -0.118, -0.016], [0, -0.165, -0.030], [0, -0.222, 0.008]],
+  radii: [0.040, 0.032, 0.018, 0.015, 0.015]
+};
+
+// Entries of one leg, shifted to `at`.
+function legEntries(d, H, shape, at) {
+  const move = (p) => [p[0] + at[0], p[1] + at[1], p[2] + at[2]];
+  const out = [tube(shape.points.map(move), shape.radii, d.tube, d.legRound, blend(H.side, H.paw, 0.35, 0.7))];
+  const end = shape.points[shape.points.length - 1];
+  const paw = new THREE.SphereGeometry(1, d.sw, d.sh);
+  out.push({ geometry: paint(paw, H.paw), matrix: scaledMatrix(...move([0, -0.223, end[2] + 0.004]), 0.024, 0.017, 0.034) });
+  if (d.small && d.sw >= 10) {
+    for (const x of [-0.012, 0, 0.012]) {
+      const z = end[2] + 0.028;
+      out.push(tube([move([x, -0.222, z]), move([x, -0.228, z + 0.014]), move([x, -0.238, z + 0.019])],
+        [0.006, 0.004, 0.001], 3, 4, flat(CLAW_COLOR)));
+    }
+  }
+  return out;
+}
+
+function buildBody(tier, coat, feature) {
+  const d = DETAIL[tier];
+  const H = HOUND_COATS[coat];
+  const fur = coatColor(H, feature);
+  const e = [loft(d, fur)];
+  const ball = (x, y, z, rx, ry, rz, hex, tilt = 0, roll = 0) => e.push({
+    geometry: paint(new THREE.SphereGeometry(1, d.sw, d.sh), hex),
+    matrix: scaledMatrix(x, y, z, rx, ry, rz, tilt, 0, roll)
+  });
+
+  for (const s of [-1, 1]) {
+    for (const [x, y, z, rx, ry, rz] of THIGHS) {
+      e.push(colorGeometry(new THREE.SphereGeometry(1, d.sw, d.sh),
+        scaledMatrix(s * x, y, z, rx, ry, rz), fur));
+    }
+    // Ears: curved tapers rooted in the skull. A torn ear stops short.
+    const torn = feature === 2 && s === -1;
+    const ear = torn
+      ? [[s * 0.036, 0.425, 0.400], [s * 0.056, 0.462, 0.385], [s * 0.064, 0.478, 0.372]]
+      : [[s * 0.036, 0.425, 0.400], [s * 0.060, 0.470, 0.378], [s * 0.074, 0.494, 0.338]];
+    e.push(tube(ear, torn ? [0.026, 0.017, 0.009] : [0.026, 0.015, 0.001], d.tube, d.round, blend(H.side, DARK_COLOR, 0.2, 0.7)));
+  }
+
+  // Flank scar: raised welts lying in the hide (too thin for vertex colour).
+  if (feature === 3) {
+    for (const [dz, dt, len] of [[0, 0, 1], [-0.035, 0.22, 0.7]]) {
+      const welt = [-1, -0.5, 0, 0.5, 1].map((u) =>
+        surfaceAt(HOUND_SURFACE, 0.025 + dz + u * 0.075 * len, -1.40 - dt + u * 0.38, -0.001).p);
+      e.push(tube(welt, [0.001, 0.0048, 0.0055, 0.0045, 0.001], d.tube, 4, flat(SCAR_COLOR)));
+    }
+  }
+
+  // Lower jaw hinged inside the skull, with a dark mouth cavity above it.
+  e.push(tube([[0, 0.365, 0.385], [0, 0.331, 0.445], [0, 0.320, 0.515], [0, 0.322, 0.578]],
+    [0.030, 0.027, 0.020, 0.011], d.tube, d.round, flat(H.jaw)));
+  ball(0, 0.340, 0.495, 0.024, 0.010, 0.072, DARK_COLOR);
+  ball(0, 0.372, 0.606, 0.022, 0.017, 0.018, DARK_COLOR);
+
+  if (d.small) {
+    for (const s of [-1, 1]) {
+      // Heavy brow ridge over each eye socket.
+      ball(s * 0.037, 0.421, 0.454, 0.028, 0.013, 0.030, H.bristle, 0.25, s * -0.42);
+      ball(s * 0.045, 0.404, 0.463, 0.017, 0.013, 0.014, DARK_COLOR);
+      // Fangs, rooted in the gums.
+      const fang = (x, y0, z, len, r) => e.push(tube(
+        [[x, y0, z], [x * 1.05, y0 + len * 0.55, z + 0.004], [x * 1.05, y0 + len, z]],
+        [r, r * 0.7, 0.001], 4, 4, flat(BONE_COLOR)));
+      fang(s * 0.025, 0.355, 0.560, -0.040, 0.008);
+      fang(s * 0.027, 0.353, 0.520, -0.022, 0.006);
+      fang(s * 0.016, 0.322, 0.566, 0.028, 0.006);
+    }
+    // Bristle mane: overlapping tufts swept back along the topline.
+    const N = d.sw >= 10 ? 16 : 9;
+    for (let i = 0; i < N; i++) {
+      const z = 0.325 - i * (0.53 / (N - 1));
+      const r = ringAt(z);
+      const h = 0.024 + 0.022 * Math.exp(-(((z - 0.13) / 0.13) ** 2));
+      e.push(tube([[0, r.cy + r.ry - 0.014, z], [0, r.cy + r.ry + h * 0.55, z - h * 0.35], [0, r.cy + r.ry + h * 0.8, z - h]],
+        [0.013, 0.007, 0.001], 4, 4, flat(H.bristle)));
+    }
+  }
+
+  // Drooping whip tail, rooted inside the rump.
+  e.push(tube([[0, 0.285, -0.255], [0, 0.285, -0.340], [0, 0.225, -0.425], [0, 0.145, -0.480], [0, 0.120, -0.560]],
+    [0.034, 0.026, 0.018, 0.011, 0.002], d.tube + 2, d.round, blend(H.side, H.bristle, 0.5, 1)));
+
+  // Ultra tier: legs baked into the body, no pivots.
+  if (tier === 4) {
+    for (const x of [-LEG_X, LEG_X]) {
+      e.push(...legEntries(d, H, FRONT_LEG, [x, LEG_TOP_Y, LEG_Z_FRONT]));
+      e.push(...legEntries(d, H, HIND_LEG, [x, LEG_TOP_Y, LEG_Z_BACK]));
+    }
+  }
+  return mergeColoredGeometries(e);
+}
+
+function buildEyes(d) {
+  return mergeGeometries([-1, 1].map((s) => ({
+    geometry: new THREE.SphereGeometry(1, d.sw >= 10 ? 7 : 5, 4),
+    matrix: partMatrix(s * 0.050, 0.404, 0.472, 0, 0, s * -0.4)
+      .multiply(new THREE.Matrix4().makeScale(0.012, 0.0085, 0.010))
+  })));
+}
+
+function buildHound(tier, seed, teamColor) {
+  const d = DETAIL[tier];
+  const look = rollHoundLook(seed);
+  const H = HOUND_COATS[look.coat];
+  const group = new THREE.Group();
+  const mat = cachedMaterial('hound.vcMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
+
+  const bodyGeo = cachedGeometry(`hound.v4.body.${tier}.${look.coat}.${look.feature}`,
+    () => buildBody(tier, look.coat, look.feature));
+  group.add(new THREE.Mesh(bodyGeo, mat));
+
+  if (d.eyes) {
+    // Eyes: unlit so they read as a faint glow even in the darkest biome.
+    const eyeMat = cachedMaterial(`hound.eyeMat.${look.eye}`, () =>
+      new THREE.MeshBasicMaterial({ color: HOUND_EYES[look.eye] }));
+    group.add(new THREE.Mesh(cachedGeometry(`hound.v4.eyes.${tier}`, () => buildEyes(d)), eyeMat));
+  }
+
+  if (tier < 4) {
+    const legGeo = (name, shape) => cachedGeometry(`hound.v4.leg.${tier}.${look.coat}.${name}`,
+      () => mergeColoredGeometries(legEntries(d, H, shape, [0, 0, 0])));
+    const front = legGeo('f', FRONT_LEG);
+    const hind = legGeo('b', HIND_LEG);
+    const horseLegs = {};
+    for (const lx of [-LEG_X, LEG_X]) {
+      for (const lz of [LEG_Z_BACK, LEG_Z_FRONT]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(lx, LEG_TOP_Y, lz);
+        pivot.add(new THREE.Mesh(lz > 0 ? front : hind, mat));
+        group.add(pivot);
+        horseLegs[(lz > 0 ? 'f' : 'b') + (lx < 0 ? 'l' : 'r')] = pivot;
+      }
+    }
+    group.userData.horseLegs = horseLegs;
+  }
+
+  addHoundKit(group, tier, seed, teamColor);
   group.scale.setScalar(MOUNT_SCALE);
   group.userData.riderMountHeight = RIDER_MOUNT_HEIGHT;
-
   return group;
+}
+
+export function createHoundBase(seed, teamColor) {
+  return buildHound(1, seed, teamColor);
+}
+
+export function createMediumHoundBase(seed, teamColor) {
+  return buildHound(2, seed, teamColor);
+}
+
+export function createSimpleHoundBase(seed, teamColor) {
+  return buildHound(3, seed, teamColor);
+}
+
+export function createUltraSimpleHoundBase(seed, teamColor) {
+  return buildHound(4, seed, teamColor);
 }

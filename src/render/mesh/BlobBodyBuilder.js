@@ -30,7 +30,8 @@ import {
   humanTorsoProfile,
   rollHumanLook,
   templateMaterial,
-  addHumanOutfit
+  addHumanOutfit,
+  facialHairGeometry
 } from './HumanLook.js';
 
 // Head centre. HelmetFactory.HEAD_Y MUST match this value (1.02).
@@ -104,6 +105,15 @@ export function createBlobBody(color, helmetType, seed) {
   const hairMesh = new THREE.Mesh(hairGeo, hairMat);
   hairMesh.position.y = BLOB_HEAD_Y;
   group.add(hairMesh);
+
+  // Facial hair: same material as the hair, so it tints with it.
+  const faceGeo = facialHairGeometry(look.facialHair);
+  if (faceGeo) {
+    const faceMesh = new THREE.Mesh(faceGeo, hairMat);
+    faceMesh.position.y = BLOB_HEAD_Y;
+    faceMesh.userData.noShadow = true;
+    group.add(faceMesh);
+  }
 
   // Legs are trousers (same colour as the band below the belt).
   const legMat = templateMaterial(look.pants);

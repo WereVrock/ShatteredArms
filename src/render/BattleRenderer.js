@@ -20,8 +20,11 @@ import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { WeatherParticles } from './WeatherParticles.js';
+import { ContactShadowView } from './ContactShadowView.js';
 import { BiomeVisuals } from '../config/BiomeVisuals.js';
 import { PerfProbe } from './PerfProbe.js';
+import { GroundFxView } from './GroundFxView.js';
+import { DeathEffects } from './DeathEffects.js';
 
 // Owns SoldierViews, active projectiles, short-lived effect views, and
 // per-unit range circles, drives per-frame sync from sim state, and
@@ -86,10 +89,13 @@ export class BattleRenderer {
       SettingsStore.get().instancedRendering !== false
     );
     this._selectedUnitsProvider = null;
+    this._deathEffects = new DeathEffects(sceneSetup.scene, this._instancer);
 
     // Ambient particle layer. Kind is set per biome in _syncWeather();
     // null means no particles (most biomes have none).
     this._weather = new WeatherParticles(sceneSetup.scene);
+    this._groundFx = new GroundFxView(sceneSetup.scene);
+    this._contactShadows = new ContactShadowView(sceneSetup.scene);
     this._currentBiomeId = undefined;
     this._particleBounds = 120;
 
@@ -166,8 +172,10 @@ setPlayerTeamId(teamId) {
     this._updateAnimationRate();
     const cameraPos = this.sceneSetup.camera.position;
     for (const view of this.views.values()) {
+      this._deathEffects.check(view);
       view.sync(cameraPos, unitsById, deltaSeconds);
     }
+    this._deathEffects.update(deltaSeconds, cameraPos);
     // Rebuild LOD models nearest-first within a time budget (see SoldierView).
     processLodQueue(cameraPos, unitsById, 6);
 
@@ -177,11 +185,11 @@ setPlayerTeamId(teamId) {
     const settings = SettingsStore.get();
     const wantInstancing = settings.instancedRendering !== false;
     if (wantInstancing !== this._instancer.enabled) {
-      this._instancer.setEnabled(wantInstancing, this.views.values());
+      this._instancer.setEnabled(wantInstancing, this._drawables());
     }
     const shadowRange = parseFloat(settings.soldierShadowRange);
     this._instancer.update(
-      this.views.values(),
+      this._drawables(),
       this.sceneSetup.camera,
       this.sceneSetup.cameraTarget,
       shadowRange > 0 ? Math.min(shadowRange, SHADOW_CASTER_RANGE) : SHADOW_CASTER_RANGE
@@ -221,6 +229,7 @@ setPlayerTeamId(teamId) {
 
     this._syncRangeCircles(unitsById);
     this._syncSelectionRings(allSoldiers, unitsById);
+    this._syncCommandGestures(unitsById);
     this.unitOverlayView.update(unitsById, deltaSeconds, this.sceneSetup.camera);
     this.debugPathLine.sync();
     this.corridorDebugView.update(deltaSeconds);
@@ -234,7 +243,18 @@ setPlayerTeamId(teamId) {
     this.chargobAreaDebugView.setUnits(this.formationSlotDebugView.getUnits());
     this.chargobAreaDebugView.sync();
 
+    this._groundFx.update(
+      ActiveTerrain.get(), allSoldiers, this.sceneSetup.cameraTarget, deltaSeconds);
+    this._contactShadows.update(
+      ActiveTerrain.get(), allSoldiers, this.sceneSetup.cameraTarget,
+      (x, z) => ActiveTerrain.heightAt(x, z));
     this._syncWeather(deltaSeconds);
+  }
+
+  // Everything the instancer draws: soldier views plus death props.
+  *_drawables() {
+    yield* this.views.values();
+    yield* this._deathEffects.props;
   }
 
   // Keeps the ambient particle kind in sync with the active terrain's
@@ -264,7 +284,8 @@ setPlayerTeamId(teamId) {
       this._weather.setKind(kind, this._particleBounds);
     }
 
-    this._weather.update(deltaSeconds, this.sceneSetup.cameraTarget);
+    this._weather.update(deltaSeconds, this.sceneSetup.cameraTarget,
+      (x, z) => ActiveTerrain.heightAt(x, z));
   }
 
   // Populates the instanced selection-ring mesh from every alive soldier
@@ -275,6 +296,25 @@ setPlayerTeamId(teamId) {
   // selection exceeds the current capacity, so a battle where the player
   // never selects more than a few dozen soldiers allocates the initial
   // capacity once and never touches it again.
+  // When a unit gets a new order, its highest-ranking living officer raises his
+  // sword and points it the way.
+  _syncCommandGestures(unitsById) {
+    const seen = this._orderSerials || (this._orderSerials = new Map());
+    for (const unit of unitsById.values()) {
+      const serial = unit.orderSerial || 0;
+      const before = seen.get(unit.id);
+      seen.set(unit.id, serial);
+      if (before === undefined || before === serial || !unit.officers) continue;
+      let best = null;
+      for (const s of unit.officers) {
+        if (s.isRiderlessMount || !s.isAlive() || s.state === 'extracted') continue;
+        if (!best || (s.officer.rank === 'captain' && best.officer.rank !== 'captain')) best = s;
+      }
+      const view = best && this.views.get(best.id);
+      if (view) view.triggerCommandGesture();
+    }
+  }
+
   _syncSelectionRings(allSoldiers, unitsById) {
     // Early-exit when nothing is selected. Walks unitsById (cheap, tens
     // of entries) instead of allSoldiers (thousands) when the selection

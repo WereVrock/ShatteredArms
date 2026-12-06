@@ -22,11 +22,6 @@ const ROLL_START = 0.28;
 const ROLL_END = 0.80;
 const BOUNCE_START = 0.80;
 
-const BUCKLE_DROP = 0.22;
-const SIDE_LEAN = 0.16;
-const SIDE_SHIFT = 0.15;
-const DIAGONAL_LIFT = 0.08;
-const BOUNCE_HEIGHT = 0.05;
 
 const LEG_FOLD_SCALE = 0.40;
 const LEG_FOLD_RAD = 1.0;
@@ -40,6 +35,17 @@ const PRONE_FOLD_RAD = 1.35;
 const PRONE_BOUNCE = 0.04;
 
 const LEG_KEYS = ['fl', 'fr', 'bl', 'br'];
+
+// Side-fall shapes. centerY: height of the barrel centre while standing (the
+// roll pivots about it). sideLift: height of that centre once lying on the
+// flank. The same fall is used for every quadruped (sideFallPose).
+export const SIDE_FALL = {
+  chargob:       { centerY: BODY_CENTER_Y, sideLift: 0.36, buckle: 0.22, lean: 0.16, shift: 0.15, diagonal: 0.08, bounce: 0.05, duration: CHARGOB_DEATH_DURATION },
+  horse:         { centerY: 0.56, sideLift: 0.22, buckle: 0.20, lean: 0.16, shift: 0.15, diagonal: 0.06, bounce: 0.05, duration: 1.0 },
+  skeletonHorse: { centerY: 0.56, sideLift: 0.17, buckle: 0.20, lean: 0.16, shift: 0.15, diagonal: 0.06, bounce: 0.04, duration: 1.0 },
+  beast:         { centerY: 0.55, sideLift: 0.30, buckle: 0.18, lean: 0.15, shift: 0.14, diagonal: 0.07, bounce: 0.05, duration: 1.1 },
+  hound:         { centerY: 0.38, sideLift: 0.13, buckle: 0.12, lean: 0.18, shift: 0.10, diagonal: 0.04, bounce: 0.04, duration: 0.7 }
+};
 
 const _pose = { rotZ: 0, offX: 0, offY: 0 };
 
@@ -62,51 +68,50 @@ export function chargobDeathStyle(seed) {
   return (((seed >>> 4) & 255) / 255) < PRONE_CHANCE;
 }
 
-// Returns the shared { rotZ, offX, offY } object for death progress `u`.
+// Flank fall: buckle -> roll about the barrel centre -> thud. Returns the
+// shared { rotZ, offX, offY } object for death progress `u`.
 // side: +1 falls onto the local -x flank, -1 onto the +x flank.
-export function chargobDeathPose(u, side, sideLift, seed) {
-  const out = _pose;
-  if (typeof seed !== 'number') seed = 0;
+export function sideFallPose(u, side, shape) {
   const k = smooth(0, BUCKLE_END, u);
-  const prone = chargobDeathStyle(seed);
-
-  let tilt;
-  let cy;
-  let cx;
-
-  if (prone) {
-    tilt = side * PRONE_LEAN * k;
-    cy = BODY_CENTER_Y - PRONE_DROP * k;
-    if (u > BOUNCE_START) {
-      const b = (u - BOUNCE_START) / (1 - BOUNCE_START);
-      cy += PRONE_BOUNCE * Math.sin(Math.PI * b) * (1 - b);
-    }
-    cx = 0;
-  } else {
-    const roll = rollOf(u);
-    tilt = side * (HALF_PI * roll + SIDE_LEAN * k * (1 - roll));
-    cy = (BODY_CENTER_Y - BUCKLE_DROP * k) * (1 - roll) + sideLift * roll;
-    cy += DIAGONAL_LIFT * Math.sin(2 * Math.abs(tilt));
-    if (u > BOUNCE_START) {
-      const b = (u - BOUNCE_START) / (1 - BOUNCE_START);
-      cy += BOUNCE_HEIGHT * Math.sin(Math.PI * b) * (1 - b);
-    }
-    cx = -side * SIDE_SHIFT * smooth(ROLL_START - 0.1, ROLL_END, u);
+  const roll = rollOf(u);
+  const tilt = side * (HALF_PI * roll + shape.lean * k * (1 - roll));
+  let cy = (shape.centerY - shape.buckle * k) * (1 - roll) + shape.sideLift * roll;
+  cy += shape.diagonal * Math.sin(2 * Math.abs(tilt));
+  if (u > BOUNCE_START) {
+    const b = (u - BOUNCE_START) / (1 - BOUNCE_START);
+    cy += shape.bounce * Math.sin(Math.PI * b) * (1 - b);
   }
-
-  out.rotZ = tilt;
-  out.offX = cx + BODY_CENTER_Y * Math.sin(tilt);
-  out.offY = cy - BODY_CENTER_Y * Math.cos(tilt);
-  return out;
+  const cx = -side * shape.shift * smooth(ROLL_START - 0.1, ROLL_END, u);
+  return placeAboutCenter(tilt, cx, cy, shape.centerY);
 }
 
-// Folds the four leg pivots ({ fl, fr, bl, br }) for progress `u`.
-export function applyChargobDeathLegs(legs, u, side, seed) {
-  if (!legs) return;
+function placeAboutCenter(tilt, cx, cy, centerY) {
+  _pose.rotZ = tilt;
+  _pose.offX = cx + centerY * Math.sin(tilt);
+  _pose.offY = cy - centerY * Math.cos(tilt);
+  return _pose;
+}
+
+// Chargob: either a belly collapse or the flank fall.
+export function chargobDeathPose(u, side, seed) {
   if (typeof seed !== 'number') seed = 0;
+  if (!chargobDeathStyle(seed)) return sideFallPose(u, side, SIDE_FALL.chargob);
+
   const k = smooth(0, BUCKLE_END, u);
-  const prone = chargobDeathStyle(seed);
-  const roll = prone ? 0 : rollOf(u);
+  const tilt = side * PRONE_LEAN * k;
+  let cy = BODY_CENTER_Y - PRONE_DROP * k;
+  if (u > BOUNCE_START) {
+    const b = (u - BOUNCE_START) / (1 - BOUNCE_START);
+    cy += PRONE_BOUNCE * Math.sin(Math.PI * b) * (1 - b);
+  }
+  return placeAboutCenter(tilt, 0, cy, BODY_CENTER_Y);
+}
+
+// Folds the four leg pivots ({ fl, fr, bl, br }) for a flank fall.
+export function applySideFallLegs(legs, u, side, seed) {
+  if (!legs) return;
+  const k = smooth(0, BUCKLE_END, u);
+  const roll = rollOf(u);
   const lowerEnd = side > 0 ? 'l' : 'r';
 
   for (let i = 0; i < LEG_KEYS.length; i++) {
@@ -115,17 +120,7 @@ export function applyChargobDeathLegs(legs, u, side, seed) {
     if (!pivot) continue;
 
     const r = ((seed >>> (i * 8)) & 255) / 255;
-    const front = key[0] === 'f';
-    const dir = front ? 1 : -1;
-
-    if (prone) {
-      const f = k * (0.9 + 0.2 * r);
-      pivot.scale.y = 1 - PRONE_FOLD_SCALE * f;
-      pivot.rotation.x = dir * PRONE_FOLD_RAD * f;
-      pivot.rotation.z = 0;
-      continue;
-    }
-
+    const dir = key[0] === 'f' ? 1 : -1;
     const f = k * (0.75 + 0.5 * r);
     const upper = key[1] !== lowerEnd;
 
@@ -134,6 +129,26 @@ export function applyChargobDeathLegs(legs, u, side, seed) {
     pivot.rotation.z = upper
       ? -side * UPPER_DROOP_RAD * roll * (0.8 + 0.4 * r)
       : 0;
+  }
+}
+
+export function applyChargobDeathLegs(legs, u, side, seed) {
+  if (!legs) return;
+  if (typeof seed !== 'number') seed = 0;
+  if (!chargobDeathStyle(seed)) {
+    applySideFallLegs(legs, u, side, seed);
+    return;
+  }
+  const k = smooth(0, BUCKLE_END, u);
+  for (let i = 0; i < LEG_KEYS.length; i++) {
+    const key = LEG_KEYS[i];
+    const pivot = legs[key];
+    if (!pivot) continue;
+    const r = ((seed >>> (i * 8)) & 255) / 255;
+    const f = k * (0.9 + 0.2 * r);
+    pivot.scale.y = 1 - PRONE_FOLD_SCALE * f;
+    pivot.rotation.x = (key[0] === 'f' ? 1 : -1) * PRONE_FOLD_RAD * f;
+    pivot.rotation.z = 0;
   }
 }
 

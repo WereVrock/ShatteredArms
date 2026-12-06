@@ -63,6 +63,8 @@ function shouldBeFull(unit) {
   if (!unit.hasActiveOrder) return true;
   const d = unit._marchDestination;
   if (!d) return true;
+  // Rear ranks still behind a bridge or gap: stay narrow until they are through.
+  if (unit.cutOff) return false;
   const a = unit.formationMarchOrigin;
   const dx = d.x - a.x;
   const dz = d.z - a.z;

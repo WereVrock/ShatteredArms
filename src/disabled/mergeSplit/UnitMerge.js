@@ -1,6 +1,7 @@
 // ===== UnitMerge.js =====
-// Pure data rules for merging roster entries (player roster and AI roster)
-// and for reinforcing merged units. No UI, no sim.
+// DISABLED: nothing in the game imports this file (see README.md).
+// Pure data rules for merging roster entries (player roster and AI roster).
+// Reinforce rules now live in campaign/UnitSize.js.
 //
 // Merge rules:
 //   - Same typeId and same isUndead flag. The champion retinue never merges.
@@ -10,14 +11,10 @@
 //     level is re-derived from that number. Entries that carry no
 //     progression fields (AI roster entries) are merged without XP.
 //   - A merged unit is fielded if either source unit was fielded.
-//
-// Reinforce rules:
-//   - A reinforce costs ONE unmerged unit's full price and restores at most
-//     one unmerged unit's worth of soldiers, never beyond maxCount.
 
-import { CampaignConfig } from './CampaignConfig.js';
-import { UNIT_LEVEL_THRESHOLDS, unitLevelForXp } from './UnitXp.js';
-import { HoundRoster } from './HoundRoster.js';
+import { UNIT_LEVEL_THRESHOLDS, unitLevelForXp } from '../../campaign/UnitXp.js';
+import { HoundRoster } from '../../campaign/HoundRoster.js';
+import { mergedHoundCounts } from './mergedHoundCounts.js';
 
 function hasProgress(entry) {
   return entry.xp !== undefined || entry.level !== undefined;
@@ -61,7 +58,7 @@ export function mergeInto(target, source) {
   const progress = hasProgress(target) || hasProgress(source);
   const xp = progress ? mergedXp(target, source) : null;
 
-  if (HoundRoster.hasHounds(target)) target.houndCounts = HoundRoster.merged(target, source);
+  if (HoundRoster.hasHounds(target)) target.houndCounts = mergedHoundCounts(target, source);
   target.aliveCount += source.aliveCount;
   target.maxCount += source.maxCount;
 
@@ -89,21 +86,4 @@ export function mergeInRoster(roster, targetId, sourceId) {
 }
 
 // Soldier count of one unmerged unit of this entry's type.
-export function unmergedSize(entry) {
-  const base = CampaignConfig.defaultSizes[entry.typeId];
-  if (typeof base === 'number' && base > 0) return Math.min(base, entry.maxCount);
-  return entry.maxCount;
-}
-
-// How many soldiers one reinforce would restore.
-export function reinforceAmount(entry) {
-  const missing = Math.max(0, entry.maxCount - entry.aliveCount);
-  return Math.min(missing, unmergedSize(entry));
-}
-
-// Applies one reinforce to the entry. Returns the number of soldiers added.
-export function reinforce(entry) {
-  const amount = reinforceAmount(entry);
-  entry.aliveCount += amount;
-  return amount;
-}
+export { baseSizeOf as unmergedSize } from '../../campaign/UnitSize.js';

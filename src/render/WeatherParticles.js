@@ -11,8 +11,8 @@
 import * as THREE from 'three';
 
 const KIND_CFG = {
-  sand:         { count: 500, color: 0xd0b878, size: 6,  alpha: 0.55, spawnYMax: 22 },
-  snow:         { count: 400, color: 0xffffff, size: 5,  alpha: 0.85, spawnYMax: 28 },
+  sand:         { count: 420, color: 0xd0b878, size: 3,  alpha: 0.38, spawnYMax: 14 },
+  snow:         { count: 400, color: 0xffffff, size: 4,  alpha: 0.75, spawnYMax: 28 },
   mist:         { count: 120, color: 0x9aacb0, size: 30, alpha: 0.08, spawnYMax: 4 },
   'marsh-bugs': { count: 80,  color: 0x4a5a2a, size: 4,  alpha: 0.75, spawnYMax: 4 },
   // Volcanic ash. Warm reddish-brown so it catches the biome's red
@@ -22,10 +22,30 @@ const KIND_CFG = {
   ash:          { count: 400, color: 0x5a3020, size: 5,  alpha: 0.60, spawnYMax: 25 }
 };
 
+const MIST_LIFT = 1.2;
+
 // 'Light' quality: fewer, smaller particles. Fill cost scales with
 // count * size^2, so this is roughly a 5x cut while the weather still reads.
 const LOW_COUNT_SCALE = 0.4;
 const LOW_SIZE_SCALE = 0.7;
+
+// Round, soft-edged sprite; without it every particle is a hard square.
+let dotTexture = null;
+function softDot() {
+  if (dotTexture) return dotTexture;
+  const N = 16;
+  const data = new Uint8Array(N * N * 4).fill(255);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x + 0.5 - N / 2, y + 0.5 - N / 2) / (N / 2);
+      data[(y * N + x) * 4 + 3] = Math.max(0, Math.min(1, (1 - d) * 2.2)) * 255;
+    }
+  }
+  dotTexture = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  dotTexture.magFilter = dotTexture.minFilter = THREE.LinearFilter;
+  dotTexture.needsUpdate = true;
+  return dotTexture;
+}
 
 export class WeatherParticles {
   constructor(scene) {
@@ -72,12 +92,17 @@ export class WeatherParticles {
       }
       : base;
     const positions = new Float32Array(cfg.count * 3);
+    // Height above the ground under each particle. The buffer's y is
+    // rebuilt from it every update, so the cloud follows hills instead of
+    // sinking into them (world y 0 is below the terrain on high maps).
+    const rel = new Float32Array(cfg.count);
     const velocities = new Float32Array(cfg.count * 3);
     const b = this._bounds;
 
     for (let i = 0; i < cfg.count; i++) {
       positions[i * 3]     = (Math.random() - 0.5) * b * 2;
-      positions[i * 3 + 1] = Math.random() * cfg.spawnYMax;
+      rel[i] = Math.random() * cfg.spawnYMax;
+      positions[i * 3 + 1] = rel[i];
       positions[i * 3 + 2] = (Math.random() - 0.5) * b * 2;
 
       if (kind === 'sand') {
@@ -114,6 +139,7 @@ export class WeatherParticles {
       transparent: true,
       opacity: cfg.alpha,
       depthWrite: false,
+      map: softDot(),
       sizeAttenuation: false   // pixels, not world units
     });
 
@@ -125,11 +151,12 @@ export class WeatherParticles {
     this._points = points;
     this._positions = positions;
     this._velocities = velocities;
+    this._rel = rel;
     this._count = cfg.count;
     this._spawnYMax = cfg.spawnYMax;
   }
 
-  update(deltaSeconds, cameraTarget) {
+  update(deltaSeconds, cameraTarget, heightAt) {
     if (!this._points || !(deltaSeconds > 0)) return;
 
     const pos = this._positions;
@@ -139,6 +166,10 @@ export class WeatherParticles {
     const cz = cameraTarget.z;
     const yMax = this._spawnYMax;
     const kind = this._kind;
+    const rel = this._rel;
+    // Mist is a big screen-space sprite: kept off the ground so the depth
+    // test does not slice it along the terrain line.
+    const lift = kind === 'mist' ? MIST_LIFT : 0;
 
     for (let i = 0; i < this._count; i++) {
       const ix = i * 3;
@@ -146,7 +177,7 @@ export class WeatherParticles {
       const iz = ix + 2;
 
       pos[ix] += vel[ix] * deltaSeconds;
-      pos[iy] += vel[iy] * deltaSeconds;
+      rel[i] += vel[iy] * deltaSeconds;
       pos[iz] += vel[iz] * deltaSeconds;
 
       if (pos[ix] - cx > b) pos[ix] -= b * 2;
@@ -155,11 +186,13 @@ export class WeatherParticles {
       else if (pos[iz] - cz < -b) pos[iz] += b * 2;
 
       if (kind === 'snow' || kind === 'sand' || kind === 'ash') {
-        if (pos[iy] < 0) pos[iy] = yMax;
+        if (rel[i] < 0) rel[i] = yMax;
       } else {
-        if (pos[iy] < 0) pos[iy] = yMax;
-        else if (pos[iy] > yMax) pos[iy] = 0;
+        if (rel[i] < 0) rel[i] = yMax;
+        else if (rel[i] > yMax) rel[i] = 0;
       }
+      const ground = heightAt ? heightAt(pos[ix], pos[iz]) : 0;
+      pos[iy] = ground + lift + rel[i];
     }
 
     this._points.geometry.attributes.position.needsUpdate = true;
@@ -174,6 +207,7 @@ export class WeatherParticles {
     }
     this._positions = null;
     this._velocities = null;
+    this._rel = null;
     this._count = 0;
   }
 

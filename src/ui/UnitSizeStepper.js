@@ -68,7 +68,7 @@ export function createSizeStepper({ count, state, onStep }) {
   wrap.appendChild(countEl);
 
   wrap.appendChild(makeButton(
-    '+', `+${state.base} soldiers`, false, () => onStep(1)
+    '+', `+${state.base} soldiers`, !state.canIncrease, () => onStep(1)
   ));
 
   return wrap;

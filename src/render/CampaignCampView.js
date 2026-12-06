@@ -28,6 +28,7 @@
 import * as THREE from 'three';
 import { buildCamp } from './camp/CampProps.js';
 import { CampCameraRig } from './camp/CampCameraRig.js';
+import { watchContextLoss } from './ContextRecovery.js';
 
 const FRAME_MS = 1000 / 30;
 const PIXEL_RATIO_CAP = 1.25;
@@ -76,6 +77,12 @@ export class CampaignCampView {
       alpha: false
     });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP));
+    this._unwatchContext = watchContextLoss(this._canvas, {
+      onRestored: () => {
+        this._stillDirty = true;
+        this._applyMode();
+      }
+    });
 
     this._scene = new THREE.Scene();
     this._camera = new THREE.PerspectiveCamera(44, 1, 0.2, 1200);
@@ -182,6 +189,7 @@ export class CampaignCampView {
       this._build.dispose();
       this._build = null;
     }
+    this._unwatchContext();
     this._renderer.dispose();
     this.detach();
     console.info('[camp] CampaignCampView disposed');

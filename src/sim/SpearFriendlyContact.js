@@ -27,14 +27,15 @@ export class SpearFriendlyContact {
     const halfArc =
       (cfg.frontContactHalfArcDeg ?? DEFAULT_FRONT_CONTACT_HALF_ARC_DEG) * DEG_TO_RAD;
 
+    // Distance first: most candidates are out of reach, and this runs for
+    // every spearman every tick.
     for (const other of nearby) {
-      if (!this._isFriendlyCandidate(soldier, other)) continue;
-      if (this._levelsPast(soldier, other)) continue;
-
       const dx = other.pos.x - soldier.pos.x;
       const dz = other.pos.z - soldier.pos.z;
       const dSq = dx * dx + dz * dz;
       if (dSq > reachSq) continue;
+      if (!this._isFriendlyCandidate(soldier, other)) continue;
+      if (this._levelsPast(soldier, other)) continue;
 
       // Co-located friendly: the shaft is certainly touching it.
       if (dSq < 0.0001) return true;
@@ -64,12 +65,11 @@ export class SpearFriendlyContact {
     }
 
     for (const other of nearby) {
-      if (!this._isFriendlyCandidate(soldier, other)) continue;
-
       const dx = other.pos.x - soldier.pos.x;
       const dz = other.pos.z - soldier.pos.z;
       const dSq = dx * dx + dz * dz;
       if (dSq > reachSq) continue;
+      if (!this._isFriendlyCandidate(soldier, other)) continue;
 
       if (dSq < 0.0001) return true;
 

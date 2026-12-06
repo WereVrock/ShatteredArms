@@ -4,8 +4,8 @@
 // belt, and the same per-soldier outfit (see HumanLook.js). Everything is a
 // flat colour.
 //
-// Differences from the detailed tier: no hair, a 10-segment torso and an
-// 8x6 head, and single-piece legs (no knee pivot). The outfit geometries are
+// Differences from the detailed tier: no head hair (beards stay, mustache and
+// goatee do not), a 10-segment torso and an 8x6 head, and single-piece legs (no knee pivot). The outfit geometries are
 // the SAME cached geometries the detailed tier uses, so tiers 1 and 2 share
 // instanced buckets and a soldier does not change colours when the LOD tier
 // changes (same seed => same look).
@@ -16,7 +16,8 @@ import {
   humanTorsoProfile,
   rollHumanLook,
   templateMaterial,
-  addHumanOutfit
+  addHumanOutfit,
+  facialHairGeometry
 } from './HumanLook.js';
 
 const HEAD_Y = 1.02;
@@ -68,6 +69,16 @@ export function createMediumHumanBody(color, helmetType, seed) {
   head.position.y = HEAD_Y;
   group.add(head);
 
+  // Beards only: mustache and goatee are too small to read at this distance.
+  let hairMat = null;
+  if (look.facialHair === 'shortBeard' || look.facialHair === 'fullBeard') {
+    hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
+    const beard = new THREE.Mesh(facialHairGeometry(look.facialHair), hairMat);
+    beard.position.y = HEAD_Y;
+    beard.userData.noShadow = true;
+    group.add(beard);
+  }
+
   // Legs: trousers.
   const legMat = templateMaterial(look.pants);
   addLegs(group, legMat);
@@ -80,6 +91,7 @@ export function createMediumHumanBody(color, helmetType, seed) {
 
   group.userData.baseMaterial = torsoMat;
   group.userData.skinMaterial = skinMat;
+  if (hairMat) group.userData.hairMaterial = hairMat;
   group.userData.legMaterial = legMat;
   return group;
 }

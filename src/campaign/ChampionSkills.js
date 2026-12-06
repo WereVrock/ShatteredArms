@@ -82,8 +82,8 @@ export function championXpProgress(level, xp) {
 // New this revision:
 //   blastOnHitBelowHpThreshold + blastMassMult + blastCooldownSeconds
 //     Blood Fury. When the champion takes a melee hit while below the
-//     threshold HP fraction, blasts the attacker with blastMassMult ×
-//     the champion's own mass. Uses the charge formula (bonus damage,
+//     threshold HP fraction, blasts every enemy around him with
+//     blastMassMult × the champion's own mass. Uses the charge formula (bonus damage,
 //     knockback, throw, knockdown). Cooldown-limited.
 //   healOnGuardDeath
 //     Blood Debt. When any blood guard of the champion's unit dies, the
@@ -133,16 +133,18 @@ export const SKILL_TREES = [
           {
             id: 'crimson_fury',
             name: 'Crimson Fury',
-            description: '+25% attack speed.',
-            effect: { attackSpeedMult: 1.25 },
+            description: '+35% attack speed.',
+            effect: { attackSpeedMult: 1.35 },
           },
           {
             id: 'unbroken',
             name: 'Unbroken',
             description:
-              'Regenerate 1 HP per tick while idle, and +30% damage while '
-              + 'below 30% HP.',
-            effect: { idleRegen: 1.0, lowHpThreshold: 0.30, lowHpDamageMult: 1.30 },
+              'Regenerate 5 HP per second while the whole unit stands idle and '
+              + 'out of combat, and +30% damage while below 30% HP.',
+            effect: {
+              idleRegenPerSecond: 5, lowHpThreshold: 0.30, lowHpDamageMult: 1.30,
+            },
           },
         ],
       },
@@ -161,9 +163,9 @@ export const SKILL_TREES = [
             id: 'vengeful',
             name: 'Vengeful',
             description:
-              '+6 max HP per champion level, and 4 damage back to any ' +
+              '+6 max HP per champion level, and 2 damage back to any ' +
               'attacker who strikes the champion in melee.',
-            effect: { maxHpPerLevel: 6, retaliationDamage: 4 },
+            effect: { maxHpPerLevel: 6, retaliationDamage: 2 },
           },
         ],
       },
@@ -187,8 +189,8 @@ export const SKILL_TREES = [
           {
             id: 'tempered_steel',
             name: 'Tempered Steel',
-            description: 'Blood guards deal +15% damage.',
-            effect: { bodyguardDamageMult: 1.15 },
+            description: 'Blood guards deal +25% damage.',
+            effect: { bodyguardDamageMult: 1.25 },
           },
         ],
       },
@@ -198,16 +200,16 @@ export const SKILL_TREES = [
           {
             id: 'shieldwall',
             name: 'Shieldwall',
-            description: 'Blood guards gain +50% shield HP.',
-            effect: { bodyguardShieldHpMult: 1.50 },
+            description: 'Blood guards gain +100% shield HP.',
+            effect: { bodyguardShieldHpMult: 2.0 },
           },
           {
-            id: 'devoted',
-            name: 'Devoted',
+            id: 'swollen_ranks',
+            name: 'Swollen Ranks',
             description:
-              'Blood guards gain +25 max morale and cannot rout while the '
-              + 'champion still fights.',
-            effect: { bodyguardMoraleBonus: 25, bodyguardCannotRout: true },
+              'Two more blood guards join the retinue. Fallen ones are '
+              + 'replaced by reinforcing the unit.',
+            effect: { bodyguardExtraCount: 2 },
           },
         ],
       },
@@ -226,7 +228,7 @@ export const SKILL_TREES = [
             id: 'shoulder_to_shoulder',
             name: 'Shoulder to Shoulder',
             description:
-              'Blood guards gain +5% damage and +5% to-hit per other living '
+              'Blood guards gain +4% damage and +4% to-hit per other living '
               + 'blood guard in the unit.',
             effect: { shoulderToShoulder: true },
           },
@@ -259,8 +261,9 @@ export const SKILL_TREES = [
             id: 'blood_fury',
             name: 'Blood Fury',
             description:
-              'When struck in melee below 50% HP, the champion blasts the '
-              + 'attacker back with twice his own mass. 60-second cooldown.',
+              'When struck in melee below 50% HP, the champion blasts back '
+              + 'every enemy around him with twice his own mass. 60-second '
+              + 'cooldown.',
             effect: {
               blastOnHitBelowHpThreshold: 0.50,
               blastMassMult: 2.0,
@@ -281,8 +284,8 @@ export const SKILL_TREES = [
             id: 'orphaned_mount',
             name: 'Orphaned Mount',
             description:
-              'When a blood guard dies, his beast may survive as a riderless '
-              + 'mount — worse fighter, still charge-capable.',
+              'When a blood guard dies, there is a 50% chance his beast fights '
+              + 'on riderless, without shield, guard bonuses or a charge.',
             effect: { orphanedMountChance: 0.50 },
           },
         ],
@@ -299,8 +302,8 @@ export const SKILL_TREES = [
               + 'retinue\'s kills raise one at 5%, or 50% when marked. A '
               + 'thrall keeps its original race (an undead falls as undead, '
               + 'a living soldier rises as living), fights with half its '
-              + 'stats, never routs, and hunts the champion\'s nearest '
-              + 'enemy.',
+              + 'stats, never routs, hunts the champion\'s nearest enemy, '
+              + 'and crumbles after 60 seconds.',
             effect: {
               // Killer = the champion himself.
               bloodThrallChampionBaseChance: 0.20,

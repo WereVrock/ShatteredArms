@@ -16,6 +16,8 @@
 import { FormationFactory } from '../sim/FormationFactory.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { CampaignConfig } from '../campaign/CampaignConfig.js';
+import { upgradeLevel } from '../campaign/UnitSize.js';
+import { Officers } from '../sim/Officers.js';
 
 const DEFAULT_RANK_CLEARANCE = 0.5;
 const DEFAULT_UNIT_CLEARANCE = 1.0;
@@ -49,10 +51,18 @@ function footprintOf(entry) {
   const typeDef = UnitTypes[entry.typeId];
   if (!typeDef) return { width: 0, depth: 0 };
   const spacing = CampaignConfig.formationSpacing;
+  const count = entry.aliveCount
+    + Officers.plan(typeDef, entry.aliveCount, !!entry.isUndead, officerLevelOf(entry), entry.officersLost || []).length;
   return {
-    width: FormationFactory.widthForCount(entry.aliveCount, typeDef, spacing),
-    depth: FormationFactory.depthForCount(entry.aliveCount, typeDef, spacing)
+    width: FormationFactory.widthForCount(count, typeDef, spacing),
+    depth: FormationFactory.depthForCount(count, typeDef, spacing)
   };
+}
+
+// Officers follow the roster size (maxCount). Entries without one leave it to
+// the factory. `officersLost` are dead officers nobody could replace.
+function officerLevelOf(entry) {
+  return entry.maxCount ? upgradeLevel(entry) : undefined;
 }
 
 // X centre of each unit in footprints[start..end), the rank centred on x=0.
@@ -108,6 +118,8 @@ function buildUnit(entry, teamId, x, z, facing, isUndead) {
     facing,
     count: entry.aliveCount,
     spacing: CampaignConfig.formationSpacing,
-    isUndead
+    isUndead,
+    officerLevel: officerLevelOf(entry),
+    officersMissing: entry.officersLost || []
   });
 }

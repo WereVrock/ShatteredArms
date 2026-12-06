@@ -14,8 +14,8 @@
 // v4 saves without those fields still load):
 // {
 //   phase, battleIndex, difficulty, gold, roster, aiRoster,
-//   rewardOptions, recoveredThisReward, lastBattleOutcome,
-//   initialPickState, champion, mercenaryCaptain,
+//   rewardOptions, recoveredThisReward, upgradedThisReward, lastBattleOutcome,
+//   initialPickState, champion, mercenaryCaptain, armyRace,
 //   campaignScore: number,          // running total
 //   battleScores: [{ battleIndex, score, won }],
 //   battleAiStartPower: number|null // set at battle begin for scoring
@@ -24,6 +24,7 @@
 
 import { CampaignConfig } from './CampaignConfig.js';
 import { Champion } from './Champion.js';
+import { CampaignRoster } from './CampaignRoster.js';
 import { areChampionsEnabled } from './ChampionConfig.js';
 import { ProfileStore } from '../profile/ProfileStore.js';
 
@@ -65,6 +66,7 @@ function hydrateChampion(parsed) {
     parsed.champion = null;
   } else if (parsed.champion && typeof parsed.champion === 'object') {
     parsed.champion = Champion.fromJSON(parsed.champion);
+    CampaignRoster.syncChampionRetinue(parsed.roster, parsed.champion);
   }
   // Score fields default for older saves.
   if (typeof parsed.campaignScore !== 'number') parsed.campaignScore = 0;
@@ -130,7 +132,8 @@ export const CampaignState = {
 
   newCampaign() {
     return {
-      phase: 'pick-difficulty',
+      phase: 'pick-army',
+      armyRace: 'free',
       battleIndex: 0,
       difficulty: null,
       gold: CampaignConfig.startingGold,
@@ -138,6 +141,7 @@ export const CampaignState = {
       aiRoster: [],
       rewardOptions: null,
       recoveredThisReward: false,
+      upgradedThisReward: false,
       lastBattleOutcome: null,
       initialPickState: null,
       champion: null,

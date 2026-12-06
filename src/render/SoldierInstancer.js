@@ -167,6 +167,14 @@ export class SoldierInstancer {
     if (this.enabled) this.scene.remove(view.group);
   }
 
+  // Removes an adopted view (death props come and go during a battle).
+  release(view) {
+    const i = this._views.indexOf(view);
+    if (i >= 0) this._views.splice(i, 1);
+    this.scene.remove(view.group);
+    this._sigValid = false;
+  }
+
   // Switches between instanced and classic rendering at runtime.
   setEnabled(on, views) {
     on = !!on;

@@ -862,9 +862,8 @@ _updateGhostPreview(selectedUnits) {
 
   _issueGroupOrder(selectedUnits, x, z, facing, totalWidthUnits, directMarch = false) {
     const explicitFacing = facing !== undefined && facing !== null;
-    const opts = (directMarch || explicitFacing)
-      ? { directMarch: directMarch, forceFacing: explicitFacing }
-      : undefined;
+    // byPlayer: the unit itself decides if its discipline forces a direct march.
+    const opts = { directMarch: directMarch, forceFacing: explicitFacing, byPlayer: true };
 
     if (selectedUnits.length === 1) {
       if (!this._isInsideBounds(x, z)) return false;

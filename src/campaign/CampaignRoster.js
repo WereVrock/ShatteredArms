@@ -140,15 +140,18 @@ export const CampaignRoster = {
     return roster.some(e => e.aliveCount < e.maxCount);
   },
 
-  // Grows the champion's retinue entry by `amount` soldiers, both current
-  // and max. No-op for a non-positive amount or when no champion entry
-  // exists (e.g. the retinue was wiped but the champion routed away).
-  growChampionRetinue(roster, amount) {
-    if (!(amount > 0)) return;
+  // Fits the champion's retinue entry to the size his skills allow. Newly
+  // gained places arrive filled; a larger entry (older saves grew it every
+  // victory) is cut down. Safe to call repeatedly.
+  syncChampionRetinue(roster, champion) {
+    if (!Array.isArray(roster) || !champion?.def) return;
+    const size = 1 + (champion.def.initialBodyguards || 0)
+      + (champion.bodyguardMods.bodyguardExtraCount || 0);
     for (const entry of roster) {
       if (!entry.hasChampion) continue;
-      entry.maxCount += amount;
-      entry.aliveCount += amount;
+      const gained = Math.max(0, size - entry.maxCount);
+      entry.maxCount = size;
+      entry.aliveCount = Math.min(size, entry.aliveCount + gained);
     }
   }
 };

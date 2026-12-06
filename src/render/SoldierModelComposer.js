@@ -31,6 +31,7 @@
 import * as THREE from 'three';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
+import { createOfficerInsignia, officerDefOf } from './mesh/OfficerInsignia.js';
 import { ShieldViewFactory } from './ShieldViewFactory.js';
 import { getTeamColor } from './TeamColors.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
@@ -401,7 +402,12 @@ function attachStaticLegs(body, bodyVariant) {
 }
 
 export class SoldierModelComposer {
-static compose(unitTypeDef, teamId, bodyVariant, crewRole = null) {
+static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = null) {
+    // An officer carries a sword and wears insignia (see OfficerInsignia.js).
+    if (officerRank) {
+      unitTypeDef = officerDefOf(unitTypeDef);
+      crewRole = null;
+    }
     const group = new THREE.Group();
     const rider = new THREE.Group();
     group.add(rider);
@@ -461,7 +467,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null) {
         // Goblin war hound (see UnitTypes.goblinHound). Riderless by
         // design — the empty body path above makes the hound model the
         // soldier's entire visual.
-        horseBase = SoldierMeshFactory.createHoundBase();
+        horseBase = SoldierMeshFactory.createHoundBase(color);
       } else if (unitTypeDef.mountType === 'chargob') {
         // Chargob beast (see UnitTypes.goblinChargobBeast). Riderless: the
         // model is the soldier's whole visual. Team colour feeds its bands.
@@ -562,6 +568,10 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null) {
         }
         body.add(weapon);
       }
+    }
+
+    if (officerRank && !isRiderless && !isSkeleton && !isGoblinWarlord) {
+      body.add(createOfficerInsignia(officerRank, bodyVariant));
     }
 
     group.traverse((obj) => {

@@ -168,7 +168,11 @@ export class SettingsPanel {
       // pixels wider than every other settings page. 420px sits just
       // above the widest intrinsic content any page has today, so
       // nothing clips; it only stops runaway growth. Text wraps inside.
-      maxWidth: '420px',
+      maxWidth: '460px',
+      width: 'calc(100vw - 32px)',
+      // The themed serif is wider than the system font; never let a row
+      // push the text sideways with a horizontal scrollbar.
+      overflowX: 'hidden',
       boxShadow: '0 8px 32px rgba(0, 0, 0, 0.5)',
       // Zoom multiplies lengths, so the viewport limit is divided by the
       // font scale to keep a scaled dialog on screen.
@@ -986,7 +990,8 @@ _showGameplay() {
       alignItems: 'center',
       padding: '10px 0',
       borderBottom: '1px solid #2a2f3a',
-      gap: '8px'
+      gap: '8px',
+      flexWrap: 'wrap'
     });
 
     const text = document.createElement('span');

@@ -3,6 +3,9 @@ import { TerrainTypes, TerrainType } from '../config/TerrainConfig.js';
 import { BiomeList } from '../config/BiomeConfig.js';
 import { BiomeVisuals, TERRAIN_TYPE_KEY } from '../config/BiomeVisuals.js';
 import { hash2 } from '../sim/TerrainNoise.js';
+import { createWaterMaterial, createSimpleWaterMaterial } from './WaterShader.js';
+import { biomeWaterColors } from './TerrainWaterView.js';
+import { SettingsStore } from '../ui/settings/SettingsStore.js';
 
 // What lies beyond the generated terrain, so a map never ends at a visible
 // edge:
@@ -13,6 +16,9 @@ import { hash2 } from '../sim/TerrainNoise.js';
 
 const APRON_REACH = 5000;
 const SEGMENT = 24; // world units per apron segment along the border
+// Distance over which a segment's own colour fades into the map-wide ground
+// colour; without it every segment streaks to the horizon as a stripe.
+const BLEND_REACH = 90;
 const GRASS_BASE = [0x3f, 0x55, 0x28];
 
 function isWater(t) {
@@ -23,15 +29,12 @@ function isWater(t) {
 function cellColor(terrain, ix, iz, out) {
   const idx = iz * terrain.cols + ix;
   const type = terrain.types[idx];
+  // Lava never runs on to the horizon.
+  if (isWater(type) && !(terrain.lavaMask && terrain.lavaMask[idx])) return true;
   const biomeId = terrain.biomeGrid ? BiomeList[terrain.biomeGrid[idx]].id : null;
   const visuals = biomeId ? BiomeVisuals[biomeId] : null;
   const ground = visuals && visuals.ground;
   const base = (ground && ground.grass && ground.grass.color) || GRASS_BASE;
-  if (isWater(type)) {
-    const w = (visuals && visuals.water && visuals.water.deep) || [0x1f, 0x44, 0x58];
-    out[0] = w[0]; out[1] = w[1]; out[2] = w[2];
-    return true;
-  }
   const def = TerrainTypes[type];
   let color = def.color, alpha = def.alpha;
   const o = ground && ground[TERRAIN_TYPE_KEY[type]];
@@ -43,11 +46,16 @@ function cellColor(terrain, ix, iz, out) {
   return false;
 }
 
+// Only open sea and rivers run on to the horizon; a pond that happens to
+// touch the border does not. Wet samples (of 8) a segment needs:
+const WET_SAMPLES = 7;
+const RIVER_WET_SAMPLES = 4;
+
 function buildApron(terrain) {
   const r = terrain.region || terrain.bounds;
   const b = terrain.bounds;
   const cs = terrain.cellSize;
-  const pos = [], col = [];
+  const pos = [], col = [], sea = [];
   const tmp = [0, 0, 0], sum = [0, 0, 0];
   const color = new THREE.Color();
 
@@ -61,11 +69,13 @@ function buildApron(terrain) {
       const px = x - nx * depth, pz = z - nz * depth;
       const ix = Math.max(0, Math.min(terrain.cols - 1, Math.floor((px - b.minX) / cs)));
       const iz = Math.max(0, Math.min(terrain.rows - 1, Math.floor((pz - b.minZ) / cs)));
-      if (cellColor(terrain, ix, iz, tmp)) wet++;
+      if (cellColor(terrain, ix, iz, tmp)) { wet++; continue; }
       sum[0] += tmp[0]; sum[1] += tmp[1]; sum[2] += tmp[2];
     }
-    color.setRGB(sum[0] / N / 255, sum[1] / N / 255, sum[2] / N / 255, THREE.SRGBColorSpace);
-    return wet > N / 2;
+    const n = N - wet;
+    if (n) color.setRGB(sum[0] / n / 255, sum[1] / n / 255, sum[2] / n / 255, THREE.SRGBColorSpace);
+    else color.setRGB(GRASS_BASE[0] / 255, GRASS_BASE[1] / 255, GRASS_BASE[2] / 255, THREE.SRGBColorSpace);
+    return wet >= (terrain.dominantBiome === 'river' ? RIVER_WET_SAMPLES : WET_SAMPLES);
   };
 
   const vertex = (x, y, z) => { pos.push(x, y, z); col.push(color.r, color.g, color.b); };
@@ -79,6 +89,19 @@ function buildApron(terrain) {
   ];
   const spread = (APRON_REACH + (r.maxX - r.minX) / 2) / ((r.maxX - r.minX) / 2);
   const cx = (r.minX + r.maxX) / 2, cz = (r.minZ + r.maxZ) / 2;
+  // Average dry ground colour all along the border.
+  const mean = new THREE.Color(0, 0, 0);
+  let dry = 0;
+  for (const [a, c, n] of sides) {
+    for (let f = 0.05; f < 1; f += 0.1) {
+      if (!sample(a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f, n[0], n[1])) {
+        mean.add(color);
+        dry++;
+      }
+    }
+  }
+  if (dry) mean.multiplyScalar(1 / dry);
+
   for (const [a, c, n] of sides) {
     const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
     const count = Math.ceil(len / SEGMENT);
@@ -92,8 +115,20 @@ function buildApron(terrain) {
       const y = p0 => wet ? (terrain.waterLevel || 0) + 0.03 : terrain.heightAt(p0[0], p0[1]) - 0.02;
       const far = p0 => [cx + (p0[0] - cx) * spread, cz + (p0[1] - cz) * spread];
       const yp = y(p), yq = y(q), P = far(p), Q = far(q);
-      vertex(p[0], yp, p[1]); vertex(q[0], yq, q[1]); vertex(Q[0], wet ? yq : 0, Q[1]);
-      vertex(p[0], yp, p[1]); vertex(Q[0], wet ? yq : 0, Q[1]); vertex(P[0], wet ? yp : 0, P[1]);
+      const near = BLEND_REACH / APRON_REACH;
+      const mid = (p0, P0) => [p0[0] + (P0[0] - p0[0]) * near, p0[1] + (P0[1] - p0[1]) * near];
+      if (wet) {
+        for (const pt of [p, q, Q, p, Q, P]) sea.push(pt[0], yp, pt[1]);
+        continue;
+      }
+      const m = mid(p, P), k = mid(q, Q);
+      const ym = 0, yk = 0;
+      const own = color.clone(), away = dry ? mean : own;
+      const v = (pt, h, tint) => { color.copy(tint); vertex(pt[0], h, pt[1]); };
+      v(p, yp, own); v(q, yq, own); v(k, yk, away);
+      v(p, yp, own); v(k, yk, away); v(m, ym, away);
+      v(m, ym, away); v(k, yk, away); v(Q, yk, away);
+      v(m, ym, away); v(Q, yk, away); v(P, ym, away);
     }
   }
 
@@ -106,6 +141,23 @@ function buildApron(terrain) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
+  return { mesh, sea };
+}
+
+// The water strips use the water shader itself, as endless deep water, so
+// they join the near water without a change of colour.
+function buildSea(terrain, pos) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('aWater', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2).fill(1), 2));
+  const effects = SettingsStore.get().waterEffects !== false;
+  const make = effects ? createWaterMaterial : createSimpleWaterMaterial;
+  const mat = make(biomeWaterColors(terrain));
+  mat.side = THREE.DoubleSide;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  if (effects) mesh.onBeforeRender = () => { mat.uniforms.uTime.value = performance.now() * 0.001; };
   return mesh;
 }
 
@@ -197,9 +249,12 @@ function buildBackdrop(terrain) {
 export class HorizonView {
   constructor(scene, terrain) {
     this.scene = scene;
-    this.apron = buildApron(terrain);
+    const { mesh, sea } = buildApron(terrain);
+    this.apron = mesh;
+    this.sea = sea.length ? buildSea(terrain, sea) : null;
     this.backdrop = buildBackdrop(terrain);
     scene.add(this.apron, this.backdrop);
+    if (this.sea) scene.add(this.sea);
   }
 
   // Call before each draw: the dome rides on the camera.
@@ -214,7 +269,8 @@ export class HorizonView {
   }
 
   dispose() {
-    for (const m of [this.apron, this.backdrop]) {
+    for (const m of [this.apron, this.backdrop, this.sea]) {
+      if (!m) continue;
       this.scene.remove(m);
       m.geometry.dispose();
       m.material.dispose();

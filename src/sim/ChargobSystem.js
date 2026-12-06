@@ -10,6 +10,7 @@ import { ChargobStray } from './ChargobStray.js';
 import { ChargobFetch } from './ChargobFetch.js';
 import { ChargobTrample } from './ChargobTrample.js';
 import { ChargobTurn } from './ChargobTurn.js';
+import { ChargobAvoid } from './ChargobAvoid.js';
 
 // Per-tick behaviour of chargob beasts (unit.companions of units with
 // companionKind 'chargob'). update() runs after the spatial grid is rebuilt
@@ -35,10 +36,12 @@ export class ChargobSystem {
     this._tick = 0;
     this._line = [];
     this._pool = [];
+    this.terrain = null;
   }
 
   update(units, unitsById, soldiersById, combat) {
     this._tick++;
+    this._units = units;
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
       if (unit.companionKind !== 'chargob') continue;
@@ -48,6 +51,7 @@ export class ChargobSystem {
   }
 
   afterFacing(units) {
+    ChargobAvoid.collect(units);
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
       if (unit.companionKind !== 'chargob') continue;
@@ -156,7 +160,8 @@ export class ChargobSystem {
     }
 
     ChargobPoke.update(unit, line, byId, combat);
-    ChargobHerd.update(unit, line, unitsById, byId, this.spatialGrid, combat);
+    ChargobHerd.update(unit, line, unitsById, byId, this.spatialGrid, combat, this._units,
+      this.terrain, this._tick);
     unit.chargobHold = !!unit._herd && handlers > 0;
   }
 

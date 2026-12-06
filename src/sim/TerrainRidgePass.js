@@ -7,7 +7,7 @@ import { TerrainConfig, TerrainType } from '../config/TerrainConfig.js';
 
 const NO_RIDGE = new Set([
   TerrainType.ROAD, TerrainType.ROAD_STONE,
-  TerrainType.SHALLOW_WATER, TerrainType.DEEP_WATER
+  TerrainType.SHALLOW_WATER, TerrainType.DEEP_WATER, TerrainType.VOLCANO
 ]);
 
 function gradient(terrain, x, z) {

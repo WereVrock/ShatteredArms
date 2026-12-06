@@ -1,6 +1,7 @@
 import { Soldier } from './Soldier.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { CombatConfig } from '../config/CombatConfig.js';
+import { rand } from './Rng.js';
 
 // Goblin hounds. A handler unit (type declares `hounds: { typeId, perHandler }`)
 // owns a list of COMPANION soldiers (unit.companions). Companions are NOT in
@@ -34,6 +35,8 @@ export const HoundPack = {
 
     unit.companions.length = 0;
     for (const handler of unit.soldiers) {
+      // Officers lead; they keep no hounds of their own.
+      if (handler.officer) continue;
       for (let k = 0; k < cfg.perHandler; k++) {
         const hound = new Soldier({
           unitId: unit.id,
@@ -110,8 +113,9 @@ export const HoundPack = {
     const cfg = unit.soldiers[0]?.unitTypeDef.hounds;
     if (!cfg || !counts) return;
     const keep = new Map();
-    for (let i = 0; i < unit.soldiers.length; i++) {
-      keep.set(unit.soldiers[i].id, Math.max(0, Math.min(cfg.perHandler, counts[i] ?? cfg.perHandler)));
+    const handlers = unit.soldiers.filter(s => !s.officer);
+    for (let i = 0; i < handlers.length; i++) {
+      keep.set(handlers[i].id, Math.max(0, Math.min(cfg.perHandler, counts[i] ?? cfg.perHandler)));
     }
     unit.companions = unit.companions.filter(
       h => h.houndIndex < (keep.get(h.houndOwnerId) ?? cfg.perHandler)
@@ -130,7 +134,7 @@ export const HoundPack = {
       p = c.regenMaxRate + (c.regenMinRate - c.regenMaxRate) * t;
     }
     let n = current;
-    for (let i = current; i < perHandler; i++) if (Math.random() < p) n++;
+    for (let i = current; i < perHandler; i++) if (rand() < p) n++;
     return n;
   },
 
@@ -147,7 +151,7 @@ export const HoundPack = {
     }
     const out = [];
     for (const handler of unit.soldiers) {
-      if (handler.state === 'dead') continue;
+      if (handler.officer || handler.state === 'dead') continue;
       out.push(HoundPack.regenerate(
         Math.min(cfg.perHandler, perOwner.get(handler.id) || 0), cfg.perHandler));
     }
@@ -172,6 +176,10 @@ export const HoundPack = {
       HoundPack.slotAround(owner, hound, cfg.perHandler, unit.formationFacing, slot);
       hound.pos.x = slot.x;
       hound.pos.z = slot.z;
+      // A slot over water falls back to the owner, not to where the hound was
+      // before the move (see TerrainCollisionSystem).
+      hound.terrainSafeX = owner.pos.x;
+      hound.terrainSafeZ = owner.pos.z;
       hound.formationSlot = { x: slot.x, z: slot.z };
       hound.facing = unit.formationFacing;
       hound.desiredFacing = unit.formationFacing;

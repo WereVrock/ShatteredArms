@@ -60,6 +60,7 @@
 import * as THREE from 'three';
 import { buildScenery } from './camp/CampScenery.js';
 import { disposeObject3D } from './camp/CampGeometry.js';
+import { watchContextLoss } from './ContextRecovery.js';
 import { BattleSimulation } from '../sim/BattleSimulation.js';
 import { FormationFactory } from '../sim/FormationFactory.js';
 import { SoldierView } from './SoldierView.js';
@@ -243,6 +244,9 @@ export class MainMenuBattleView {
     this._renderer.shadowMap.enabled = true;
     this._renderer.shadowMap.type = THREE.PCFShadowMap;
     this._renderer.shadowMap.autoUpdate = true;
+    this._unwatchContext = watchContextLoss(this._canvas, {
+      onRestored: () => this._onContextRestored()
+    });
 
     this._fadeOverlay = document.createElement('div');
     this._fadeOverlay.style.cssText = [
@@ -504,8 +508,20 @@ export class MainMenuBattleView {
     // Blank the still image so the browser releases the data URL.
     this._stillImg.src = '';
     this._stillImg = null;
+    this._unwatchContext();
     this._renderer.dispose();
     this.detach();
+  }
+
+  _onContextRestored() {
+    this._fpsSamples.length = 0;
+    this._prevRenderMs = 0;
+    this._fpsWarmupRemaining = FPS_WARMUP_FRAMES;
+    // A still taken while the context was gone is blank: take it again.
+    if (this._stillImg.style.display === 'block') {
+      this._stillImg.removeAttribute('src');
+      this.showStill();
+    }
   }
 
   // --- theme ------------------------------------------------------------

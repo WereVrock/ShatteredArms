@@ -64,6 +64,7 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { getRangedRange } from '../config/UnitClasses.js';
 import { CrewPairing } from './CrewPairing.js';
+import { rand } from './Rng.js';
 
 export class RangedCombatSystem {
   constructor(projectileSystem) {
@@ -300,8 +301,8 @@ export class RangedCombatSystem {
     const accuracy = baseAccuracy * levelMult *
       this._accuracyDistanceMult(shotDist, maxRange);
 
-    const r = Math.random() * accuracy;
-    const theta = Math.random() * Math.PI * 2;
+    const r = rand() * accuracy;
+    const theta = rand() * Math.PI * 2;
     const toX = targetCenter.x + Math.cos(theta) * r;
     const toZ = targetCenter.z + Math.sin(theta) * r;
 

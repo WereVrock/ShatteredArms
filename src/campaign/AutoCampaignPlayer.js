@@ -89,8 +89,9 @@ export const AutoCampaignPlayer = {
       const merc = ChampionConfig.mercenary_captains;
       if (merc && typeof merc.goldPerWin === 'number') state.gold += merc.goldPerWin;
 
-      state.rewardOptions = generateRewards(state.roster, null);
+      state.rewardOptions = generateRewards(state.roster, null, state.armyRace);
       state.recoveredThisReward = false;
+      state.upgradedThisReward = false;
       AutoCampaignShopper.shopAfterWin(state);
     }
 

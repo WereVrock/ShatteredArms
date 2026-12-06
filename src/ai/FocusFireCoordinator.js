@@ -12,6 +12,7 @@
 // chosen enemy unit, per the existing focus-target branch in
 // TargetingSystem.update(). Re-picking a team-wide focus target this way
 // concentrates fire without adding a second competing targeting system.
+import { isCrewUnit } from './SpecialUnitTactics.js';
 import { AIConfig } from '../config/AIConfig.js';
 import { getRangedRange } from '../config/UnitClasses.js';
 import { WeightedSelect } from './WeightedSelect.js';
@@ -26,6 +27,15 @@ export class FocusFireCoordinator {
   // matching pre-C3 output) when omitted, so existing callers are unaffected.
   static assign(archerUnits, enemyUnits, objectiveUnit, postureProfile, tierCfg, terrain) {
     if (archerUnits.length === 0 || enemyUnits.length === 0) return;
+
+    // Crew crossbows reach more than twice as far as bows: they pick their
+    // own target, or bows would be told to shoot at something out of reach.
+    const crews = archerUnits.filter(isCrewUnit);
+    if (crews.length > 0 && crews.length < archerUnits.length) {
+      this.assign(crews, enemyUnits, objectiveUnit, postureProfile, tierCfg, terrain);
+      this.assign(archerUnits.filter(u => !isCrewUnit(u)), enemyUnits, objectiveUnit, postureProfile, tierCfg, terrain);
+      return;
+    }
 
     let target = null;
     if (objectiveUnit && !objectiveUnit.isDefeated()) {

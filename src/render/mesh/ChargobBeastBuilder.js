@@ -17,10 +17,12 @@
 // CHARGOB_VARIANTS looks, picked from the soldier seed (the same look at every
 // LOD tier). Each look rolls: palette, coat pattern, war paint, face blaze,
 // scars, body proportions (bulk / hump / head), nose horn style, brow horn
-// style, tusk style, ears, back crest, collar, nose ring, shoulder plate,
+// style, tusk style, ears, back crest, nose ring,
 // leg thickness, sock and hoof colour, tail length and end, eye colour.
 // On top of that a free per-instance size and per-axis jitter (group scale)
 // and a per-instance tail swish phase / speed. All colour is vertex colour.
+// Team gear (collar, armour, war paint, emblems) is a separate mesh with its
+// own seeded roll, see ChargobWarKit; tier 4 only gets two team bands.
 //
 // TAIL
 // The tail hangs from a pivot at its root (userData.tailPivot). It animates
@@ -31,8 +33,8 @@
 //
 // PERFORMANCE
 // Geometry is cached per (tier, variant), built lazily. Body + horns + tusks +
-// ears + spikes + collar + eyes merge into ONE mesh. Per beast: body, 4 leg
-// pivots, tail (1-2), team bands. Only the body casts a shadow.
+// ears + spikes + eyes merge into ONE mesh. Per beast: body, 4 leg
+// pivots, tail (1-2), team kit. Only the body casts a shadow.
 //   tier 1: 8 draw calls, tier 2: 7, tier 3: 6, tier 4: 2.
 //
 // LOD
@@ -54,6 +56,7 @@ import {
   paint,
   partMatrix
 } from './MeshMerge.js';
+import { buildChargobKitGeometry, chargobKitIndex } from './ChargobWarKit.js';
 
 // Overall world scale; the single knob for the beast's size.
 export const CHARGOB_SCALE = 1.1;
@@ -126,7 +129,8 @@ const PALETTES = [
   { hide: 0x34332f, dark: 0x22221f, belly: 0x5c5a50, accent: 0x0f0f0d }   // blackish
 ];
 const PATTERNS = ['stripes', 'spots', 'saddle', 'mottle', 'piebald', 'dorsal', 'brindle'];
-const PAINTS = [0x9a3a22, 0xd8d0b0, 0xc89a30, 0x2a2a2a];
+// No team hues here: red and blue paint belongs to the team kit.
+const PAINTS = [0x6a4a30, 0xd8d0b0, 0xc89a30, 0x2a2a2a];
 // Matte eye colours (no glow; dimmed again when baked).
 const EYE_COLORS = [0xd8a820, 0xc86a20, 0xb8c830, 0xc89018, 0xa02a1a];
 const HOOFS = [0x2a2418, 0x3a2e22, 0x6a604a];
@@ -136,7 +140,6 @@ const BONE_DARK = new THREE.Color(0x8c8060);
 const BONE_TIP = new THREE.Color(0xe6dfc4);
 const MOUTH = new THREE.Color(0x0a0a08);
 const SCAR = new THREE.Color(0xb8a58c);
-const ROPE = new THREE.Color(0x8a6f48);
 
 // --- horn / tusk / tail paths (control points; first point is the base) --
 const NOSE_STYLES = [
@@ -175,25 +178,25 @@ const DETAIL = {
   detailed: {
     key: 'd', sub: 3, step: 1, radial: 20, sw: 10, sh: 8, tubeSteps: 8, tubeRadial: 8,
     coneSeg: 6, ico: 1, legSeg: 10, spikes: 9, face: true, collar: true, noseRing: true,
-    plate: true, tusks: true, ears: true, eyes: true, pupils: true,
+    tusks: true, ears: true, eyes: true, pupils: true,
     tailMode: 'two', staticLegs: false
   },
   medium: {
     key: 'm', sub: 2, step: 1, radial: 10, sw: 6, sh: 5, tubeSteps: 5, tubeRadial: 5,
     coneSeg: 5, ico: 0, legSeg: 6, spikes: 4, face: true, collar: false, noseRing: false,
-    plate: true, tusks: true, ears: true, eyes: true, pupils: false,
+    tusks: true, ears: true, eyes: true, pupils: false,
     tailMode: 'one', staticLegs: false
   },
   simple: {
     key: 's', sub: 1, step: 2, radial: 7, sw: 5, sh: 4, tubeSteps: 3, tubeRadial: 4,
     coneSeg: 4, ico: 0, legSeg: 5, spikes: 0, face: false, collar: false, noseRing: false,
-    plate: false, tusks: true, ears: false, eyes: false, pupils: false,
+    tusks: true, ears: false, eyes: false, pupils: false,
     tailMode: 'baked', staticLegs: false
   },
   ultra: {
     key: 'u', sub: 1, step: 3, radial: 5, sw: 4, sh: 3, tubeSteps: 2, tubeRadial: 3,
     coneSeg: 3, ico: 0, legSeg: 4, spikes: 0, face: false, collar: false, noseRing: false,
-    plate: false, tusks: false, ears: false, eyes: false, pupils: false,
+    tusks: false, ears: false, eyes: false, pupils: false,
     tailMode: 'none', staticLegs: true
   }
 };
@@ -545,9 +548,7 @@ function makeVariant(i) {
     backStyle: pick(4),             // 0 spikes, 1 plates, 2 mane, 3 none
     spikeCount: 4 + pick(6),
     spikeK: 0.8 + rng() * 0.6,
-    plateSide: rng() < 0.5 ? (rng() < 0.5 ? -1 : 1) : 0,
     iron: new THREE.Color(0x3c3c44).lerp(new THREE.Color(0x6a4630), rng() < 0.4 ? 0.7 : 0.0),
-    collarStyle: pick(3),           // 0 plain, 1 spiked, 2 rope
     noseRing: rng() < 0.35,
 
     // tail
@@ -862,7 +863,7 @@ function buildLegGeometry(d, v) {
   return g;
 }
 
-// Body, thighs, horns, tusks, ears, spikes, face, collar, eyes, (tail and
+// Body, thighs, horns, tusks, ears, spikes, face, eyes, (tail and
 // legs at the tiers that bake them), all merged into one geometry.
 function buildBodyGeometry(d, v) {
   const entries = [];
@@ -984,33 +985,6 @@ function buildBodyGeometry(d, v) {
       if (v.backStyle === 1) g.scale(1.8, 1, 0.5);
       add(g, BONE, partMatrix(0, top - 0.02 + h / 2, z, -0.15, 0, 0));
     }
-  }
-
-  // Iron shoulder plate on one side.
-  if (d.plate && v.plateSide) {
-    add(ell(0.05, 0.16, 0.19), v.iron,
-      partMatrix(v.plateSide * 0.31, 0.74, 0.20, 0, 0, v.plateSide * 0.25));
-  }
-
-  // Collar: plain iron, spiked iron or rope, plus a leash ring.
-  if (d.collar) {
-    const rope = v.collarStyle === 2;
-    const base = partMatrix(0, 0.60, 0.62, 0.4, 0, 0);
-    const tor = new THREE.TorusGeometry(0.25, rope ? 0.045 : 0.034, 6, 18);
-    tor.scale(0.92, 1, 1);
-    add(tor, rope ? ROPE : v.iron, base);
-    if (v.collarStyle === 1) {
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        const m = base.clone()
-          .multiply(new THREE.Matrix4().makeTranslation(0.25 * 0.92 * Math.cos(a), 0.25 * Math.sin(a), 0))
-          .multiply(new THREE.Matrix4().makeRotationZ(a - Math.PI / 2))
-          .multiply(new THREE.Matrix4().makeTranslation(0, 0.045, 0));
-        add(new THREE.ConeGeometry(0.022, 0.09, 4), v.iron, m);
-      }
-    }
-    add(new THREE.TorusGeometry(0.045, 0.011, 5, 10), v.iron.clone().lerp(BONE, 0.2),
-      partMatrix(0, 0.33, 0.67, 0, Math.PI / 2, 0));
   }
 
   // Nose ring.
@@ -1147,6 +1121,42 @@ function addTeamBands(group, d, v, variant, teamColor) {
   group.add(mesh);
 }
 
+// Body surface of a variant for the team kit: the lofted torso plus the thigh
+// blobs. The ring lookup is memoised because one ray cast stays at one z.
+function kitSurface(v) {
+  if (v._kitSurf) return v._kitSurf;
+  let lastZ = NaN, cy = 0, rx = 0, ry = 0;
+  const seek = (z) => {
+    if (z === lastZ) return;
+    const r = ringAt(v.dense, z);
+    lastZ = z; cy = r.cy; rx = r.rx; ry = r.ry;
+  };
+  v._kitSurf = {
+    rMax: 0.58,
+    axisY: (z) => { seek(z); return cy; },
+    inside(x, y, z) {
+      seek(z);
+      if (Math.pow(Math.abs(x) / rx, 2.4) + Math.pow(Math.abs(y - cy) / ry, 2.4) <= 1) return true;
+      for (let i = 0; i < THIGHS.length; i++) {
+        const t = THIGHS[i];
+        const dx = (x - t[0]) / t[2], dy = (y - THIGH_Y) / t[3], dz = (z - t[1]) / t[4];
+        if (dx * dx + dy * dy + dz * dz <= 1) return true;
+      }
+      return false;
+    }
+  };
+  return v._kitSurf;
+}
+
+function addTeamKit(group, d, v, variant, teamColor, seed, bodyMat) {
+  const kit = chargobKitIndex(seed);
+  const geo = cachedGeometry(`chargob.kit.${d.key}.${variant}.${kit}.${teamColor}`,
+    () => buildChargobKitGeometry(d, kitSurface(v), kit, teamColor));
+  const mesh = new THREE.Mesh(geo, bodyMat);
+  mesh.userData.noShadow = true;
+  group.add(mesh);
+}
+
 function buildChargob(d, teamColor, seed) {
   const info = seedInfo(seed);
   const variant = info.variant;
@@ -1159,7 +1169,10 @@ function buildChargob(d, teamColor, seed) {
 
   if (!d.staticLegs) addLegs(group, d, v, variant, bodyMat);
   if (d.tailMode === 'one' || d.tailMode === 'two') addTail(group, d, v, variant, info, bodyMat);
-  if (teamColor) addTeamBands(group, d, v, variant, teamColor);
+  if (teamColor) {
+    if (d.staticLegs) addTeamBands(group, d, v, variant, teamColor);
+    else addTeamKit(group, d, v, variant, teamColor, seed, bodyMat);
+  }
 
   // Free per-individual size and proportion differences.
   const s = CHARGOB_SCALE * (1 - SIZE_SPREAD + 2 * SIZE_SPREAD * info.size);

@@ -1,5 +1,6 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { HoundPack } from './HoundPack.js';
+import { rand } from './Rng.js';
 
 // Per-tick behaviour of goblin hounds (unit.companions, see HoundPack).
 // Runs after the spatial grid is rebuilt and BEFORE TargetingSystem, which
@@ -31,6 +32,8 @@ const FLANK_DONE = 3;
 export class HoundSystem {
   constructor(spatialGrid) {
     this.spatialGrid = spatialGrid;
+    // Set by BattleSimulation.setTerrain.
+    this.terrain = null;
     this._buf = [];
     this._tick = 0;
     this._wp = { x: 0, z: 0 };
@@ -282,6 +285,7 @@ export class HoundSystem {
       const x = wp.x;
       const z = wp.z;
       if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return false;
+      if (this.terrain && this.terrain.isBlocked(x, z)) return false;
       const near = this.spatialGrid.queryNearbyIntoExcludingTeam(
         this._buf, x, z, cells, hound.teamId);
       for (let i = 0; i < near.length; i++) {
@@ -343,7 +347,7 @@ export class HoundSystem {
     hound.houndWaypoint = null;
 
     if (!hound.houndRogueDir) {
-      const a = Math.random() * Math.PI * 2;
+      const a = rand() * Math.PI * 2;
       hound.houndRogueDir = { x: Math.sin(a), z: Math.cos(a) };
     }
     const dir = hound.houndRogueDir;

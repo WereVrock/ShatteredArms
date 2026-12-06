@@ -111,6 +111,10 @@
 //     excludesProperties entry for EXPENDABLE — without inflicting
 //     that stronger property on every goblin in the army. See
 //     RaceConfig.raceHasProperty for how both lists are honoured.
+//   SELFISH_ROUT — MoraleSystem._updateSoldier.
+//     The soldier breaks, rallies and shatters on its own morale. Without
+//     it (the default, e.g. humans) a unit routs and rallies as one body:
+//     see MoraleSystem._resolveGroupRouts and MoraleConfig.groupRout.
 export const Property = {
   // Special case: UNDEAD is a per-SOLDIER trait rather than a per-RACE
   // one. A race record has no UNDEAD flag — being undead is a property
@@ -123,8 +127,8 @@ export const Property = {
   // Consumer today: UnitInfoPanel — renders it as a trait chip. The
   // mechanical effect it describes is already enforced in
   // MoraleSystem.update: an undead soldier is forced to max morale every
-  // tick and can never enter the 'routing' state. No numeric modifier
-  // lives behind this property.
+  // tick and can never enter the 'routing' state; skeletons also never tire
+  // (Soldier.fatigueDrainMultiplier), earn no XP and have no officers.
   UNDEAD: 'undead',
 
   DIRTY_FIGHTING: 'dirtyFighting',
@@ -136,5 +140,8 @@ export const Property = {
   // the exact scope (ally-rout panic only, not casualty shock or
   // adjacent-unit-wipe shock).
   WORTHLESS: 'worthless',
-  FAST_TIRING: 'fastTiring'
+  FAST_TIRING: 'fastTiring',
+  SELFISH_ROUT: 'selfishRout',
+  // Per unit like UNDEAD: skeleton swordsmen (sim/UncannyApproach.js).
+  UNCANNY_APPROACH: 'uncannyApproach'
 };

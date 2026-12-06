@@ -9,26 +9,29 @@ export const TerrainType = Object.freeze({
   FOREST_FLOOR: 5,
   ROCKY: 6,
   DEEP_WATER: 7,
-  ROAD_STONE: 8        // cobbled road / bridge surface
+  ROAD_STONE: 8,       // cobbled road / bridge surface
+  VOLCANO: 9           // the volcano's steep cone
 });
 
 // Indexed by TerrainType. foot/mounted are WALK-gait speed multipliers.
 // Other gaits derive from them via GAIT_EXPONENT (see below).
 // blocked: impassable cell. grassy: grass tufts may grow here (render only).
 // color/alpha: overlay colour painted over the base ground texture.
+// sink: how deep bodies are drawn into this ground (render only).
 //
 // The two water entries are the LAKE BED colour, not the water: the water
 // itself is a separate transparent mesh (TerrainWaterView) drawn on top.
 export const TerrainTypes = [
   { name: 'grass',         foot: 1.00, mounted: 1.00, blocked: false, grassy: true,  color: [0x3f, 0x55, 0x28], alpha: 0 },
   { name: 'road',          foot: 1.12, mounted: 1.25, blocked: false, grassy: false, color: [0x8a, 0x77, 0x57], alpha: 0.92 },
-  { name: 'mud',           foot: 0.60, mounted: 0.58, blocked: false, grassy: false, color: [0x4e, 0x3b, 0x28], alpha: 0.94 },
-  { name: 'sand',          foot: 0.82, mounted: 0.80, blocked: false, grassy: false, color: [0xb8, 0xa4, 0x70], alpha: 0.92 },
+  { name: 'mud',           sink: 0.19,  foot: 0.60, mounted: 0.58, blocked: false, grassy: false, color: [0x4e, 0x3b, 0x28], alpha: 0.94 },
+  { name: 'sand',          sink: 0.12,  foot: 0.82, mounted: 0.80, blocked: false, grassy: false, color: [0xb8, 0xa4, 0x70], alpha: 0.92 },
   { name: 'shallow water', foot: 0.50, mounted: 0.40, blocked: true,  grassy: false, color: [0x4a, 0x5c, 0x58], alpha: 0.95 },
   { name: 'forest floor',  foot: 0.80, mounted: 0.74, blocked: false, grassy: true,  color: [0x2d, 0x40, 0x1e], alpha: 0.80 },
   { name: 'rocky ground',  foot: 0.72, mounted: 0.68, blocked: false, grassy: false, color: [0x6e, 0x6a, 0x62], alpha: 0.88 },
   { name: 'deep water',    foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x1f, 0x33, 0x3e], alpha: 0.97 },
-  { name: 'stone road',    foot: 1.15, mounted: 1.30, blocked: false, grassy: false, color: [0x9a, 0x94, 0x88], alpha: 0.95 }
+  { name: 'stone road',    foot: 1.15, mounted: 1.30, blocked: false, grassy: false, color: [0x9a, 0x94, 0x88], alpha: 0.95 },
+  { name: 'volcano',       foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x2c, 0x23, 0x22], alpha: 0.96 }
 ];
 
 // Gait -> exponent applied to the terrain multiplier. A terrain with walk
@@ -140,9 +143,17 @@ export const TerrainConfig = {
     climbFatigueCap: 5
   },
 
-  // Desert heat (arid and oasis biomes). Fatigue drains faster and idle
+  // Heat (desert and volcanic biomes). Fatigue drains faster and idle
   // recovery is slower, except within oasisRadiusMult x radius of a pond.
-  heat: { biomes: ['arid', 'oasis'], drainMult: 1.7, regenMult: 0.55, oasisRadiusMult: 2.6 },
+  heat: { biomes: ['arid', 'oasis', 'volcanic'], drainMult: 1.7, regenMult: 0.55, oasisRadiusMult: 2.6 },
+
+  // The volcano of volcanic maps. distance: from the middle of the battle
+  // to the peak, off to one flank. blockShare / craterShare of the radius.
+  // See TerrainLavaPass.
+  volcano: {
+    radius: 64, height: 54, distance: [150, 180],
+    blockShare: 0.72, craterShare: 0.17, craterDepth: 9
+  },
 
   // Impassable rock ridges along the steepest slopes. See TerrainRidgePass.
   ridge: {

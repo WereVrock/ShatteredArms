@@ -190,6 +190,19 @@ export const MoraleConfig = {
   // Combat events.
   killBonus: 3.0,
 
+  // --- Group rout ---
+  // Default for every soldier without Property.SELFISH_ROUT: the unit breaks
+  // and rallies as one body.
+  groupRout: {
+    // The unit routs when this fraction of its living members is at morale 0.
+    breakFraction: 0.4,
+    // A routing unit rallies when this fraction of its routers has recovered
+    // to the rally threshold. The rest rally with it, lifted to at least
+    // stragglerMoraleFraction of the threshold so they do not re-break at once.
+    rallyFraction: 0.6,
+    stragglerMoraleFraction: 0.5
+  },
+
   // --- Shatter ---
   // Shatter is a terminal routing state: a shattered soldier flees to the
   // map edge and can NEVER rally back. The extraction record treats

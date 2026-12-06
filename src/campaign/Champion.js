@@ -16,6 +16,7 @@ import {
   computeCombatMods,
   computeBodyguardMods,
   isNodeUnlockable,
+  findNode,
 } from './ChampionSkills.js';
 
 export class Champion {
@@ -110,6 +111,12 @@ export class Champion {
     c.level = typeof data.level === 'number' ? data.level : 1;
     c.unspentPoints = typeof data.unspentPoints === 'number' ? data.unspentPoints : 0;
     c.unlockedSkills = new Set(Array.isArray(data.unlockedSkills) ? data.unlockedSkills : []);
+    // A skill that no longer exists gives its point back.
+    for (const id of [...c.unlockedSkills]) {
+      if (findNode(id)) continue;
+      c.unlockedSkills.delete(id);
+      c.unspentPoints += 1;
+    }
     c.rosterEntryId = typeof data.rosterEntryId === 'string' ? data.rosterEntryId : null;
     return c;
   }

@@ -608,7 +608,7 @@ export const CombatConfig = {
 
   // --- Blood Thralls ---
   // Soldiers raised by the Blood Thrall champion skill. Half-statted, no
-  // morale, fixed 30-second lifetime, auto-target the champion's nearest
+  // morale, fixed 60-second lifetime, auto-target the champion's nearest
   // enemy. Spawned as their own units; when a fresh thrall spawns within
   // mergeRadius of an existing thrall unit of the same owner, it joins
   // that unit instead of forming a new one.
@@ -623,8 +623,8 @@ export const CombatConfig = {
     // Speed, accuracy, and stagger recovery are unchanged — a thrall is
     // a weaker fighter, not a slower one.
     statMultiplier: 0.5,
-    // Lifetime in sim ticks. 450 = 30 seconds at 15 Hz.
-    lifetimeTicks: 450,
+    // Lifetime in seconds, applied as a steady HP drain.
+    lifetimeSeconds: 60,
     // Distance within which a fresh thrall joins an existing thrall unit
     // instead of forming its own. Roughly two formation widths.
     mergeRadius: 6.0,
@@ -638,7 +638,7 @@ export const CombatConfig = {
   },
 
   // --- Blood Fury blast ---
-  // Damage-on-cooldown counter-punch that the Blood Fury champion skill
+  // Area counter-blast on cooldown that the Blood Fury champion skill
   // triggers when the champion is struck below 50% HP. Uses the same
   // charge formula as cavalry momentum: damage, knockback, throw,
   // knockdown — just driven off the champion's own mass multiplied by
@@ -648,7 +648,9 @@ export const CombatConfig = {
     // rounded. Kept separately so a future tuning pass can adjust the
     // tick count without re-editing the skill node.
     cooldownTicks: 900,
-    // Whether the blast also staggers the attacker for
+    // World units around the champion; every enemy inside is blasted.
+    radius: 2.5,
+    // Whether the blast also staggers those it hits for
     // staggerDurationTicks. True = the champion's counter-punch is a
     // real interrupt, not just a shove.
     staggers: true,

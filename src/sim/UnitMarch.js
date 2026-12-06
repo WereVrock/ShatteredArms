@@ -25,6 +25,13 @@ const MARCH_ANCHOR_SPEED = 1.3;
 // NEAREST soldier, leaving a small buffer against range-edge flicker.
 const FOCUS_TARGET_STANDOFF_BUFFER = 1.5;
 
+// A move order is over once the anchor stands on its destination and the
+// block has formed up on it (see settledAtDestination).
+const ARRIVAL_ANCHOR_EPS = 0.1;
+const ARRIVAL_SLOT_SLACK = 0.5;        // on top of the soldier's own tolerance
+const ARRIVAL_SETTLED_FRACTION = 0.8;  // a few stragglers do not hold the order
+const ARRIVAL_STALL_TICKS = 30;        // nobody walking this long: give up waiting
+
 // A crew unit whose shooters are released from their carriers (see
 // CrewPairing, unit.crewDontWaitActive) is paced by its shooters alone:
 // carriers trail behind instead of holding the block back.
@@ -35,6 +42,14 @@ function isUnpaced(unit, s) {
 // Scratch lists for the pacing speed (reused every tick).
 const paceBuf = [];
 const speedBuf = [];
+
+// Cohesion at bridges and gaps: followers walking their own way round to a slot
+// (soldier.waterDetour) and still this far from it are cut off. While more than
+// this share of the block is cut off the anchor waits for them, but never longer
+// than the tick cap, so one hopeless straggler group cannot freeze a unit.
+const CUT_OFF_SLOT_DIST = 3;
+const CUT_OFF_SHARE = 0.08;
+const CUT_OFF_MAX_WAIT_TICKS = 225;
 
 // Waypoint reach radius for the marching anchor.
 const PATH_WAYPOINT_REACH = 1.5;
@@ -196,6 +211,32 @@ export class UnitMarch {
     unit.formationMarchOrigin.z += (dz / dist) * step;
   }
 
+  // True when a move order has been carried out, whatever way the block ends
+  // up facing. Call once per tick: it counts the ticks nobody has walked.
+  static settledAtDestination(unit) {
+    // A partial path parks the anchor at orderTarget; otherwise it goes to
+    // _marchDestination, which absorbed re-orders move without orderTarget.
+    const goal = unit._pathPartial ? unit.orderTarget : unit._marchDestination;
+    const a = unit.formationMarchOrigin;
+    if (!goal || Math.hypot(goal.x - a.x, goal.z - a.z) > ARRIVAL_ANCHOR_EPS) {
+      unit._arrivalStallTicks = 0;
+      return false;
+    }
+    let total = 0, settled = 0, walking = false;
+    for (const s of unit.soldiers) {
+      if (!s.isAlive()) continue;
+      if (s.state !== 'idle' && s.state !== 'marching' && s.state !== 'ranged') continue;
+      total++;
+      if (s.movedThisTick) walking = true;
+      const d = Math.hypot(s.formationSlot.x - s.pos.x, s.formationSlot.z - s.pos.z);
+      if (d <= s.slotArrivalTolerance + ARRIVAL_SLOT_SLACK) settled++;
+    }
+    if (total === 0) return false;
+    unit._arrivalStallTicks = walking ? 0 : (unit._arrivalStallTicks || 0) + 1;
+    return settled >= total * ARRIVAL_SETTLED_FRACTION ||
+      unit._arrivalStallTicks >= ARRIVAL_STALL_TICKS;
+  }
+
   // Standoff distance (world units) the formation anchor halts at when
   // marching at a focus target. Melee units return 0 - they march all the
   // way to the enemy's center. Ranged units return a distance that puts
@@ -308,6 +349,29 @@ static avgFollowerSlotDist(unit, aliveSoldiers) {
     const current = UnitMarch.avgFollowerSlotDist(unit, aliveSoldiers);
     if (current === null) return false;
     return current > unit._followerSlotDist + 0.005;
+  }
+
+  // True while too much of the block is cut off from its slots (see above).
+  // Also keeps unit.cutOff for FormationSqueeze. Call once per marching tick.
+  static waitingForCutOff(unit, aliveSoldiers) {
+    let cut = 0;
+    let total = 0;
+    for (const s of aliveSoldiers) {
+      if (unit._marchReleased.has(s.id) || isUnpaced(unit, s)) continue;
+      if (s.state !== 'idle' && s.state !== 'marching') continue;
+      total++;
+      if (!s.waterDetour) continue;
+      const dx = s.formationSlot.x - s.pos.x;
+      const dz = s.formationSlot.z - s.pos.z;
+      if (dx * dx + dz * dz > CUT_OFF_SLOT_DIST * CUT_OFF_SLOT_DIST) cut++;
+    }
+    unit.cutOff = cut > Math.max(1, total * CUT_OFF_SHARE);
+    if (!unit.cutOff) {
+      unit._cutOffTicks = 0;
+      return false;
+    }
+    unit._cutOffTicks = (unit._cutOffTicks || 0) + 1;
+    return unit._cutOffTicks <= CUT_OFF_MAX_WAIT_TICKS;
   }
 
   // A soldier releases from block-following once the LIVE anchor-to-target

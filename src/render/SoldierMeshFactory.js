@@ -54,12 +54,14 @@ import { createBeastMount } from './mesh/BeastMountBuilder.js';
 import {
   createMediumBeastMount,
   createSimpleBeastMount,
-  createUltraSimpleBeastMount,
+  createUltraSimpleBeastMount
+} from './mesh/BeastLodModels.js';
+import {
+  createHoundBase,
   createMediumHoundBase,
   createSimpleHoundBase,
   createUltraSimpleHoundBase
-} from './mesh/BeastLodModels.js';
-import { createHoundBase } from './mesh/HoundBuilder.js';
+} from './mesh/HoundBuilder.js';
 import {
   createChargobBeast,
   createMediumChargobBeast,
@@ -157,7 +159,8 @@ function pick(t1, t2, t3, t4) {
 
 const _pickBlob = pick(createBlobBody, createMediumHumanBody, createSimpleHumanBody, createUltraHumanBody);
 const _pickGoblin = pick(createGoblinBody, createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody);
-const _pickElite = pick(createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody);
+const _pickHobgoblin = pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody);
+const _pickElite =pick(createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody);
 
 export const SoldierMeshFactory = {
   // Set the LOD tier used by subsequent builder calls. Also clears the look
@@ -176,7 +179,8 @@ export const SoldierMeshFactory = {
   // simplified variants. Falls through to detailed at every tier.
   createGoblinSlaveBody: pick(createGoblinSlaveBody, createGoblinSlaveBody, createGoblinSlaveBody, createGoblinSlaveBody),
   createSkeletonBody: pick(createSkeletonBody, createMediumSkeletonBody, createSimpleSkeletonBody, createUltraSimpleSkeletonBody),
-  createHobgoblinBody: pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody),
+  // The seed picks the individual's skin, steel, cloth shade and helmet fitting.
+  createHobgoblinBody: (color) => _pickHobgoblin(color, seedArg()),
   // The Goblin Warlord is a unique character; the detailed-tier armored body
   // is the only representation.
   createGoblinWarlordBody: pick(createGoblinWarlordBody, createGoblinWarlordBody, createGoblinWarlordBody, createGoblinWarlordBody),
@@ -214,11 +218,11 @@ export const SoldierMeshFactory = {
     const pickBeast = pick(createBeastMount, createMediumBeastMount, createSimpleBeastMount, createUltraSimpleBeastMount);
     return () => pickBeast(seedArg());
   })(),
-  // Goblin war hound. Only the detailed builder exists.
+  // Goblin war hound. Takes the team colour for its collar, armour and paint.
   // The seed picks the individual's coat, marks and eye colour (see HoundBuilder).
   createHoundBase: (() => {
     const pickHound = pick(createHoundBase, createMediumHoundBase, createSimpleHoundBase, createUltraSimpleHoundBase);
-    return () => pickHound(seedArg());
+    return (color) => pickHound(seedArg(), color);
   })(),
   // Chargob beast (riderless). Takes the team colour for its girth bands.
   createChargobBeast: (() => {

@@ -108,10 +108,6 @@ const STYLE_TEXT = `
   .amv-card:hover { border-color: #6a8ac0; }
   .amv-card.amv-locked { cursor: default; }
   .amv-card.amv-dragging { opacity: 0.35; }
-  .amv-card.amv-merge-target {
-    border-color: #e0c060;
-    box-shadow: 0 0 10px rgba(224, 192, 96, 0.55);
-  }
   .amv-card.amv-drop-hover { background: #2e3a4e; border-color: #8ad0d0; }
   .amv-card-icon { position: relative; width: 52px; height: 52px; }
   .amv-card-icon svg {
@@ -144,25 +140,6 @@ const STYLE_TEXT = `
     letter-spacing: 1.2px;
     text-transform: uppercase;
     color: #e0c060;
-  }
-  .amv-split-btn {
-    margin-top: 2px;
-    padding: 2px 12px;
-    font-family: inherit;
-    font-size: 10.5px;
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-    color: #b8c8dc;
-    background: #2a3342;
-    border: 1px solid #3f4d63;
-    border-radius: 4px;
-    cursor: pointer;
-    transition: background 0.1s, border-color 0.1s, color 0.1s;
-  }
-  .amv-split-btn:hover {
-    background: #34425a;
-    border-color: #6a8ac0;
-    color: #eef2f8;
   }
   .amv-slot {
     display: flex;
@@ -206,50 +183,6 @@ const STYLE_TEXT = `
     font-weight: 600;
   }
   .amv-btn.amv-primary:hover:not(:disabled) { background: #3a7248; }
-
-  .amv-menu {
-    position: absolute;
-    z-index: 5;
-    min-width: 230px;
-    max-width: 300px;
-    padding: 6px;
-    background: #1a1f28;
-    border: 1px solid #3a4a5e;
-    border-radius: 8px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
-    box-sizing: border-box;
-  }
-  .amv-menu-title {
-    padding: 4px 8px 6px;
-    font-size: 11px;
-    color: #8a9ab0;
-    letter-spacing: 1.4px;
-    text-transform: uppercase;
-  }
-  .amv-menu-item {
-    display: block;
-    width: 100%;
-    margin-top: 4px;
-    padding: 7px 10px;
-    text-align: left;
-    font-family: inherit;
-    color: #dde5ee;
-    background: #232a36;
-    border: 1px solid #2a3544;
-    border-radius: 5px;
-    cursor: pointer;
-    box-sizing: border-box;
-    transition: background 0.1s, border-color 0.1s;
-  }
-  .amv-menu-item:hover { background: #2e3a4e; border-color: #6a8ac0; }
-  .amv-menu-label { display: block; font-size: 13px; font-weight: 600; }
-  .amv-menu-detail {
-    display: block;
-    margin-top: 2px;
-    font-size: 11px;
-    color: #7a8a9e;
-    font-variant-numeric: tabular-nums;
-  }
 
   .amv-reject { animation: amv-shake 0.25s; }
   @keyframes amv-shake {

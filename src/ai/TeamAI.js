@@ -40,6 +40,7 @@ import { toSimSpeed } from '../config/SpeedScale.js';
 import { getTierConfig, DEFAULT_AI_TIER } from '../config/AITierConfig.js';
 import { isCavalry as isCavalryClass, isCavalryForAI as isCavalryForAIClass, isRanged as isRangedClass, isSwordsmen as isSwordsmenClass, getRangedRange } from '../config/UnitClasses.js';
 import { PlanScheduler } from './PlanScheduler.js';
+import { ThreatMap } from './ThreatMap.js';
 import { UnitBehaviorRegistry } from './UnitBehaviorRegistry.js';
 import { UnitIntentRegistry } from './UnitIntent.js';
 import { BattleAssessment } from './BattleAssessment.js';
@@ -58,6 +59,7 @@ import { TerrainSense } from './TerrainSense.js';
 import { RunDirector } from './RunDirector.js';
 import { CrossingAdvance } from './CrossingAdvance.js';
 import { HoundDirector } from './HoundDirector.js';
+import { ChargobDirector } from './ChargobDirector.js';
 import { AIProfiler } from './AIProfiler.js';
 
 export class TeamAI {
@@ -407,8 +409,9 @@ tick() {
       if (t % decisionInterval === 0) {
         const _tD = AIProfiler.t();
         this._decide();
-        HoundDirector.update(this.teamUnits,
-          this.allUnits.filter(u => u.teamId !== this.teamId));
+        const foes = this.allUnits.filter(u => u.teamId !== this.teamId);
+        HoundDirector.update(this.teamUnits, foes);
+        ChargobDirector.update(this.teamUnits, foes);
         AIProfiler.mark('unitLoop');
         AIProfiler.add('DECIDE total', _tD);
       }
@@ -683,7 +686,7 @@ tick() {
         : 'defence';
       const archerPressureFlip = strengthStance === 'defence' &&
         this._shouldFlipForArcherPressure(enemyUnits);
-      this._stance = archerPressureFlip ? 'offence' : strengthStance;
+      this._stance = this.tierCfg.forceStance || (archerPressureFlip ? 'offence' : strengthStance);
       AIDebugLog.log('posture', this.tickCounter,
         `team=${this.teamId} STANCE=${this._stance} (initial strengthRatio=${this.assessment.strengthRatio.toFixed(2)}` +
         `${archerPressureFlip ? ', archerPressure=flip' : ''})`);
@@ -700,7 +703,7 @@ tick() {
     // Once _stance is 'offence', this never runs again. There is no
     // offence->defence path — a decision to close distance under ranged
     // pressure must not be second-guessed on the next casualty.
-    if (this._stance === 'defence') {
+    if (this._stance === 'defence' && !this.tierCfg.forceStance) {
       const currentCombatants = this._effectiveCombatantCount(this.teamUnits);
       const combatantLoss = this._lastEffectiveCombatantCount !== null &&
                             currentCombatants < this._lastEffectiveCombatantCount;
@@ -924,6 +927,7 @@ tick() {
 
     AIProfiler.mark('worldCtx+alarms');
     this._updateReserveDeployment(contexts, enemyUnits);
+    if (this.tierCfg.flankThreatReflex) this._flankThreatReflex(contexts, enemyUnits);
     AIProfiler.mark('reserve');
 
     // Single shared team objective for this decision cycle. Every
@@ -1336,9 +1340,12 @@ tick() {
       return true;
     });
 
-    const concentrationFraction = objectiveUnit
+    // Experimental tier only: scale concentration by the tier knob.
+    const aggr = this.tierCfg.useConcentrationAggressiveness
+      ? (this.tierCfg.concentrationAggressiveness || 1) : 1;
+    const concentrationFraction = Math.min(1, aggr * (objectiveUnit
       ? AIConfig.winPlannerConcentrationFraction
-      : AIConfig.weakPointConcentrationFraction;
+      : AIConfig.weakPointConcentrationFraction));
     const concentrationCount = Math.max(1, Math.round(eligible.length * concentrationFraction));
 
     // C3: press posture loosens how far a unit will detour to join the
@@ -1360,7 +1367,7 @@ tick() {
       const { dist: weakDist } = centerTowardUnit(u, weakUnit);
       const detourRatio = weakDist / nearestDist;
       const baseMaxDetour = objectiveUnit ? AIConfig.winPlannerMaxDetourRatio : AIConfig.weakPointMaxDetourRatio;
-      const maxDetour = baseMaxDetour * detourMult;
+      const maxDetour = baseMaxDetour * detourMult * aggr;
       if (detourRatio > maxDetour) continue;
 
       scored.push({ unit: u, detourRatio });
@@ -1386,6 +1393,12 @@ tick() {
       const ctx = contexts.get(unit.id);
       if (!ctx || ctx.role !== 'reserve') continue;
       if (this._deployedReserveIds.has(unit.id)) continue;
+
+      // Experimental tier: no unit sits idle in reserve.
+      if (this.tierCfg.deployReservesAtOnce) {
+        this._deployedReserveIds.add(unit.id);
+        continue;
+      }
 
       const center = unit.getCenter();
 
@@ -1422,6 +1435,34 @@ tick() {
         this._deployedReserveIds.add(unit.id);
       }
     }
+  }
+
+  // Experimental tier: enemy cavalry about to hit one of ours wakes the
+  // reserve unit nearest to the threatened unit, whatever the stance.
+  _flankThreatReflex(contexts, enemyUnits) {
+    if (!contexts) return;
+    if (!this._threatMap) this._threatMap = new ThreatMap();
+    const threats = this._threatMap.assess(
+      enemyUnits, this.teamUnits, this.tickCounter,
+      this.tierCfg.flankThreatHorizonSeconds ?? 4,
+      this.tierCfg.flankThreatHitRadius ?? 7
+    );
+    if (threats.length === 0) return;
+    const reserves = this.teamUnits.filter(u => {
+      if (u.isDefeated() || this._deployedReserveIds.has(u.id)) return false;
+      const ctx = contexts.get(u.id);
+      return ctx && ctx.role === 'reserve';
+    });
+    if (reserves.length === 0) return;
+    const hit = threats[0].target.getCenter();
+    let best = null;
+    let bestD = Infinity;
+    for (const r of reserves) {
+      const c = r.getCenter();
+      const d = Math.hypot(c.x - hit.x, c.z - hit.z);
+      if (d < bestD) { bestD = d; best = r; }
+    }
+    if (best && bestD <= AIConfig.reserveDeployRadius * 2) this._deployedReserveIds.add(best.id);
   }
 
   // Assigns a small number of line units (preferring swordsmen, then
@@ -1834,12 +1875,13 @@ tick() {
       const type = unitTypeOf(eu);
       if (!type) continue;
       const weapon = type.weaponType;
-      if (weapon !== 'spear' && weapon !== 'sword') continue;
+      // Short spears hit slowed cavalry hard, so they count too.
+      if (weapon !== 'spear' && weapon !== 'sword' && weapon !== 'shortSpear') continue;
 
       const alive = eu.getAliveSoldiers().filter(s => !s.isRouting);
       if (alive.length === 0) continue;
 
-      const ratio = weapon === 'spear'
+      const ratio = weapon !== 'sword'
         ? AIConfig.cavalryDisengageSpearmanRatio
         : AIConfig.cavalryDisengageSwordsmanRatio;
       if (alive.length <= cavAlive * ratio) continue;

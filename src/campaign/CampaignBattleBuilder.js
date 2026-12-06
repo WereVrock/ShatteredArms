@@ -2,7 +2,7 @@
 import { UnitFamilies } from './UnitFamilies.js';
 import { CampaignConfig } from './CampaignConfig.js';
 import { isRanged } from '../config/UnitClasses.js';
-import { unitXpProgress } from './UnitXp.js';
+import { earnsUnitXp, unitXpProgress } from './UnitXp.js';
 import { championXpProgress } from './ChampionSkills.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { raceOf } from '../config/RaceConfig.js';
@@ -11,6 +11,7 @@ import { layoutRoster } from '../scenarios/RosterLayout.js';
 import { CampaignArmy } from './CampaignArmy.js';
 import { AIRosterCap } from './AIRosterCap.js';
 import { HoundRoster } from './HoundRoster.js';
+import { aliveRankAndFile, countAfterOfficerLosses, escapedRankAndFile } from './OfficerOutcome.js';
 
 // Builds a scenario object for main.js's startScenario from a campaign state,
 // plus the AI roster generator used when a battle begins. The scenario's
@@ -136,8 +137,6 @@ function buildFirstBattleRoster(difficulty) {
   if (bonus <= 0) return entries;
 
   const bonusPool = UnitFamilies.campaignPoolTypeIds('ai');
-  // Separate counter: merging at the cap shrinks entries.length, so ids
-  // derived from it could collide.
   let nextAiId = entries.length;
 
   const MAX_EXTRA_UNITS = 20;
@@ -261,8 +260,8 @@ export function generateAIRoster(battleIndex, survivors = [], difficulty = 'norm
       continue;
     }
 
-    // At the cap the AI merges a pair to make room, or buys only a type
-    // that merges into an existing unit. A refused purchase costs nothing.
+    // At the cap a purchase upgrades a unit of the same type. A refused
+    // purchase costs nothing.
     const placed = AIRosterCap.tryAdd(entries, {
       id: `ai-${battleIndex}-${i}`,
       typeId: offer.typeId,
@@ -308,7 +307,7 @@ export function processAISurvivors(aiRoster, simulation) {
   const aliveByUnitId = new Map();
   for (const unit of simulation.units) {
     if (unit.teamId !== 'red') continue;
-    aliveByUnitId.set(unit.id, unit.getAliveSoldiers().length);
+    aliveByUnitId.set(unit.id, aliveRankAndFile(unit));
   }
 
   const extractedByUnit = new Map();
@@ -322,10 +321,12 @@ export function processAISurvivors(aiRoster, simulation) {
     extractedByUnit.set(ex.unitId, ex.escapedCount);
   }
 
+  const unitById = new Map(simulation.units.map(u => [u.id, u]));
   const survivors = [];
   for (const entry of aiRoster) {
+    const unit = unitById.get(entry.id);
     const aliveCount = aliveByUnitId.get(entry.id) || 0;
-    const escaped = extractedByUnit.get(entry.id) || 0;
+    const escaped = escapedRankAndFile(unit, extractedByUnit.get(entry.id) || 0);
 
     // Per-soldier recording roll for routing escapees.
     let recordedEscaped = 0;
@@ -333,15 +334,20 @@ export function processAISurvivors(aiRoster, simulation) {
       if (Math.random() < 0.5) recordedEscaped++;
     }
 
-    const count = aliveCount + recordedEscaped;
-    if (count / entry.maxCount < 0.2) continue;
+    const through = aliveCount + recordedEscaped;
+    if (through / entry.maxCount < 0.2) continue;
+    // A unit without officers is gone; fallen officers cost a soldier each.
+    const tally = { ...entry, officersLost: [...(entry.officersLost || [])] };
+    const count = countAfterOfficerLosses(unit, through, tally);
+    if (count <= 0) continue;
 
     survivors.push({
       id: entry.id,
       typeId: entry.typeId,
       isUndead: entry.isUndead,
       aliveCount: count,
-      maxCount: entry.maxCount
+      maxCount: entry.maxCount,
+      officersLost: tally.officersLost
     });
   }
 
@@ -405,7 +411,7 @@ function buildUnits(state) {
 function applyPlayerUnitLevels(playerUnits, playerRoster) {
   const levelById = new Map();
   for (const entry of playerRoster) {
-    if (entry.level && entry.level > 1) levelById.set(entry.id, entry.level);
+    if (earnsUnitXp(entry) && entry.level > 1) levelById.set(entry.id, entry.level);
   }
   if (levelById.size === 0) return;
 
@@ -451,7 +457,7 @@ function annotateUnitProgression(playerUnits, playerRoster) {
 
   for (const unit of playerUnits) {
     const entry = entryById.get(unit.id);
-    if (!entry) continue;
+    if (!entry || !earnsUnitXp(entry)) continue;
     unit.unitLevel = entry.level || 1;
     const prog = unitXpProgress(entry.level || 1, entry.xp || 0);
     unit.unitXpFrac = prog.frac;
@@ -575,16 +581,6 @@ function applyChampionToUnit(unit, champion) {
 
     if (bodyguardMods.bodyguardShieldHpMult && bg.hasShield) {
       bg.shieldHp = Math.round(bg.shieldHp * bodyguardMods.bodyguardShieldHpMult);
-    }
-
-    if (bodyguardMods.bodyguardMoraleBonus) {
-      bg.maxMorale = Math.round(bg.maxMorale + bodyguardMods.bodyguardMoraleBonus);
-      bg.baseMaxMorale = bg.maxMorale;
-      bg.morale = bg.maxMorale;
-    }
-
-    if (bodyguardMods.bodyguardCannotRout) {
-      bg.cannotRoutWhileChampionLives = true;
     }
 
     if (bodyguardMods.shoulderToShoulder) {

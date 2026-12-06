@@ -38,6 +38,7 @@ import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
 import { colored, shadedPart, addTaper } from './MountParts.js';
 import { HORSE_COATS, rollHorseLook } from './HorseBuilder.js';
+import { HOBGOBLIN_SKINS, HOBGOBLIN_METALS, HOBGOBLIN_CLOTH_SHADES, rollHobgoblinLook } from './HobgoblinLook.js';
 import { HelmetFactory } from '../HelmetFactory.js';
 import { rollHumanLook, templateMaterial, addHumanOutfit } from './HumanLook.js';
 import {
@@ -352,19 +353,22 @@ const HOBGOBLIN_UPPER_PROFILE = [
   new THREE.Vector2(0.000, HOBGOBLIN_UPPER_HEIGHT)
 ];
 
-export function createMediumHobgoblinBody(color) {
+export function createMediumHobgoblinBody(color, seed) {
   const group = new THREE.Group();
+  const look = rollHobgoblinLook(seed);
 
-  const skinColor = new THREE.Color(color).lerp(new THREE.Color(0x5a6a3a), 0.50);
+  const skinColor = new THREE.Color(color).lerp(new THREE.Color(HOBGOBLIN_SKINS[look.skin]), 0.50);
   const mat = new THREE.MeshLambertMaterial({ color: skinColor });
 
-  // Cached materials — uniform metal and a per-team cloth. Not disposed on
-  // rebuildModel; they are shared across every hobgoblin of the same team.
-  const metalMat = cachedMaterial('medium.hobgoblin.metalMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x50505a }));
-  const clothMat = cachedMaterial(`medium.hobgoblin.clothMat.${color}`, () =>
+  // Cached materials — a steel shade and a per-team cloth. Not disposed on
+  // rebuildModel; they are shared across hobgoblins of the same look.
+  const metalHex = HOBGOBLIN_METALS[look.metal];
+  const clothShade = HOBGOBLIN_CLOTH_SHADES[look.cloth];
+  const metalMat = cachedMaterial(`medium.hobgoblin.metalMat.${metalHex}`, () =>
+    new THREE.MeshLambertMaterial({ color: metalHex }));
+  const clothMat = cachedMaterial(`medium.hobgoblin.clothMat.${color}.${clothShade}`, () =>
     new THREE.MeshLambertMaterial({
-      color: new THREE.Color(color).multiplyScalar(0.82),
+      color: new THREE.Color(color).multiplyScalar(clothShade),
       side: THREE.DoubleSide
     }));
 

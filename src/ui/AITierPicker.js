@@ -45,6 +45,13 @@ const OPTIONS = [
     label: 'Weakened',
     title: 'The AI plays with visible holes — fixed-timer cavalry disengage, '
          + 'uninformed router chases, ignores the cavalry-balance read.'
+  },
+  {
+    id: 'experimental',
+    label: 'Experimental',
+    title: 'Best plus untested ideas: combined-arms and hammer-and-anvil '
+         + 'plans, harder weak-point focus, flank-threat reflex. May be '
+         + 'stronger or weaker than Best.'
   }
 ];
 

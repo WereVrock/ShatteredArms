@@ -39,6 +39,12 @@
 import * as THREE from 'three';
 import { cachedGeometry } from './MeshCache.js';
 import { mergeGeometries, partMatrix, poseMatrix } from './MeshMerge.js';
+import { createHobgoblinCrest } from './HobgoblinCrest.js';
+import {
+  HOBGOBLIN_SKINS, HOBGOBLIN_METALS, HOBGOBLIN_CLOTH_SHADES,
+  HOBGOBLIN_HELMS, HOBGOBLIN_NOSES, HOBGOBLIN_EARS,
+  rollHobgoblinLook
+} from './HobgoblinLook.js';
 import {
   getHobgoblinMetalMaterial,
   getHobgoblinClothMaterial,
@@ -137,19 +143,21 @@ const HOBGOBLIN_PAULDRON_RADIUS = 0.075;
 
 // --- builder ---------------------------------------------------------------
 
-export function createHobgoblinBody(teamColor) {
+// seed: any integer (SoldierView passes soldier.id). Omit for a random look.
+export function createHobgoblinBody(teamColor, seed) {
   const group = new THREE.Group();
+  const look = rollHobgoblinLook(seed);
 
   // Per-instance: SoldierView tints this toward black as HP drops.
   const skinColor = new THREE.Color(teamColor).lerp(
-    new THREE.Color(HOBGOBLIN_SKIN), HOBGOBLIN_TINT
+    new THREE.Color(HOBGOBLIN_SKINS[look.skin]), HOBGOBLIN_TINT
   );
   const skinMat = new THREE.MeshLambertMaterial({ color: skinColor });
-  const metalMat = getHobgoblinMetalMaterial();
-  const clothMat = getHobgoblinClothMaterial(teamColor);
+  const metalMat = getHobgoblinMetalMaterial(HOBGOBLIN_METALS[look.metal]);
+  const clothMat = getHobgoblinClothMaterial(teamColor, HOBGOBLIN_CLOTH_SHADES[look.cloth]);
 
   // Body-space skin: lower torso + head + nose + two ears.
-  addBodySkin(group, skinMat);
+  addBodySkin(group, skinMat, look);
 
   // Body-space armor: belt + helmet (merged).
   group.add(createHobgoblinBodyArmor(metalMat, {
@@ -158,7 +166,8 @@ export function createHobgoblinBody(teamColor) {
     headY: HOBGOBLIN_HEAD_Y,
     headRadius: HOBGOBLIN_HEAD_RADIUS,
     headZ: HOBGOBLIN_HEAD_Z,
-    cachePrefix: 'hobgoblin'
+    cachePrefix: 'hobgoblin',
+    helm: HOBGOBLIN_HELMS[look.helm]
   }));
 
   // Cloth skirt hanging from the belt — team-colour carry.
@@ -171,7 +180,16 @@ export function createHobgoblinBody(teamColor) {
   }));
 
   // Upper torso + cuirass + pauldrons inside the slouch pivot.
-  addUpperTorsoAndArmor(group, skinMat, metalMat);
+  // One family crest, worn in one place (chest, back, shoulder, helmet, belt).
+  const crest = createHobgoblinCrest(look, {
+    headY: HOBGOBLIN_HEAD_Y, headZ: HOBGOBLIN_HEAD_Z, headRadius: HOBGOBLIN_HEAD_RADIUS,
+    beltY: HOBGOBLIN_BELT_Y, beltRadius: HOBGOBLIN_BELT_RADIUS,
+    upperProfile: HOBGOBLIN_UPPER_PROFILE, pad: HOBGOBLIN_CUIRASS_PAD,
+    pauldronX: HOBGOBLIN_PAULDRON_X, pauldronY: HOBGOBLIN_PAULDRON_Y,
+    pauldronRadius: HOBGOBLIN_PAULDRON_RADIUS
+  });
+  if (crest.parent === 'body') group.add(crest.mesh);
+  addUpperTorsoAndArmor(group, skinMat, metalMat, crest.parent === 'pivot' ? crest.mesh : null);
 
   addHobgoblinLegs(group, skinMat);
 
@@ -181,8 +199,11 @@ export function createHobgoblinBody(teamColor) {
 
 // --- lower torso + head + nose + ears (body-space skin mesh) ---------------
 
-function addBodySkin(group, mat) {
-  const geo = cachedGeometry('hobgoblin.bodySkinGeo', () => {
+function addBodySkin(group, mat, look) {
+  const noseScale = HOBGOBLIN_NOSES[look.nose];
+  const earScale = HOBGOBLIN_EARS[look.ear];
+  const earLength = HOBGOBLIN_EAR_LENGTH * earScale;
+  const geo = cachedGeometry(`hobgoblin.bodySkinGeo.${look.nose}.${look.ear}`, () => {
     const entries = [
       {
         geometry: new THREE.LatheGeometry(
@@ -203,11 +224,11 @@ function addBodySkin(group, mat) {
 
     // Nose — shorter and blunter than the goblin's.
     entries.push({
-      geometry: new THREE.ConeGeometry(0.045, 0.14, 6),
+      geometry: new THREE.ConeGeometry(0.045 * noseScale, 0.14 * noseScale, 6),
       matrix: partMatrix(
         0,
         HOBGOBLIN_HEAD_Y - 0.020,
-        HOBGOBLIN_HEAD_Z + HOBGOBLIN_HEAD_RADIUS - 0.02,
+        HOBGOBLIN_HEAD_Z + HOBGOBLIN_HEAD_RADIUS - 0.02 + 0.07 * (noseScale - 1),
         Math.PI / 2 + 0.30, 0, 0
       )
     });
@@ -231,12 +252,12 @@ function addBodySkin(group, mat) {
         HOBGOBLIN_HEAD_Y - 0.055,
         HOBGOBLIN_HEAD_Z - 0.020
       );
-      const position = base.clone().addScaledVector(dir, HOBGOBLIN_EAR_LENGTH / 2);
+      const position = base.clone().addScaledVector(dir, earLength / 2);
       const quaternion = new THREE.Quaternion().setFromUnitVectors(up, dir);
       const scale = new THREE.Vector3(0.32, 1, 1);
 
       entries.push({
-        geometry: new THREE.ConeGeometry(0.035, HOBGOBLIN_EAR_LENGTH, 4),
+        geometry: new THREE.ConeGeometry(0.035, earLength, 4),
         matrix: poseMatrix(position, quaternion, scale)
       });
     }
@@ -249,7 +270,7 @@ function addBodySkin(group, mat) {
 
 // --- upper torso + armor (slouch-pivot-local) ------------------------------
 
-function addUpperTorsoAndArmor(group, skinMat, metalMat) {
+function addUpperTorsoAndArmor(group, skinMat, metalMat, crestMesh) {
   const pivot = new THREE.Group();
   pivot.position.set(0, HOBGOBLIN_WAIST_Y, 0);
   pivot.rotation.x = HOBGOBLIN_SLOUCH_RAD;
@@ -271,6 +292,7 @@ function addUpperTorsoAndArmor(group, skinMat, metalMat) {
     cachePrefix: 'hobgoblin'
   });
   pivot.add(armorMesh);
+  if (crestMesh) pivot.add(crestMesh);
 
   group.add(pivot);
 }

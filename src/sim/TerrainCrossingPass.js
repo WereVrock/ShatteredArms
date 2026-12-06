@@ -93,6 +93,7 @@ function waterOnRoute(terrain, a, b) {
         const nz = cz + (d === 2 ? 1 : d === 3 ? -1 : 0);
         if (nx < ix0 || nx > ix1 || nz < iz0 || nz > iz1) continue;
         const n = nz * cols + nx;
+        if (types[n] === TerrainType.VOLCANO) continue;
         const step = isWaterType(types[n]) ? 1 : 0;
         if (level + step >= cost[n]) continue;
         cost[n] = level + step;

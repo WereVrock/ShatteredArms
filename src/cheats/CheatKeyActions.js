@@ -3,15 +3,15 @@
 // Pure sim logic, no DOM. Each action is { id, label, run(sim, playerTeamId, point) }
 // and returns a short status message. `run` is null for the "nothing" entry.
 //
-// The warlord blast actions call CombatResolutionSystem.applyBloodFuryBlast,
-// the same method the warlord's own Blood Fury uses, so tuning the warlord
-// (CombatConfig.bloodFury, the blood_fury skill node) tunes the cheat too.
+// The warlord blast actions call the same CombatResolutionSystem methods the
+// warlord's own Blood Fury uses, so tuning the warlord (CombatConfig.bloodFury,
+// the blood_fury skill node) tunes the cheat too, apart from the area radius.
 
 import { findNode } from '../campaign/ChampionSkills.js';
 import { killSoldier } from './BattleCheats.js';
 
-// Area blast radius (world units) around the cursor. Blood Fury itself is
-// single-target, so this number exists only for the cheat.
+// Area blast radius (world units) around the cursor. Wider than Blood Fury's
+// own (CombatConfig.bloodFury.radius).
 export const AREA_BLAST_RADIUS = 6.0;
 
 function nearestSoldier(sim, p, accept) {
@@ -82,21 +82,10 @@ function blastNearestEnemy(sim, playerTeamId, p) {
 function blastArea(sim, playerTeamId, p) {
   const champ = findWarlord(sim, playerTeamId);
   if (!champ) return 'No living champion on the field.';
-  const r2 = AREA_BLAST_RADIUS * AREA_BLAST_RADIUS;
-  // Snapshot first: the blast kills soldiers and queues thralls.
-  const targets = [];
-  for (const s of sim.getAllSoldiers()) {
-    if (!s.isAlive() || s.teamId === champ.teamId) continue;
-    const dx = s.pos.x - p.x;
-    const dz = s.pos.z - p.z;
-    if (dx * dx + dz * dz <= r2) targets.push(s);
-  }
-  const mass = blastMassOf(champ);
   const origin = { pos: { x: p.x, z: p.z } };
-  for (const t of targets) {
-    sim.combatResolutionSystem.applyBloodFuryBlast(champ, t, mass, origin);
-  }
-  return `Warlord blast hit ${targets.length} enemies (radius ${AREA_BLAST_RADIUS}).`;
+  const n = sim.combatResolutionSystem.applyBloodFuryArea(
+    champ, sim.unitsById, blastMassOf(champ), AREA_BLAST_RADIUS, origin);
+  return `Warlord blast hit ${n} enemies (radius ${AREA_BLAST_RADIUS}).`;
 }
 
 export const KEY_ACTIONS = [

@@ -17,7 +17,7 @@ import { CampaignConfig } from './CampaignConfig.js';
 
 // Returns [{ typeId, isUndead }, ...]. `roster` is accepted for API
 // compatibility with the previous signature and is currently unused.
-export function generateRewards(roster, modifiers = null) {
+export function generateRewards(roster, modifiers = null, armyRace = 'free') {
   const offers = [];
 
   // Champion passives can shift the base skeleton chance for this reward
@@ -27,7 +27,7 @@ export function generateRewards(roster, modifiers = null) {
   const skeletonChance = CampaignConfig.skeletonOfferChance * skeletonMult;
 
   for (let i = 0; i < CampaignConfig.rewardBaseOffers; i++) {
-    offers.push(UnitFamilies.randomOffer({ skeletonChance }));
+    offers.push(UnitFamilies.randomOffer({ skeletonChance, armyRace }));
   }
 
   // Champion passive: guaranteed goblin offer. If the base roll produced
@@ -35,14 +35,14 @@ export function generateRewards(roster, modifiers = null) {
   // than appending keeps the offer count stable across champions.
   if (modifiers?.guaranteedGoblinOffer
       && !offers.some(o => UnitFamilies.isGoblinTypeId(o.typeId))) {
-    offers[offers.length - 1] = UnitFamilies.randomGoblinOffer({ skeletonChance });
+    offers[offers.length - 1] = UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace });
   }
 
   const hasGoblin = offers.some(o => UnitFamilies.isGoblinTypeId(o.typeId));
   if (!hasGoblin) return offers;
 
   // Guaranteed goblin slot.
-  offers.push(UnitFamilies.randomGoblinOffer({ skeletonChance }));
+  offers.push(UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace }));
 
   // Optional duplicate-goblin slot.
   if (Math.random() < CampaignConfig.rewardDuplicateGoblinChance) {

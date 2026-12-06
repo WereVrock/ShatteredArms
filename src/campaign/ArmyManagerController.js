@@ -1,22 +1,17 @@
 // ===== ArmyManagerController.js =====
 // Connects ArmyManagerView to the campaign state. Builds the view model
-// from the roster and turns drag/drop/split gestures into CampaignArmy,
-// UnitMerge and UnitSplit operations. The view never touches state; this
-// class never touches the DOM beyond the view it owns.
+// from the roster and turns drag/drop gestures into CampaignArmy operations.
+// The view never touches state; this class never touches the DOM beyond the
+// view it owns.
 //
 // Drop on a card:
-//   same type          -> merge the dragged unit into the target
 //   reserve onto field -> move into an open slot, or swap when none is open
 //   field onto reserve -> swap
 // Drop on an area (or an open slot): move there if allowed.
-//
-// Split (from a card's Split menu):
-//   the unit is divided in two (see UnitSplit). The new piece is fielded
-//   when a slot is open, otherwise it waits in reserve, same as a purchase.
 
 import { CampaignArmy } from './CampaignArmy.js';
-import { canMerge, mergeInRoster } from './UnitMerge.js';
-import { SplitMode, previewSplit, splitInRoster } from './UnitSplit.js';
+import { sizeLabel } from './UnitSize.js';
+import { earnsUnitXp } from './UnitXp.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { unitIconSvg } from '../ui/UnitIcon.js';
 import { ArmyManagerView } from '../ui/ArmyManagerView.js';
@@ -39,16 +34,10 @@ export class ArmyManagerController {
     this.view.show({
       getModel: () => this._buildModel(state),
 
-      canMerge: (dragId, targetId) => canMerge(find(targetId), find(dragId)),
-
       onDropOnCard: (dragId, targetId) => {
         const dragged = find(dragId);
         const target = find(targetId);
         if (!dragged || !target || dragged === target) return false;
-
-        if (canMerge(target, dragged)) {
-          return mergeInRoster(state.roster, targetId, dragId) ? changed() : false;
-        }
 
         const draggedFielded = CampaignArmy.isFielded(dragged);
         const targetFielded = CampaignArmy.isFielded(target);
@@ -68,13 +57,6 @@ export class ArmyManagerController {
         if (CampaignArmy.isFielded(entry) === wantFielded) return true;
         return CampaignArmy.setFielded(state.roster, dragId, wantFielded, cap())
           ? changed() : false;
-      },
-
-      onSplit: (id, mode) => {
-        const created = splitInRoster(state.roster, id, mode);
-        if (!created) return false;
-        CampaignArmy.placeNew(state.roster, created, cap());
-        return changed();
       },
 
       onFill: () => (
@@ -107,47 +89,17 @@ export class ArmyManagerController {
   _toCard(entry) {
     const typeDef = UnitTypes[entry.typeId];
     const baseName = entry.customName || typeDef.displayName;
+    const name = entry.isUndead ? `Skeleton ${baseName}` : baseName;
+    const size = sizeLabel(entry);
     return {
       id: entry.id,
-      name: entry.isUndead ? `Skeleton ${baseName}` : baseName,
+      name: size ? `${name} ${size}` : name,
       imageHtml: unitIconSvg(typeDef, entry.isUndead),
-      level: entry.level || 1,
+      level: earnsUnitXp(entry) ? entry.level || 1 : 1,
       aliveCount: entry.aliveCount,
       maxCount: entry.maxCount,
       depleted: entry.aliveCount < entry.maxCount,
-      locked: !!entry.hasChampion,
-      splits: this._buildSplitOptions(entry)
+      locked: !!entry.hasChampion
     };
-  }
-
-  // Menu entries for the split modes that are valid for this entry. The
-  // text is built here so the view only renders strings.
-  _buildSplitOptions(entry) {
-    const options = [];
-
-    const base = previewSplit(entry, SplitMode.BASE);
-    if (base) {
-      options.push({
-        mode: SplitMode.BASE,
-        label: `Split off ${base.detachedMax} soldiers (one base unit)`,
-        detail: this._splitDetail(base)
-      });
-    }
-
-    const half = previewSplit(entry, SplitMode.HALF);
-    if (half) {
-      options.push({
-        mode: SplitMode.HALF,
-        label: `Split in half (${half.keptMax} / ${half.detachedMax})`,
-        detail: this._splitDetail(half)
-      });
-    }
-
-    return options;
-  }
-
-  _splitDetail(plan) {
-    return `${plan.keptAlive}/${plan.keptMax} stays \u00b7 `
-      + `${plan.detachedAlive}/${plan.detachedMax} new unit`;
   }
 }

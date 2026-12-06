@@ -1,8 +1,7 @@
 // ===== src/render/mesh/BeastLodModels.js =====
-// LOD tiers 2-4 for the hobgoblin beast mount (BeastMountBuilder) and the
-// goblin war hound (HoundBuilder). Same palettes (BEAST_SKINS, HOUND_COATS,
-// HOUND_EYES) and the same seed -> look roll as the detailed builders, so an
-// individual keeps its colours when its tier changes. Individual marks (snapped
+// LOD tiers 2-4 for the hobgoblin beast mount (BeastMountBuilder). Same
+// palette (BEAST_SKINS) and the same seed -> look roll as the detailed builder,
+// so an individual keeps its colours when its tier changes. Individual marks (snapped
 // horns, scars, torn ear) exist only in the detailed tier.
 //
 // Same leg-pivot contract (group.userData.horseLegs) and the same rider seat /
@@ -16,7 +15,6 @@ import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
 import { colored, scaledMatrix, shadedPart, addTaper } from './MountParts.js';
 import { topSurfaceYAtZ, BEAST_SKINS, rollBeastLook } from './BeastMountBuilder.js';
-import { HOUND_COATS, HOUND_EYES, rollHoundLook } from './HoundBuilder.js';
 
 const MOUNT_SCALE = 1.4;
 const HAS_CAPSULE = !!THREE.CapsuleGeometry;
@@ -195,136 +193,5 @@ export function createUltraSimpleBeastMount(seed) {
   mesh.position.y = 0.17 + 0.18;
   group.add(mesh);
   group.userData.riderMountHeight = 0.45;
-  return group;
-}
-
-// ===========================================================================
-// WAR HOUND
-// ===========================================================================
-
-const H_DARK = 0x080606;
-const H_BONE = 0xd8d0b0;
-
-function houndFinish(group, mat, legGeo) {
-  addLegPivots(group, mat, legGeo, [-0.075, 0.075], [-0.16, 0.12], 0.24);
-  group.scale.setScalar(MOUNT_SCALE);
-  group.userData.riderMountHeight = 0.30;
-}
-
-function houndMat() {
-  return cachedMaterial('hound.vcMat', () =>
-    new THREE.MeshLambertMaterial({ vertexColors: true }));
-}
-
-// ---- Medium ---------------------------------------------------------------
-
-export function createMediumHoundBase(seed) {
-  const group = new THREE.Group();
-  const mat = houndMat();
-  const look = rollHoundLook(seed);
-  const H = HOUND_COATS[look.coat];
-
-  const bodyGeo = cachedGeometry(`hound.medium.v3.body.${CAP_KEY}.${look.coat}`, () => {
-    const e = [];
-    const shade = (g, m) => e.push(shadedPart(g, m, H.top, H.side, H.belly));
-    const part = (g, hex, m) => e.push(colored(g, hex, m));
-
-    shade(capsule(0.10, 0.20, 2, 6), partMatrix(0, 0.26, 0.06, Math.PI / 2, 0, 0));
-    shade(capsule(0.09, 0.14, 2, 6), partMatrix(0, 0.24, -0.16, Math.PI / 2, 0, 0));
-    shade(new THREE.CylinderGeometry(0.06, 0.10, 0.20, 6),
-      partMatrix(0, 0.34, 0.26, 0.9, 0, 0));
-    // Skull, snout, jaw.
-    shade(new THREE.SphereGeometry(1, 6, 5), scaledMatrix(0, 0.40, 0.40, 0.08, 0.062, 0.09));
-    shade(new THREE.CylinderGeometry(0.03, 0.05, 0.16, 6),
-      scaledMatrix(0, 0.365, 0.52, 1, 1, 0.75, Math.PI / 2 + 0.12, 0, 0));
-    part(new THREE.CylinderGeometry(0.02, 0.035, 0.14, 5), H.jaw,
-      scaledMatrix(0, 0.31, 0.51, 1, 1, 0.6, Math.PI / 2 + 0.03, 0, 0));
-    part(new THREE.BoxGeometry(0.085, 0.012, 0.15), H_DARK, partMatrix(0, 0.332, 0.52));
-
-    for (const side of [-1, 1]) {
-      part(new THREE.BoxGeometry(0.07, 0.025, 0.05), H_DARK,
-        partMatrix(side * 0.04, 0.435, 0.43, 0, 0, side * 0.3));
-      addTaper(e, [side * 0.05, 0.445, 0.37], 0.09, 0.026, 0.004, 4,
-        -1.0, -side * 0.4, H_DARK);
-      addTaper(e, [side * 0.03, 0.328, 0.57], 0.05, 0.011, 0.002, 4, Math.PI, 0, H_BONE);
-    }
-    // Tail: two-segment whip.
-    const mid = addTaper(e, [0, 0.235, -0.30], 0.14, 0.04, 0.022, 4, -1.9, 0, H.side);
-    addTaper(e, mid, 0.18, 0.022, 0.004, 4, -2.6, 0, H.side);
-    return mergeColoredGeometries(e);
-  });
-  group.add(new THREE.Mesh(bodyGeo, mat));
-
-  // Glowing eyes: unlit, so they stay bright in any biome.
-  const eyeMat = cachedMaterial(`hound.eyeMat.${look.eye}`, () =>
-    new THREE.MeshBasicMaterial({ color: HOUND_EYES[look.eye] }));
-  const eyeGeo = cachedGeometry('hound.medium.eyeGeo', () =>
-    mergeGeometries([
-      { geometry: new THREE.SphereGeometry(0.014, 4, 3), matrix: partMatrix(-0.047, 0.415, 0.472) },
-      { geometry: new THREE.SphereGeometry(0.014, 4, 3), matrix: partMatrix(0.047, 0.415, 0.472) }
-    ]));
-  group.add(new THREE.Mesh(eyeGeo, eyeMat));
-
-  const legGeo = cachedGeometry(`hound.medium.v3.leg.${look.coat}`, () =>
-    mergeColoredGeometries([
-      colored(new THREE.CylinderGeometry(0.034, 0.024, 0.12, 5), H.side, partMatrix(0, -0.06, 0)),
-      colored(new THREE.CylinderGeometry(0.02, 0.016, 0.10, 4), H.paw, partMatrix(0, -0.17, 0)),
-      colored(new THREE.SphereGeometry(1, 5, 4), H.paw,
-        scaledMatrix(0, -0.224, 0.012, 0.026, 0.016, 0.034))
-    ]));
-  houndFinish(group, mat, legGeo);
-  return group;
-}
-
-// ---- Simple ---------------------------------------------------------------
-
-export function createSimpleHoundBase(seed) {
-  const group = new THREE.Group();
-  const mat = houndMat();
-  const look = rollHoundLook(seed);
-  const H = HOUND_COATS[look.coat];
-
-  const bodyGeo = cachedGeometry(`hound.simple.v3.body.${look.coat}.${look.eye}`, () => {
-    const e = [];
-    const shade = (g, m) => e.push(shadedPart(g, m, H.top, H.side, H.belly));
-    const part = (g, hex, m) => e.push(colored(g, hex, m));
-
-    shade(new THREE.BoxGeometry(0.20, 0.20, 0.64), partMatrix(0, 0.26, -0.02));
-    shade(new THREE.BoxGeometry(0.14, 0.11, 0.16), partMatrix(0, 0.40, 0.40));
-    shade(new THREE.BoxGeometry(0.08, 0.08, 0.14), partMatrix(0, 0.365, 0.52, -0.12, 0, 0));
-    for (const side of [-1, 1]) {
-      part(new THREE.BoxGeometry(0.025, 0.02, 0.02), HOUND_EYES[look.eye],
-        partMatrix(side * 0.05, 0.415, 0.48));
-      addTaper(e, [side * 0.05, 0.445, 0.37], 0.08, 0.026, 0.004, 3,
-        -1.0, -side * 0.4, H_DARK);
-    }
-    addTaper(e, [0, 0.235, -0.30], 0.30, 0.04, 0.004, 4, -2.2, 0, H.side);
-    return mergeColoredGeometries(e);
-  });
-  group.add(new THREE.Mesh(bodyGeo, mat));
-
-  const legGeo = cachedGeometry(`hound.simple.v3.leg.${look.coat}`, () =>
-    mergeColoredGeometries([
-      colored(new THREE.CylinderGeometry(0.03, 0.024, 0.14, 4), H.side, partMatrix(0, -0.07, 0)),
-      colored(new THREE.CylinderGeometry(0.02, 0.02, 0.10, 4), H.paw, partMatrix(0, -0.19, 0))
-    ]));
-  houndFinish(group, mat, legGeo);
-  return group;
-}
-
-// ---- Ultra ----------------------------------------------------------------
-
-// One box in the coat's side colour, no legs. World-unit sizes (scale 1.0).
-export function createUltraSimpleHoundBase(seed) {
-  const group = new THREE.Group();
-  const coat = rollHoundLook(seed).coat;
-  const geo = cachedGeometry('ultraSimple.hound.geo', () =>
-    new THREE.BoxGeometry(0.28, 0.34, 1.2));
-  const mat = cachedMaterial(`ultraSimple.hound.mat.${coat}`, () =>
-    new THREE.MeshLambertMaterial({ color: HOUND_COATS[coat].side }));
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0, 0.34, 0.08);
-  group.add(mesh);
-  group.userData.riderMountHeight = 0.30;
   return group;
 }

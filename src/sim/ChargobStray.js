@@ -2,6 +2,7 @@ import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobHerdConfig as H } from '../config/ChargobHerdConfig.js';
 import { ChargobBeasts } from './ChargobBeasts.js';
 import { ChargobTurn } from './ChargobTurn.js';
+import { rand } from './Rng.js';
 
 // Strays. A beast that gets strayMargin outside the handler line (between two
 // neighbouring handlers of herd.crew) and keeps moving outwards for strayTime
@@ -83,8 +84,13 @@ export const ChargobStray = {
         ChargobBeasts.command(b, kv);
         continue;
       }
+      // A running stray (experimental beasts) flees at its true run speed.
+      const def = b.unitTypeDef;
+      const speed = def.strayRuns && kv > 0
+        ? def.baseMoveSpeed * def.runSpeedMult * CombatConfig.movement.globalSpeedScale / kv
+        : H.straySpeed;
       let a = b.strayAng ?? Math.atan2(b.herdVelX || 0, b.herdVelZ || 0);
-      a += (Math.random() - 0.5) * H.strayDrift * dt;
+      a += (rand() - 0.5) * H.strayDrift * dt;
       if (herd) {
         const dx = b.pos.x - herd.cx;
         const dz = b.pos.z - herd.cz;
@@ -94,8 +100,8 @@ export const ChargobStray = {
         }
       }
       const k = Math.min(1, H.straySteer * dt);
-      let vx = (b.herdVelX || 0) + (Math.sin(a) * H.straySpeed - (b.herdVelX || 0)) * k;
-      let vz = (b.herdVelZ || 0) + (Math.cos(a) * H.straySpeed - (b.herdVelZ || 0)) * k;
+      let vx = (b.herdVelX || 0) + (Math.sin(a) * speed - (b.herdVelX || 0)) * k;
+      let vz = (b.herdVelZ || 0) + (Math.cos(a) * speed - (b.herdVelZ || 0)) * k;
       if ((b.pos.x < bounds.minX + m && vx < 0) || (b.pos.x > bounds.maxX - m && vx > 0)) {
         vx = -vx;
         a = Math.atan2(vx, vz);

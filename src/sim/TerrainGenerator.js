@@ -11,6 +11,8 @@ import { TerrainRidgePass } from './TerrainRidgePass.js';
 import { TerrainCrossingPass } from './TerrainCrossingPass.js';
 import { TerrainHarborPass } from './TerrainHarborPass.js';
 import { TerrainHeat } from './TerrainHeat.js';
+import { TerrainLavaPass } from './TerrainLavaPass.js';
+import { routeAroundWater } from './TerrainRoadRoute.js';
 
 const DEFAULT_REGION = { minX: -130, maxX: 130, minZ: -130, maxZ: 130 };
 
@@ -133,8 +135,37 @@ function paintRoad(terrain, rng, region, chance) {
 
   // Pass 1: pre-scan every waypoint against the UNPAINTED terrain.
   const waypoints = [];
-  for (let z = region.minZ; z <= region.maxZ; z += 1) {
-    const x = x0 + amp * Math.sin(z * freq + phase);
+  // Places the road does not cross (an oasis, the volcano): it ends there
+  // and starts again on the other side.
+  const inGap = (x, z) => (terrain.roadGaps || []).some(g => Math.hypot(x - g.x, z - g.z) < g.r);
+
+  const touchesWater = (x, z, r) =>
+    isWaterAt(x, z) ||
+    isWaterAt(x + r, z) || isWaterAt(x - r, z) ||
+    isWaterAt(x, z + r) || isWaterAt(x, z - r);
+
+  // The road first tries to go round water; only what is left gets bridged.
+  const zs = [];
+  for (let z = region.minZ; z <= region.maxZ; z += 1) zs.push(z);
+  const baseX = zs.map(z => x0 + amp * Math.sin(z * freq + phase));
+  // Wider than the bridge probe, so smoothing the detour cannot clip a shore.
+  const clearR = probeR + 2;
+  const diag = clearR * Math.SQRT1_2;
+  const offsets = routeAroundWater(baseX, zs, {
+    isWet: (x, z) => !nearSea(x, z) && (touchesWater(x, z, clearR) ||
+      isWaterAt(x + diag, z + diag) || isWaterAt(x - diag, z + diag) ||
+      isWaterAt(x + diag, z - diag) || isWaterAt(x - diag, z - diag)),
+    inGap,
+    minX: region.minX, maxX: region.maxX
+  });
+
+  for (let i = 0; i < zs.length; i++) {
+    const z = zs[i];
+    const x = baseX[i] + offsets[i];
+    if (inGap(x, z)) {
+      waypoints.push({ x, z, isBridge: false, skip: true });
+      continue;
+    }
     if (atSea(x, z)) {
       // First or last dry point of the road: the harbor goes there.
       if (sea.side === 0 && !terrain.roadEnd && !atSea(x, z + 1)) terrain.roadEnd = { x, z: z + 1 };
@@ -144,12 +175,7 @@ function paintRoad(terrain, rng, region, chance) {
       waypoints.push({ x, z, isBridge: false, skip: true });
       continue;
     }
-    const isBridge = !nearSea(x, z) && (
-      isWaterAt(x, z) ||
-      isWaterAt(x + probeR, z) ||
-      isWaterAt(x - probeR, z) ||
-      isWaterAt(x, z + probeR) ||
-      isWaterAt(x, z - probeR));
+    const isBridge = !nearSea(x, z) && touchesWater(x, z, probeR);
     waypoints.push({ x, z, isBridge });
   }
 
@@ -521,6 +547,11 @@ export class TerrainGenerator {
     // Modifies CELL TYPES only; the obstacle pass then responds naturally
     // (dense trees on forest floor, none on water, sparse on grass).
     TerrainFeaturePass.place(terrain, { rng, region, biomeGrid });
+    // Volcanic maps: volcano and lava, chosen the same way as the river.
+    const isVolcanic = (biome === 'volcanic') ||
+      (biome === 'auto' && biomeField.homeBiome && biomeField.homeBiome.id === 'volcanic');
+    const lavaLevel = elevationOn ? TerrainHeightGenerator.lakeLevelFor(relief) : null;
+    if (isVolcanic) TerrainLavaPass.paint(terrain, { rng, lakeLevel: lavaLevel });
     const _tFeature = performance.now();
 
     // Lakes sit in basins; the carve returns the water surface height.
@@ -534,6 +565,7 @@ export class TerrainGenerator {
     // They only raise terrain above surrounding ground, so they cannot
     // leave water floating (a raise cannot push a water bed BELOW level).
     TerrainFeaturePass.placeHeight(terrain, { rng, region, biomeGrid });
+    TerrainLavaPass.raise(terrain, { lakeLevel: lavaLevel });
     const _tHeightFeatures = performance.now();
 
     const forced = biome !== 'auto' ? Biomes[biome] : null;
@@ -547,6 +579,7 @@ export class TerrainGenerator {
     // Soldiers cannot wade: guarantee bridges over rivers and a dry route
     // between the armies, then clear anything left standing in the water.
     TerrainCrossingPass.place(terrain, { region });
+    TerrainLavaPass.clear(terrain);
     TerrainHarborPass.place(terrain, { rng });
     TerrainHeat.build(terrain, biomeGrid);
     const _tObs = performance.now();

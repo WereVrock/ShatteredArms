@@ -54,6 +54,9 @@
 import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
 import { raceOf, raceHasProperty, raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
+import { UncannyApproach } from '../sim/UncannyApproach.js';
+import { OfficerStats } from '../config/OfficerConfig.js';
+import { Officers } from '../sim/Officers.js';
 import { unitHasClass, UnitClass, getRangedRange, isCavalry } from '../config/UnitClasses.js';
 import { unitIconSvg } from './UnitIcon.js';
 
@@ -174,7 +177,7 @@ const WEAPON_TOOLTIPS = {
 const PROPERTY_INFO = {
   [Property.UNDEAD]: {
     label: 'Undead',
-    description: 'Does not rout.'
+    description: 'Does not rout or tire. Gains no experience and has no officers.'
   },
   [Property.DIRTY_FIGHTING]: {
     label: 'Dirty Fighting',
@@ -225,6 +228,14 @@ const PROPERTY_INFO = {
   [Property.FAST_TIRING]: {
     label: 'Fast Tiring',
     description: 'Drains stamina faster than a human on every swing, block, volley, and step.'
+  },
+  [Property.SELFISH_ROUT]: {
+    label: 'Selfish Rout',
+    description: 'Each soldier flees on its own. Units without this trait rout and rally together, or not at all.'
+  },
+  [Property.UNCANNY_APPROACH]: {
+    label: 'Uncanny Approach',
+    description: 'Skeleton swordsmen: spear walls work at half strength against them, including the frontal penalty and the second-rank strike.'
   }
 };
 
@@ -964,6 +975,9 @@ export class UnitInfoPanel {
     const progressionSection = this._buildProgressionSection(unit);
     if (progressionSection) bodyParts.push(progressionSection);
 
+    const officerSection = this._buildOfficerSection(typeDef, unit);
+    if (officerSection) bodyParts.push(officerSection);
+
     // --- combat stats ---
     bodyParts.push(this._buildCombatSection(typeDef, unit));
 
@@ -1099,6 +1113,28 @@ export class UnitInfoPanel {
     return `<div class="uip-section">`
       + `<div class="uip-section-title">Combat</div>`
       + rows.join('')
+      + `</div>`;
+  }
+
+  // The unit's officers (see OfficerConfig). Skeletons have none. A live unit
+  // marks fallen ones; a preview lists them as they will deploy.
+  _buildOfficerSection(typeDef, unit) {
+    if (!unit || unit.isUndead) return '';
+    const live = unit.officers;
+    const defs = live
+      ? live.map(s => s.officer)
+      : Officers.plan(typeDef, unit.soldiers.length, false);
+    if (defs.length === 0) return '';
+    const rows = defs.map((def, i) => {
+      const fallen = live && Officers.hasFallen(live[i]);
+      return `<div class="uip-officer" style="margin-bottom:4px;${fallen ? 'opacity:.45' : ''}">`
+        + `<b>${def.name}</b> \u2014 ${OfficerStats[def.rank].label}${fallen ? ' (fallen)' : ''}`
+        + `</div>`;
+    });
+    return `<div class="uip-section">`
+      + `<div class="uip-section-title">Officers</div>`
+      + rows.join('')
+      + `<div style="opacity:.75">If every officer dies, the unit shatters and is lost.</div>`
       + `</div>`;
   }
 
@@ -1268,7 +1304,7 @@ export class UnitInfoPanel {
     // is the correct reading since 6 of 7 soldiers are hobgoblins.
     const race = raceOf(typeDef);
     const prefix = (race && race.displayName) || 'Human';
-    return `${prefix} ${baseName}`;
+    return baseName.startsWith(`${prefix} `) ? baseName : `${prefix} ${baseName}`;
   }
 
   // Ordered list of Property ids to display. Race properties first (in
@@ -1318,6 +1354,7 @@ export class UnitInfoPanel {
       }
     }
     if (unit.isUndead) list.push(Property.UNDEAD);
+    if (UncannyApproach.appliesTo(typeDef, !!unit.isUndead)) list.push(Property.UNCANNY_APPROACH);
     return list;
   }
 }
