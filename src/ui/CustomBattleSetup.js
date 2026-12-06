@@ -82,7 +82,6 @@ export class CustomBattleSetup {
 
     this.blueRoster = [];
     this.redRoster = [];
-    this.skeletonMode = false;
     // Which units the palette offers (see ARMY_RACES). Rosters keep what
     // they hold, so two armies of different races can be built in turn.
     this.armyRace = loadArmyRace();
@@ -179,7 +178,6 @@ export class CustomBattleSetup {
       this.biome = 'auto';
       this.ruinType = 'random';
     }
-    this.skeletonMode = false;
     this._render();
   }
 
@@ -232,7 +230,6 @@ export class CustomBattleSetup {
     panel.appendChild(this._buildBiomeRow());
     panel.appendChild(this._buildRuinRow());
     panel.appendChild(this._buildPalette());
-    panel.appendChild(this._buildSkeletonRow());
     panel.appendChild(this._buildTeamStrip('blue', this.blueRoster, 'Blue'));
 
     if (this.playerTeamId === null) {
@@ -444,7 +441,7 @@ export class CustomBattleSetup {
 
     const name = document.createElement('div');
     name.className = 'custom-palette-name';
-    name.textContent = typeDef.displayName;
+    name.textContent = (isUndead ? 'Skeleton ' : '') + typeDef.displayName;
     card.appendChild(name);
 
     // Power + soldier count, placed in normal flow above the icon so they
@@ -653,26 +650,6 @@ export class CustomBattleSetup {
     return row;
   }
 
-  _buildSkeletonRow() {
-    const row = document.createElement('label');
-    row.className = 'custom-skeleton-row';
-
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = this.skeletonMode;
-    cb.addEventListener('change', () => {
-      this.skeletonMode = cb.checked;
-      this._render();
-    });
-    row.appendChild(cb);
-
-    const label = document.createElement('span');
-    label.textContent = 'Skeleton units (undead — no rout, skeleton weapon mods)';
-    row.appendChild(label);
-
-    return row;
-  }
-
   _buildSpectatorHint() {
     const hint = document.createElement('div');
     hint.className = 'custom-spectator-hint';
@@ -764,6 +741,12 @@ export class CustomBattleSetup {
   // Skeleton mode itself is left untouched: it stays on so the next
   // human-type click still produces an undead unit. Only the affected
   // entry ignores it.
+  // Skeletons are an army race of their own: the palette shows only the
+  // races that can rise as undead, all of them as skeletons.
+  get skeletonMode() {
+    return this.armyRace === 'skeleton';
+  }
+
   _undeadFor(typeDef) {
     return this.skeletonMode && raceSupportsUndead(typeDef);
   }
@@ -860,7 +843,6 @@ export class CustomBattleSetup {
   _handleReset() {
     this.blueRoster = [];
     this.redRoster = [];
-    this.skeletonMode = false;
     this.biome = 'auto';
     this.ruinType = 'random';
     const defaultTier = AITierPreference.get();

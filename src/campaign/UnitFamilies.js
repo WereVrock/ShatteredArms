@@ -100,6 +100,12 @@ export const ARMY_RACES = [
     id: 'mercenaries',
     name: 'Mercenaries',
     description: 'Humans, goblins and hobgoblins for hire. No goblin elites.'
+  },
+  {
+    // Custom Battle only: every unit that can rise undead, as skeletons.
+    id: 'skeleton',
+    name: 'Skeletons',
+    description: 'Undead army: skeleton versions of every unit that can rise.'
   }
 ];
 
@@ -114,6 +120,9 @@ function isEliteGoblin(typeId) {
 function filterForArmy(typeIds, armyRace) {
   if (armyRace === 'goblin') {
     return typeIds.filter(id => GOBLIN_TYPE_IDS.includes(id) || HOBGOBLIN_TYPE_IDS.includes(id));
+  }
+  if (armyRace === 'skeleton') {
+    return typeIds.filter(id => UnitTypes[id] && raceSupportsUndead(UnitTypes[id]));
   }
   if (armyRace === 'mercenaries') return typeIds.filter(id => !isEliteGoblin(id));
   return typeIds;

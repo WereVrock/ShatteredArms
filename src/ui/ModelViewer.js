@@ -8,7 +8,9 @@ import { FormationFactory } from '../sim/FormationFactory.js';
 import { SoldierView } from '../render/SoldierView.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { Gait } from '../sim/Gait.js';
+import { raceOf, raceSupportsUndead } from '../config/RaceConfig.js';
 import { watchContextLoss } from '../render/ContextRecovery.js';
+import { ContactShadowView } from '../render/ContactShadowView.js';
 
 const LIGHT_GAIN = (parseInt(THREE.REVISION, 10) >= 155) ? Math.PI : 1;
 const FACING = Math.PI / 2;            // +X
@@ -36,11 +38,31 @@ const FORMATIONS = [
   { id: 0, label: 'Full unit' }
 ];
 
+// Every unit, filed under its race. Skeletons are their own race here: the
+// undead version of every unit that can rise.
 function unitList() {
-  return Object.entries(UnitTypes)
-    .filter(([, t]) => t && t.baseHp > 0)
-    .map(([key, t]) => ({ key, def: t, label: t.displayName || t.name || key }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const out = [];
+  for (const [key, t] of Object.entries(UnitTypes)) {
+    if (!t || !(t.baseHp > 0)) continue;
+    const label = t.displayName || t.name || key;
+    const race = raceOf(t);
+    out.push({ key, def: t, label, raceId: race.id, undead: false });
+    if (raceSupportsUndead(t)) {
+      out.push({ key, def: t, label: 'Skeleton ' + label, raceId: 'skeleton', undead: true });
+    }
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function raceList(units) {
+  const seen = new Map();
+  for (const u of units) {
+    if (seen.has(u.raceId)) continue;
+    const name = u.raceId === 'skeleton' ? 'Skeleton'
+      : (raceOf(u.def).displayName || u.raceId);
+    seen.set(u.raceId, { id: u.raceId, label: name });
+  }
+  return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
 }
 
 function checkerTexture() {
@@ -66,13 +88,16 @@ export class ModelViewer {
     if (this._root) return;
     this._onClose = onClose || null;
     this._units = unitList();
+    this._races = raceList(this._units);
+    const first = this._units.find(u => u.key === 'swordsman' && !u.undead) || this._units[0];
     this._state = {
-      unitKey: (this._units.find(u => u.key === 'swordsman') || this._units[0]).key,
-      undead: false,
+      raceId: first.raceId,
+      unitId: first.key + (first.undead ? ':u' : ''),
       team: 'blue',
       formation: 1,
       anim: 'idle'
     };
+    this._available = ANIMATIONS;
     this._views = [];
     this._soldiers = [];
     this._offsets = [];
@@ -86,7 +111,7 @@ export class ModelViewer {
 
     this._buildDom();
     this._buildScene();
-    this._rebuildUnit();
+    this._contact = new ContactShadowView(this._scene);    this._rebuildUnit();
     this._resize();
     this._raf = requestAnimationFrame((t) => this._frame(t));
   }
@@ -141,25 +166,24 @@ export class ModelViewer {
       return sel;
     };
 
-    select('Unit', this._units.map(u => ({ id: u.key, label: u.label })), this._state.unitKey,
-      (v) => { this._state.unitKey = v; this._rebuildUnit(); });
-    select('Animation', ANIMATIONS, this._state.anim, (v) => {
+    this._raceSel = select('Race', this._races, this._state.raceId, (v) => {
+      this._state.raceId = v;
+      this._fillUnitSelect();
+      this._rebuildUnit();
+    });
+    this._unitSel = select('Unit', [], '', (v) => {
+      this._state.unitId = v;
+      this._rebuildUnit();
+    });
+    this._animSel = select('Animation', ANIMATIONS, this._state.anim, (v) => {
       this._state.anim = v;
       this._applyAnim();
     });
+    this._fillUnitSelect();
     select('Formation', FORMATIONS, this._state.formation,
       (v) => { this._state.formation = Number(v); this._rebuildUnit(); });
     select('Team', [{ id: 'blue', label: 'Blue' }, { id: 'red', label: 'Red' }], this._state.team,
       (v) => { this._state.team = v; this._rebuildUnit(); });
-
-    const undead = document.createElement('label');
-    undead.style.cssText = 'display:flex;gap:8px;align-items:center';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.addEventListener('change', () => { this._state.undead = cb.checked; this._rebuildUnit(); });
-    undead.appendChild(cb);
-    undead.appendChild(Object.assign(document.createElement('span'), { textContent: 'Undead (skeleton) look' }));
-    panel.appendChild(undead);
 
     const zoom = document.createElement('label');
     zoom.style.cssText = 'display:flex;flex-direction:column;gap:2px';
@@ -183,7 +207,23 @@ export class ModelViewer {
     back.addEventListener('click', () => this.close());
     panel.appendChild(back);
 
+    this._panel = panel;
     root.appendChild(panel);
+
+    // Eye button: hides the whole panel (a portrait phone is mostly panel).
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.textContent = '👁';
+    eye.title = 'Hide / show menu';
+    eye.style.cssText = 'position:absolute;top:8px;right:8px;width:48px;height:48px;font-size:26px;' +
+      'line-height:1;background:rgba(20,16,12,0.88);color:#e8dcc0;border:2px solid #6a4a1e;' +
+      'border-radius:8px;cursor:pointer;z-index:2';
+    eye.addEventListener('click', () => {
+      const hide = panel.style.display !== 'none';
+      panel.style.display = hide ? 'none' : 'flex';
+      eye.style.opacity = hide ? '0.6' : '1';
+    });
+    root.appendChild(eye);
     document.body.appendChild(root);
     this._root = root;
 
@@ -267,10 +307,50 @@ export class ModelViewer {
     this._offsets = [];
   }
 
+  _fillUnitSelect() {
+    const list = this._units.filter(u => u.raceId === this._state.raceId);
+    const sel = this._unitSel;
+    sel.innerHTML = '';
+    for (const u of list) {
+      const opt = document.createElement('option');
+      opt.value = u.key + (u.undead ? ':u' : '');
+      opt.textContent = u.label;
+      sel.appendChild(opt);
+    }
+    if (!list.some(u => (u.key + (u.undead ? ':u' : '')) === this._state.unitId)) {
+      this._state.unitId = sel.options[0].value;
+    }
+    sel.value = this._state.unitId;
+  }
+
+  // Only the animations this unit can actually play.
+  _refreshAnimOptions() {
+    const views = this._views;
+    const can = {
+      block: this._soldiers.some(s => s.hasShield),
+      command: views.some(v => v._isSword),
+      ranged: views.some(v => v._isBow),
+      spear: views.some(v => v.soldier.unitTypeDef.weaponType === 'spear' &&
+        !v.soldier.unitTypeDef.mountType),
+      rout: !this._current.undead
+    };
+    this._available = ANIMATIONS.filter(a => can[a.id] !== false);
+    const sel = this._animSel;
+    sel.innerHTML = '';
+    for (const a of this._available) {
+      const opt = document.createElement('option');
+      opt.value = a.id; opt.textContent = a.label;
+      sel.appendChild(opt);
+    }
+    if (!this._available.some(a => a.id === this._state.anim)) this._state.anim = 'idle';
+    sel.value = this._state.anim;
+  }
+
   _rebuildUnit() {
     this._clearViews();
-    const entry = this._units.find(u => u.key === this._state.unitKey);
+    const entry = this._units.find(u => (u.key + (u.undead ? ':u' : '')) === this._state.unitId);
     if (!entry) return;
+    this._current = entry;
     const def = entry.def;
     let count = this._state.formation;
     if (count === 0) count = (def.preferredRows ? def.preferredRows * 6 : 24);
@@ -284,7 +364,7 @@ export class ModelViewer {
       facing: FACING,
       count,
       spacing: SPACING,
-      isUndead: this._state.undead
+      isUndead: entry.undead
     });
     this._unit = unit;
 
@@ -308,6 +388,7 @@ export class ModelViewer {
     }
     this._cam.dist = Math.max(4.5, radius * 2.4 + 3.5);
     this._zoomInput.value = String(this._cam.dist);
+    this._refreshAnimOptions();
     this._applyAnim();
   }
 
@@ -401,6 +482,8 @@ export class ModelViewer {
     for (const v of this._views) {
       v.sync(this._camera.position, EMPTY, dt);
     }
+    // Thin legs skip the sun's shadow map; the blob anchors the feet.
+    this._contact.update(null, soldiers, this._anchor, () => 0);
   }
 
   _placeCamera() {
@@ -414,7 +497,8 @@ export class ModelViewer {
       tz + Math.cos(c.az) * Math.cos(c.el) * c.dist
     );
     this._camera.lookAt(tx, ty, tz);
-    this._sun.position.set(tx - 20, 25, tz - 30);
+    // Steep sun: the shadow stays under the figure instead of trailing away.
+    this._sun.position.set(tx - 6, 25, tz - 9);
     this._sun.target.position.set(tx, 0, tz);
     this._sun.target.updateMatrixWorld();
   }

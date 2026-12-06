@@ -6,9 +6,9 @@ import * as THREE from 'three';
 // One InstancedMesh, rebuilt from the soldier list each frame. Render only.
 
 const RANGE = 80;            // from the camera target
-const BASE_RADIUS = 0.46;    // foot soldier
+const BASE_RADIUS = 0.62;   // foot soldier
 const LIFT = 0.03;           // above the ground, in front of grass and heaps
-const OPACITY = 0.38;
+const OPACITY = 0.6;
 
 let blobTexture = null;
 function blob() {
