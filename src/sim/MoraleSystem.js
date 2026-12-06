@@ -5,6 +5,7 @@ import { MoraleConfig } from '../config/MoraleConfig.js';
 import { soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
+import { rand } from './Rng.js';
 
 // Half extent (world units) of the square the neighbour-scan gate checks.
 // The grid query reaches 2 cells (cell size 2.0) around the soldier, up to
@@ -63,6 +64,7 @@ export class MoraleSystem {
     // fresh array each time (2000 arrays/tick). The buffer is only read
     // within one _updateSoldier call, so reuse is safe.
     this._nearbyBuf = [];
+    this._tally = { ownMass: 0, foeMass: 0, count: 0, spans: [] };
 
     // unitId -> soldiers without SELFISH_ROUT, rebuilt every tick.
     this._groups = new Map();
@@ -70,7 +72,6 @@ export class MoraleSystem {
     // Neighbour-scan gate (see ProximityMap.js). `proximity` is injected by
     // BattleSimulation; null keeps the full scan for every soldier.
     this.proximity = null;
-    this._emptyBuf = Object.freeze([]);
     // Cleared when a soldier flips to routing during the current pass:
     // later soldiers in the same pass must then see that routing flag, so
     // they fall back to the full scan.
@@ -151,6 +152,7 @@ export class MoraleSystem {
     this._groups.clear();
 
     this._resolveOfficerLosses(unitsById);
+    this.spatialGrid.buildTallies();
 
     for (const soldier of allSoldiers) {
       if (!soldier.isAlive()) continue;
@@ -442,27 +444,24 @@ export class MoraleSystem {
       }
     }
 
-    // --- Single nearby pass: strength sums, nearest enemy, rout perception ---
-    // With no enemy and no routing soldier nearby the scan below can only
-    // sum ally mass, and only the debug breakdown reads that, so it is
-    // replaced by an empty candidate list.
+    // --- Neighbourhood: strength sums, flanking, rout perception ---
+    // With no enemy and no routing soldier nearby only the ally mass could
+    // be summed, and only the debug breakdown reads that, so it is skipped.
     const proximity = this.proximity;
     const skipScan = this._fastScanOk && proximity !== null &&
       !proximity.hasEnemyWithin(
         soldier.teamId, soldier.pos.x, soldier.pos.z, SCAN_GATE_HALF_EXTENT) &&
       !proximity.hasRoutingWithin(
         soldier.pos.x, soldier.pos.z, SCAN_GATE_HALF_EXTENT);
-    const nearby = skipScan ? this._emptyBuf : this.spatialGrid.queryNearbyInto(
-      this._nearbyBuf, soldier.pos.x, soldier.pos.z, 2);
 
     let allyStrength = soldier.effectiveMass;
     let enemyStrength = 0;
-    let nearestEnemy = null;
-    let nearestEnemyDistSq = Infinity;
     // Ally routs are split by EXPENDABLE status (see Properties.js) so the
     // penalty application below can weigh them separately: an expendable
     // rout costs non-expendables nothing, and costs other expendables a
     // reduced penalty. A single boolean would lose that distinction.
+    // A routing WORTHLESS ally contributes ZERO panic in any observer
+    // (that SUPERSEDES EXPENDABLE: a goblin slave is both).
     let expendableRoutNearby = false;
     let nonExpendableRoutNearby = false;
     let enemyRoutingNearby = false;
@@ -471,46 +470,68 @@ export class MoraleSystem {
     const flankRadiusSq = cfg.flankCheckRadius * cfg.flankCheckRadius;
     let flankedFound = false;
 
-    for (const other of nearby) {
-      if (other === soldier) continue;
-      if (!other.isAlive()) continue;
+    // A routing observer ignores routing allies (see allyRout below).
+    const watchAllies = !soldier.isRouting;
 
-      const dx = other.pos.x - soldier.pos.x;
-      const dz = other.pos.z - soldier.pos.z;
-      const dSq = dx * dx + dz * dz;
+    // The strengths come from running sums; soldiers are only walked for
+    // flanking and routers. Off the grid's window, walk everybody.
+    const tally = this._tally;
+    const tallied = !skipScan &&
+      this.spatialGrid.tallyAround(soldier.pos.x, soldier.pos.z, 2, soldier.teamId, tally);
+    let spanCount = 0;
+    if (tallied) {
+      allyStrength = tally.ownMass;
+      enemyStrength = tally.foeMass;
+      spanCount = tally.count;
+    } else if (!skipScan) {
+      const nearby = this.spatialGrid.queryNearbyInto(
+        this._nearbyBuf, soldier.pos.x, soldier.pos.z, 2);
+      for (const other of nearby) {
+        if (other === soldier || !other.isAlive()) continue;
+        if (other.teamId === soldier.teamId) allyStrength += other.effectiveMass;
+        else enemyStrength += other.effectiveMass;
+      }
+      const span = tally.spans[0] ||
+        (tally.spans[0] = { items: null, begin: 0, end: 0, own: false, routers: 0 });
+      span.items = nearby;
+      span.begin = 0;
+      span.end = nearby.length;
+      span.own = null;        // mixed teams
+      span.routers = 1;
+      spanCount = 1;
+    }
 
-      if (other.teamId === soldier.teamId) {
-        allyStrength += other.effectiveMass;
-        // A routing WORTHLESS ally contributes ZERO panic in any
-        // observer — non-worthless, expendable, or another worthless
-        // unit alike. That is the property's whole definition, and it
-        // SUPERSEDES EXPENDABLE: a goblin slave is both (it inherits
-        // EXPENDABLE from the goblin race and adds WORTHLESS on its
-        // type), and worthlessness must win, so a slave rout does not
-        // half-panic other expendables. The exclusion runs BEFORE the
-        // bucket split below so a routing worthless ally never enters
-        // either penalty bucket, and the observer-side penalty block
-        // further down needs no change — it already correctly handles
-        // the two remaining categories.
-        if (other.isRouting && dSq <= routRadiusSq &&
-            !soldierHasProperty(other, Property.WORTHLESS)) {
-          if (soldierHasProperty(other, Property.EXPENDABLE)) {
-            expendableRoutNearby = true;
-          } else {
-            nonExpendableRoutNearby = true;
+    // Soldiers who broke during this pass are not in the router counts.
+    const countsStale = !this._fastScanOk;
+    for (let i = 0; i < spanCount; i++) {
+      const span = tally.spans[i];
+      const routers = countsStale || span.routers > 0;
+      if (span.own === true && !(watchAllies && routers)) continue;
+      for (let k = span.begin; k < span.end; k++) {
+        const other = span.items[k];
+        const ally = other.teamId === soldier.teamId;
+        if (ally) {
+          if (!watchAllies || !other.isRouting || other === soldier || !other.isAlive()) continue;
+        } else if (flankedFound && (enemyRoutingNearby || !(routers && other.isRouting))) {
+          continue;
+        }
+        const dx = other.pos.x - soldier.pos.x;
+        const dz = other.pos.z - soldier.pos.z;
+        const dSq = dx * dx + dz * dz;
+        if (ally) {
+          if (dSq > routRadiusSq || soldierHasProperty(other, Property.WORTHLESS)) continue;
+          if (soldierHasProperty(other, Property.EXPENDABLE)) expendableRoutNearby = true;
+          else nonExpendableRoutNearby = true;
+          if (expendableRoutNearby && nonExpendableRoutNearby && span.own === true) break;
+        } else {
+          if (!other.isAlive()) continue;
+          if (!flankedFound && dSq <= flankRadiusSq &&
+              this._isFlanked(soldier, other, cfg.flankAngleDeg)) {
+            flankedFound = true;
           }
+          if (other.isRouting && dSq <= routRadiusSq) enemyRoutingNearby = true;
+          if (span.own === false && flankedFound && (enemyRoutingNearby || !routers)) break;
         }
-      } else {
-        enemyStrength += other.effectiveMass;
-        if (!flankedFound && dSq <= flankRadiusSq &&
-            this._isFlanked(soldier, other, cfg.flankAngleDeg)) {
-          flankedFound = true;
-        }
-        if (dSq < nearestEnemyDistSq) {
-          nearestEnemyDistSq = dSq;
-          nearestEnemy = other;
-        }
-        if (other.isRouting && dSq <= routRadiusSq) enemyRoutingNearby = true;
       }
     }
 
@@ -778,7 +799,7 @@ export class MoraleSystem {
 
   // Second break: 30% rout, 70% shatter. Third and later: always shatter.
   _rollRepeatShatter(routCount) {
-    if (routCount === 2) return Math.random() >= MoraleConfig.shatter.secondRoutRoutChance;
+    if (routCount === 2) return rand() >= MoraleConfig.shatter.secondRoutRoutChance;
     return routCount >= 3;
   }
 

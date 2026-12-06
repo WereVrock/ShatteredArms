@@ -1,0 +1,4 @@
+{ "parallel": 18, "sets": 4,
+  "opponents": ["best", "straightAttack", "holdDefence", "edgeStack", "skirmish", "flankRide"],
+  "variants": [ {"name": "best", "base": "best_possible"}, {"name": "exp"},
+                {"name": "disc", "flags": {"archerFireDiscipline": true}} ] }

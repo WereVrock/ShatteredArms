@@ -83,6 +83,8 @@ export class Unit {
     this.formationFacing = formationFacing;
     this.soldiers = [];
     this.orderTarget = null;
+    // Counts the orders given; the renderer shows the officer's command gesture.
+    this.orderSerial = 0;
     this.hasActiveOrder = false;
     this.selected = false;
     this.isUndead = !!isUndead;
@@ -247,6 +249,9 @@ export class Unit {
     // Companion soldiers (goblin hounds). NOT part of `soldiers`; see
     // HoundPack. BattleSimulation.getAllSoldiers() includes them.
     this.companions = [];
+    // Catcher hounds of an experimental chargob (see ChargobCatchers). Not in
+    // `companions`, which the chargob code treats as beasts only.
+    this.catchers = [];
     // Ticks left in which hounds are not released automatically (set by a
     // recall).
     this.houndAutoSuppress = 0;
@@ -770,7 +775,10 @@ getCenter() {
       // gate their slots run away from them to the destination. When the
       // gate fires, slots hold still for a tick and the followers close
       // the gap; the anchor resumes the moment they stop falling behind.
-      if (!this._followersFallingBehind(alive)) {
+      // It also waits while part of the block is cut off behind a bridge or
+      // gap (UnitMarch.waitingForCutOff), so the unit arrives as one body.
+      const waiting = UnitMarch.waitingForCutOff(this, alive);
+      if (!waiting && !this._followersFallingBehind(alive)) {
         const anchorSpeed = this._computeAnchorSpeed(alive);
         // Follow terrain-aware waypoints instead of heading straight at
         // the destination. With no terrain this returns `target`.
@@ -850,6 +858,15 @@ _turnTowardFacing(desired, deltaSeconds) {
   // melee or one that was chasing a target.
 _finishMarchTurn(alive, deltaSeconds) {
     return UnitMarch.finishMarchTurn(this, alive, deltaSeconds);
+  }
+
+// A low-discipline unit cannot march in orderly mode: a player's order
+  // always makes it a direct march (each man walks straight to his slot).
+  // Chargob units are the exception, the herd drives them (never a rush).
+  forcesDirectMarch() {
+    if (this.companionKind === 'chargob' || this._herd) return false;
+    const td = this.soldiers[0]?.unitTypeDef;
+    return !!td && td.discipline === 'low';
   }
 
 _isMountedUnit() {
@@ -1243,7 +1260,9 @@ _applyFormationAt(originX, originZ, facing, terrain = null, alive = null, deltaS
   // rather than the whole block assembling into shape as it travels. Used
   // by the double-click move order path — see OrderDragController.
 issueMoveOrder(x, z, facing, options = {}) {
-    const directMarch = !!options.directMarch;
+    this.orderSerial++;
+    const directMarch = !!options.directMarch ||
+      (options.byPlayer === true && this.forcesDirectMarch());
     // forceFacing: the caller (player formation drag) explicitly chose this
     // facing, so it must be honoured even for short moves. Without it, the
     // legacy distance rule below applies (facing only updates on moves > 5
@@ -1538,6 +1557,7 @@ issueMoveOrder(x, z, facing, options = {}) {
   // Does NOT call _clearEngagedState — engaged soldiers should stay in their
   // current melee rather than being force-detached.
   issueAttackOrder(enemyUnit) {
+    this.orderSerial++;
     const newTargetId = enemyUnit ? enemyUnit.id : null;
 
     // An attack order is for the pack: the hounds run, the handlers stay

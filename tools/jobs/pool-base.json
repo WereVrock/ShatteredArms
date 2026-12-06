@@ -1,0 +1,6 @@
+{ "parallel": 16, "sets": 2,
+  "opponents": ["best", "straightAttack", "holdDefence", "edgeStack", "skirmish", "flankRide"],
+  "variants": [
+    {"name": "best", "base": "best_possible"},
+    {"name": "exp"}
+  ] }

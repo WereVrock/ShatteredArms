@@ -19,6 +19,7 @@ import { isTouchDevice } from '../input/TouchDevice.js';
 
 const HELP_LINES = [
   'Space — pause / unpause. Orders can still be issued while paused.',
+  '1 / 2 / 3 — game speed x1 / x2 / x3 (press the active one again for x1). Single player only.',
   'Left-click — select. Left-drag — box-select. Shift+drag — add to selection.',
   'Right-click / hold on ground — move + set facing (preview shown), release to march.',
   'Right-click enemy unit — attack that unit.',

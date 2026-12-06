@@ -1,0 +1,2 @@
+{ "parallel": 12, "sets": 2, "scenarios": ["archers"], "opponents": ["holdDefence", "edgeStack", "skirmish"],
+  "variants": [ {"name": "disc", "flags": {"archerFireDiscipline": true}} ] }

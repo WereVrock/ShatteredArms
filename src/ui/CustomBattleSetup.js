@@ -33,7 +33,7 @@
 // persistence directly — main.js owns that wiring.
 
 import { UnitTypes } from '../config/UnitTypes.js';
-import { UnitFamilies } from '../campaign/UnitFamilies.js';
+import { UnitFamilies, ARMY_RACES, armyRaceId } from '../campaign/UnitFamilies.js';
 import { raceSupportsUndead } from '../config/RaceConfig.js';
 import { unitIconSvg } from './UnitIcon.js';
 import { insertPowerStatsAbove } from './PowerBadge.js';
@@ -55,6 +55,16 @@ const SCROLL_TARGETS = {
   palette: '.custom-palette'
 };
 
+const ARMY_RACE_KEY = 'shattered-arms-custom-army-race';
+
+function loadArmyRace() {
+  try { return armyRaceId(localStorage.getItem(ARMY_RACE_KEY)); } catch (e) { return 'free'; }
+}
+
+function saveArmyRace(id) {
+  try { localStorage.setItem(ARMY_RACE_KEY, id); } catch (e) { /* private mode */ }
+}
+
 export class CustomBattleSetup {
   constructor(rootElement, { onStart, onBack, onReset, unitInfoPanel }) {
     this.root = rootElement;
@@ -72,7 +82,9 @@ export class CustomBattleSetup {
 
     this.blueRoster = [];
     this.redRoster = [];
-    this.skeletonMode = false;
+    // Which units the palette offers (see ARMY_RACES). Rosters keep what
+    // they hold, so two armies of different races can be built in turn.
+    this.armyRace = loadArmyRace();
     // 'blue' | 'red' | null. null = both teams AI (spectator).
     this.playerTeamId = 'blue';
 
@@ -166,7 +178,6 @@ export class CustomBattleSetup {
       this.biome = 'auto';
       this.ruinType = 'random';
     }
-    this.skeletonMode = false;
     this._render();
   }
 
@@ -219,7 +230,6 @@ export class CustomBattleSetup {
     panel.appendChild(this._buildBiomeRow());
     panel.appendChild(this._buildRuinRow());
     panel.appendChild(this._buildPalette());
-    panel.appendChild(this._buildSkeletonRow());
     panel.appendChild(this._buildTeamStrip('blue', this.blueRoster, 'Blue'));
 
     if (this.playerTeamId === null) {
@@ -400,10 +410,11 @@ export class CustomBattleSetup {
     paletteTitle.className = 'custom-palette-title';
     paletteTitle.textContent = 'Add units';
     wrap.appendChild(paletteTitle);
+    wrap.appendChild(this._buildArmyRaceRow());
 
     const palette = document.createElement('div');
     palette.className = 'custom-palette';
-    for (const typeId of UnitFamilies.customBattlePaletteTypeIds()) {
+    for (const typeId of UnitFamilies.customBattlePaletteTypeIds(this.armyRace)) {
       palette.appendChild(this._buildPaletteCard(typeId));
     }
     wrap.appendChild(palette);
@@ -430,7 +441,7 @@ export class CustomBattleSetup {
 
     const name = document.createElement('div');
     name.className = 'custom-palette-name';
-    name.textContent = typeDef.displayName;
+    name.textContent = (isUndead ? 'Skeleton ' : '') + typeDef.displayName;
     card.appendChild(name);
 
     // Power + soldier count, placed in normal flow above the icon so they
@@ -482,6 +493,42 @@ export class CustomBattleSetup {
 
     card.appendChild(btnRow);
     return card;
+  }
+
+  _buildArmyRaceRow() {
+    const row = document.createElement('label');
+    row.className = 'custom-biome-row';
+
+    const lbl = document.createElement('span');
+    lbl.textContent = 'Race selection:';
+    lbl.style.marginRight = '8px';
+    row.appendChild(lbl);
+
+    const sel = document.createElement('select');
+    sel.style.cssText = [
+      'font-family:inherit',
+      'font-size:12px',
+      'padding:3px 8px',
+      'border-radius:4px',
+      'border:1px solid #3a4a5e',
+      'background:#1e2430',
+      'color:#cde'
+    ].join(';');
+    for (const race of ARMY_RACES) {
+      const opt = document.createElement('option');
+      opt.value = race.id;
+      opt.textContent = race.name;
+      opt.title = race.description;
+      sel.appendChild(opt);
+    }
+    sel.value = this.armyRace;
+    sel.addEventListener('change', () => {
+      this.armyRace = armyRaceId(sel.value);
+      saveArmyRace(this.armyRace);
+      this._render();
+    });
+    row.appendChild(sel);
+    return row;
   }
 
   // Terrain biome picker. 'auto' leaves the generator to build a hybrid
@@ -603,26 +650,6 @@ export class CustomBattleSetup {
     return row;
   }
 
-  _buildSkeletonRow() {
-    const row = document.createElement('label');
-    row.className = 'custom-skeleton-row';
-
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = this.skeletonMode;
-    cb.addEventListener('change', () => {
-      this.skeletonMode = cb.checked;
-      this._render();
-    });
-    row.appendChild(cb);
-
-    const label = document.createElement('span');
-    label.textContent = 'Skeleton units (undead — no rout, skeleton weapon mods)';
-    row.appendChild(label);
-
-    return row;
-  }
-
   _buildSpectatorHint() {
     const hint = document.createElement('div');
     hint.className = 'custom-spectator-hint';
@@ -714,6 +741,12 @@ export class CustomBattleSetup {
   // Skeleton mode itself is left untouched: it stays on so the next
   // human-type click still produces an undead unit. Only the affected
   // entry ignores it.
+  // Skeletons are an army race of their own: the palette shows only the
+  // races that can rise as undead, all of them as skeletons.
+  get skeletonMode() {
+    return this.armyRace === 'skeleton';
+  }
+
   _undeadFor(typeDef) {
     return this.skeletonMode && raceSupportsUndead(typeDef);
   }
@@ -733,8 +766,8 @@ export class CustomBattleSetup {
     this._render();
   }
 
-  // Custom Battle has no power budget and no size cap, so + can be
-  // clicked without limit. +/- moves by one base size.
+  // Custom Battle has no power budget; size is capped at x3 like the
+  // campaign. +/- moves by one base size.
   _stepUnitSize(entry, delta) {
     if (stepSoldierCount(entry, delta)) this._render();
   }
@@ -810,7 +843,6 @@ export class CustomBattleSetup {
   _handleReset() {
     this.blueRoster = [];
     this.redRoster = [];
-    this.skeletonMode = false;
     this.biome = 'auto';
     this.ruinType = 'random';
     const defaultTier = AITierPreference.get();

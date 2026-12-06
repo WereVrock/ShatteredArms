@@ -9,10 +9,11 @@ import { CombatConfig } from '../config/CombatConfig.js';
 import { baseSizeFor } from '../scenarios/RosterScaling.js';
 
 export const CHARGOB_TYPE = Object.keys(UnitTypes).find((k) => UnitTypes[k].chargob);
+export const EXP_TYPE = 'goblinChargobExp';
 export const CHARGOB_ID = 'blue-chargob';
 
 export const ENEMY_TYPES = Object.keys(UnitTypes).filter(
-  (k) => !UnitTypes[k].chargob && !UnitTypes[k].chargobBeast && k !== 'goblinHound'
+  (k) => !UnitTypes[k].chargob && !UnitTypes[k].chargobBeast && k !== 'goblinHound' && k !== 'goblinCatcherHound'
 );
 
 export function sizeOf(typeKey) {
@@ -38,6 +39,8 @@ export class World {
   constructor() {
     this.enemyMode = 'attack'; // 'hold' | 'attack' | 'ai'
     this.autoCharge = false;
+    this.experimental = false; // goblinChargobExp: fast beasts + catcher hounds
+    this.catchersOn = true;    // experimental only: with or without the hounds
     this.handlerCount = sizeOf(CHARGOB_TYPE);
     this.presetName = 'Düşmansız';
     this.reset();
@@ -45,9 +48,12 @@ export class World {
 
   reset() {
     const chargob = FormationFactory.createUnitWithCount({
-      id: CHARGOB_ID, teamId: 'blue', unitTypeDef: UnitTypes[CHARGOB_TYPE],
+      id: CHARGOB_ID, teamId: 'blue', unitTypeDef: UnitTypes[this.experimental ? EXP_TYPE : CHARGOB_TYPE],
       originX: 0, originZ: -14, facing: 0, count: this.handlerCount, spacing: 0.7
     });
+    if (!this.catchersOn) chargob.catchers.length = 0;
+    this.strayTicks = 0;
+    this.strayMax = 0;
     this.sim = new BattleSimulation([chargob]);
     this.tickCount = 0;
     this._serial = 0;
@@ -104,6 +110,9 @@ export class World {
     this.sim.projectileSystem.drainEvents();
     this.tickCount++;
     this._countLosses();
+    const strays = this.chargob.companions.filter((b) => b.isAlive() && b.beastStray).length;
+    this.strayTicks += strays;
+    this.strayMax = Math.max(this.strayMax, strays);
   }
 
   // Forward distance (m) of a point from the herd centre along its heading.
@@ -159,6 +168,10 @@ export class World {
       beasts: beasts.length,
       strays: unit.companions.filter((b) => b.isAlive() && b.beastStray).length,
       fetchers: handlers.filter((s) => s.herdFetchId !== null).length,
+      hounds: unit.catchers.filter((h) => h.isAlive()).length,
+      catching: unit.catchers.filter((h) => h.isAlive() && h.catchId !== null).length,
+      strayMax: this.strayMax,
+      strayTime: this.strayTicks / CombatConfig.tickRateHz,
       charging: unit.companions.filter((b) => b.isAlive() && b.chargeActive).length,
       front,
       leading,

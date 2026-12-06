@@ -74,6 +74,60 @@ const GOBLIN_TYPE_IDS = [
   'goblinChargob'
 ];
 
+// Hobgoblins: part of the pool and of the goblin race selection.
+const HOBGOBLIN_TYPE_IDS = [
+  'hobgoblinWarrior',
+  'hobgoblinSpearman',
+  'hobgoblinShortSpearman',
+  'hobgoblinArcher',
+  'hobgoblinSwordsman'
+];
+
+// Army race selection (campaign start and Custom Battle palette). Limits what
+// the player recruits; campaign enemies always draw from the full pool.
+export const ARMY_RACES = [
+  {
+    id: 'free',
+    name: 'Free selection',
+    description: 'Every unit: humans, goblins, goblin elites and hobgoblins.'
+  },
+  {
+    id: 'goblin',
+    name: 'Goblins',
+    description: 'Only goblins, goblin elites and hobgoblins.'
+  },
+  {
+    id: 'mercenaries',
+    name: 'Mercenaries',
+    description: 'Humans, goblins and hobgoblins for hire. No goblin elites.'
+  },
+  {
+    // Custom Battle only: every unit that can rise undead, as skeletons.
+    id: 'skeleton',
+    name: 'Skeletons',
+    description: 'Undead army: skeleton versions of every unit that can rise.'
+  }
+];
+
+export function armyRaceId(id) {
+  return ARMY_RACES.some(r => r.id === id) ? id : 'free';
+}
+
+function isEliteGoblin(typeId) {
+  return typeId.startsWith('eliteGoblin');
+}
+
+function filterForArmy(typeIds, armyRace) {
+  if (armyRace === 'goblin') {
+    return typeIds.filter(id => GOBLIN_TYPE_IDS.includes(id) || HOBGOBLIN_TYPE_IDS.includes(id));
+  }
+  if (armyRace === 'skeleton') {
+    return typeIds.filter(id => UnitTypes[id] && raceSupportsUndead(UnitTypes[id]));
+  }
+  if (armyRace === 'mercenaries') return typeIds.filter(id => !isEliteGoblin(id));
+  return typeIds;
+}
+
 // Campaign sides and the UnitTypes flag that gates each one.
 const SIDE_FLAG = {
   player: 'campaignPlayerAvailable',
@@ -137,17 +191,17 @@ export const UnitFamilies = {
   // generator: every human family variant plus every goblin variant.
   // Optional `side` filters by campaign availability; with no side the
   // full pool comes back (Custom Battle relies on this).
-  campaignPoolTypeIds(side = null) {
-    return filterForSide(
-      [...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS],
+  campaignPoolTypeIds(side = null, armyRace = 'free') {
+    return filterForArmy(filterForSide(
+      [...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS],
       side
-    );
+    ), armyRace);
   },
 
   // Palette type ids for the Custom Battle setup screen. Always the full,
   // unfiltered pool: campaign availability flags do not apply there.
-  customBattlePaletteTypeIds() {
-    return this.campaignPoolTypeIds();
+  customBattlePaletteTypeIds(armyRace = 'free') {
+    return this.campaignPoolTypeIds(null, armyRace);
   },
 
   // True when a and b are the same type, or shielded/unshielded variants
@@ -170,8 +224,8 @@ export const UnitFamilies = {
   // 'player'). No pairing rules, no family exclusion, duplicates allowed.
   // The isUndead flag is resolved against the type's race (see
   // resolveUndead): a goblin type always comes back living.
-  randomOffer({ skeletonChance = 0, side = 'player' } = {}) {
-    const pool = this.campaignPoolTypeIds(side);
+  randomOffer({ skeletonChance = 0, side = 'player', armyRace = 'free' } = {}) {
+    const pool = this.campaignPoolTypeIds(side, armyRace);
     const typeId = pool[Math.floor(Math.random() * pool.length)];
     return {
       typeId,
@@ -181,8 +235,8 @@ export const UnitFamilies = {
 
   // Random goblin-only offer for `side` (default 'player'). Used by the
   // reward roller's guaranteed-goblin slot.
-  randomGoblinOffer({ skeletonChance = 0, side = 'player' } = {}) {
-    const pool = this.goblinTypeIds(side);
+  randomGoblinOffer({ skeletonChance = 0, side = 'player', armyRace = 'free' } = {}) {
+    const pool = filterForArmy(this.goblinTypeIds(side), armyRace);
     const typeId = pool[Math.floor(Math.random() * pool.length)];
     return {
       typeId,

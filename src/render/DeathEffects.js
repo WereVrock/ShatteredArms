@@ -91,15 +91,12 @@ class PlantedWeapon {
 
 class FleeingHorse {
   constructor(soldier, tier) {
-    SoldierMeshFactory.setTier(tier);
-    SoldierMeshFactory.setSeed(soldier.id);   // same coat as under the rider
-    const horse = SoldierMeshFactory.createHorseBase();
-    SoldierMeshFactory.setTier(LodTier.DETAILED);
-    horse.rotation.order = 'YXZ';
-    horse.traverse((o) => { if (o.isMesh) o.castShadow = o.parent === horse; });
-    this.horse = horse;
+    this.soldier = soldier;
+    this.mountType = soldier.unitTypeDef.mountType;   // undefined = horse, 'beast' = hobgoblin mount
     this.group = new THREE.Group();
-    this.group.add(horse);
+    this.horse = null;
+    this.tier = tier;
+    this._buildHorse(tier);
 
     this.soldierId = soldier.id;
     this.x = soldier.pos.x;
@@ -114,10 +111,37 @@ class FleeingHorse {
     this._place(0, 0);
   }
 
+  // (Re)builds the mount at a detail tier. The fleeing mount outlives its
+  // rider's view, so it follows the camera's LOD itself.
+  _buildHorse(tier) {
+    if (this.horse) this.group.remove(this.horse);
+    SoldierMeshFactory.setTier(tier);
+    SoldierMeshFactory.setSeed(this.soldier.id);   // same coat as under the rider
+    const horse = this.mountType === 'beast'
+      ? SoldierMeshFactory.createBeastMount()
+      : SoldierMeshFactory.createHorseBase();
+    SoldierMeshFactory.setTier(LodTier.DETAILED);
+    horse.rotation.order = 'YXZ';
+    horse.traverse((o) => { if (o.isMesh) o.castShadow = o.parent === horse; });
+    this.horse = horse;
+    this.group.add(horse);
+    this.tier = tier;
+    this._dirty = true;
+  }
+
+  _updateLod(cameraPos) {
+    if (!cameraPos) return;
+    const dx = cameraPos.x - this.x;
+    const dz = cameraPos.z - this.z;
+    const tier = GraphicsMode.tierForDistanceWithHysteresis(Math.sqrt(dx * dx + dz * dz), this.tier);
+    if (tier !== this.tier) this._buildHorse(tier);
+  }
+
   // Returns false once the horse is gone.
-  update(dt) {
+  update(dt, cameraPos) {
     if (dt <= 0) return true;
     this.age += dt;
+    this._updateLod(cameraPos);
     if (this.age > FLEE_MAX_SECONDS) return false;
 
     const terrain = ActiveTerrain.get();
@@ -154,7 +178,7 @@ class FleeingHorse {
   }
 
   _place(speed, dt) {
-    const profile = gaitProfileFor(undefined);
+    const profile = gaitProfileFor(this.mountType);
     this.phase = advanceGallopPhase(this.phase, profile, speed, dt);
     const legs = this.horse.userData.horseLegs;
     const g = applyGallop(legs, this.phase, 1, profile);
@@ -185,7 +209,8 @@ export class DeathEffects {
     if (GraphicsMode.disableAnimations) return;
 
     const type = s.unitTypeDef;
-    const livingHorse = !!view.horseBase && !type.mountType
+    const livingHorse = !!view.horseBase
+      && (!type.mountType || type.mountType === 'beast')
       && s.bodyVariant !== 'skeleton' && !s.isThrall && !s.hideMount;
     if (livingHorse && Math.random() < HORSE_FLEE_CHANCE) {
       view.mountFled = true;
@@ -204,9 +229,9 @@ export class DeathEffects {
     }
   }
 
-  update(dt) {
+  update(dt, cameraPos) {
     for (const prop of this.props) {
-      if (!prop.update(dt)) this._remove(prop);
+      if (!prop.update(dt, cameraPos)) this._remove(prop);
     }
   }
 

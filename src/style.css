@@ -120,6 +120,24 @@ input, textarea {
   display: none;
 }
 
+/* Game speed (x2 / x3), shown only while sped up. */
+#speedIndicator {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  color: #ffd877;
+  font-family: monospace;
+  font-size: 22px;
+  font-weight: bold;
+  text-shadow: 0 0 8px #000;
+  pointer-events: none;
+  z-index: 15;
+}
+
+#speedIndicator.hidden {
+  display: none;
+}
+
 #mainMenu {
   position: absolute;
   inset: 0;
@@ -1583,7 +1601,9 @@ input, textarea {
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7) !important;
 }
 input[type="checkbox"], input[type="radio"] { accent-color: #8a5a20; }
-.mt-root label { border-bottom-color: #5a3a10 !important; }
+.mt-root label { border-bottom-color: #5a3a10 !important; gap: 12px; }
+.mt-root label > span:first-child { flex: 1 1 auto; min-width: 0; text-align: left; }
+.mt-root select { max-width: 55%; min-width: 0; }
 .mt-root pre {
   background: #0a0805 !important;
   border: 1px solid #6a4a1e !important;

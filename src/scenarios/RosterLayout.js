@@ -52,15 +52,15 @@ function footprintOf(entry) {
   if (!typeDef) return { width: 0, depth: 0 };
   const spacing = CampaignConfig.formationSpacing;
   const count = entry.aliveCount
-    + Officers.plan(typeDef, entry.aliveCount, !!entry.isUndead, officerLevelOf(entry)).length;
+    + Officers.plan(typeDef, entry.aliveCount, !!entry.isUndead, officerLevelOf(entry), entry.officersLost || []).length;
   return {
     width: FormationFactory.widthForCount(count, typeDef, spacing),
     depth: FormationFactory.depthForCount(count, typeDef, spacing)
   };
 }
 
-// Officers follow the roster size (maxCount), not the survivors. Entries
-// without one (Custom Battle) leave it to the factory.
+// Officers follow the roster size (maxCount). Entries without one leave it to
+// the factory. `officersLost` are dead officers nobody could replace.
 function officerLevelOf(entry) {
   return entry.maxCount ? upgradeLevel(entry) : undefined;
 }
@@ -119,6 +119,7 @@ function buildUnit(entry, teamId, x, z, facing, isUndead) {
     count: entry.aliveCount,
     spacing: CampaignConfig.formationSpacing,
     isUndead,
-    officerLevel: officerLevelOf(entry)
+    officerLevel: officerLevelOf(entry),
+    officersMissing: entry.officersLost || []
   });
 }

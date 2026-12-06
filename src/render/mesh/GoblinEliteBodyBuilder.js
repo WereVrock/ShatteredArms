@@ -124,8 +124,8 @@ export function createGoblinEliteBody(color, seed, tier = 1) {
   // no random head cloth: the helm takes its place.
   addLowerTorso(group, mat);
   const { head } = addGoblinHead(
-    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false });
-  addEliteHelm(head, elite, helmMat, trimMat);
+    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false, blocky: tier === 0, brow: false });
+  addEliteHelm(head, elite, helmMat, trimMat, tier === 0 ? 0.76 : 1);
   if (elite.tusks !== 'none') {
     addEliteTusks(head, elite, templateMaterial(ELITE_TUSK_COLOR));
   }

@@ -42,6 +42,7 @@
 // the fraction drops below the floor, the standoff target is tightened
 // so the whole formation advances and the far-edge archers come into
 // range.
+import { isCrewUnit } from '../SpecialUnitTactics.js';
 import { AIConfig } from '../../config/AIConfig.js';
 import { CombatConfig } from '../../config/CombatConfig.js';
 import { toSimSpeed } from '../../config/SpeedScale.js';
@@ -137,6 +138,17 @@ export class SkirmisherBehavior {
       if (s.state === 'engaged' || s.state === 'staggered') {
         return { type: 'hold' };
       }
+    }
+
+    // A crew weapon is slow to move and out of action while it does: hold
+    // while it has something to shoot and nothing is closing on it.
+    if (isCrewUnit(unit) && this._crewShouldHold(unit, enemyUnits)) {
+      if (unit.hasActiveOrder || unit.focusTargetUnitId) {
+        unit.stopOrder();
+        intent.pendingMove = null;
+        intent.lastIntentKey = null;
+      }
+      return { type: 'hold' };
     }
 
     // Defensive skirmish gate. On defence, archers do not reposition
@@ -293,6 +305,15 @@ export class SkirmisherBehavior {
     // inside the flee radius, so every cycle it stepped back, exited the
     // radius, stepped forward, and re-entered it.
     intent.threatUnitId = null;
+
+    // Experimental: fire discipline. An archer only shoots while it has no
+    // move order, and every new order restarts its draw, so the unit stands
+    // still whenever most of it can shoot and moves only to get into range
+    // or away from melee.
+    if (worldCtx && worldCtx.tierCfg && worldCtx.tierCfg.archerFireDiscipline) {
+      const order = this._disciplinedOrder(unit, enemyUnits, context, intent, worldCtx);
+      if (order) return order;
+    }
 
     const target = nearestUnit(unit, enemyUnits);
     if (!target) {
@@ -465,6 +486,72 @@ export class SkirmisherBehavior {
       if (nearestSq >= minSq && nearestSq <= maxSq) inRange++;
     }
     return inRange / mine.length;
+  }
+
+  // Experimental (tierCfg.archerFireDiscipline). Order of checks:
+  //   1. melee or charging cavalry close by -> step behind our own infantry
+  //      line (or away, with no line); already behind it -> keep shooting;
+  //   2. at least holdFireFraction of the unit can shoot -> stand still
+  //      (stop any move order, drop a queued one);
+  //   3. otherwise close to (own range - rangeMargin) of the nearest enemy,
+  //      not to archerStandoffDist: the far edge of the range keeps the
+  //      unit out of reach of enemy archers standing behind their front.
+  _disciplinedOrder(unit, enemyUnits, context, intent, worldCtx) {
+    const cfg = AIConfig.archerDiscipline;
+    const c = unit.getCenter();
+    const threat = this._findCloseThreat(unit, enemyUnits);
+    if (threat) {
+      const line = worldCtx.infantryLineAnchor;
+      if (line && context) {
+        const rel = (c.x - line.x) * context.forward.x + (c.z - line.z) * context.forward.z;
+        if (rel > -cfg.behindLineDist + 1.5) {
+          const lat = context.lateralOffset || 0;
+          return {
+            type: 'move', subKind: 'screen',
+            x: line.x + context.right.x * lat - context.forward.x * cfg.behindLineDist,
+            z: line.z + context.right.z * lat - context.forward.z * cfg.behindLineDist,
+            facing: context.lineFacing
+          };
+        }
+        // Behind the line: shoot from here, never step back out in front.
+        if (this._firingFraction(unit, enemyUnits) > 0) {
+          intent.pendingMove = null;
+          if (unit.hasActiveOrder) { unit.stopOrder(); intent.lastIntentKey = null; }
+        }
+        return { type: 'hold' };
+      } else {
+        const t = this._nearestSoldierOf(unit, threat);
+        const tc = t ? t.pos : threat.getCenter();
+        const d = Math.hypot(c.x - tc.x, c.z - tc.z) || 1;
+        return {
+          type: 'move', subKind: 'kite',
+          x: c.x + (c.x - tc.x) / d * cfg.kiteDist,
+          z: c.z + (c.z - tc.z) / d * cfg.kiteDist,
+          facing: Math.atan2(tc.x - c.x, tc.z - c.z)
+        };
+      }
+    }
+
+    if (this._firingFraction(unit, enemyUnits) >= cfg.holdFireFraction) {
+      intent.pendingMove = null;
+      if (unit.hasActiveOrder) {
+        unit.stopOrder();
+        intent.lastIntentKey = null;
+      }
+      return { type: 'hold' };
+    }
+
+    const target = nearestUnit(unit, enemyUnits);
+    if (!target) return null;
+    const ns = this._nearestSoldierOf(unit, target);
+    const ax = ns ? ns.pos.x : target.getCenter().x;
+    const az = ns ? ns.pos.z : target.getCenter().z;
+    const d = Math.max(0.001, Math.hypot(c.x - ax, c.z - az));
+    const desired = Math.max(CombatConfig.rangedMinRange + 1, getRangedRange(unitTypeOf(unit)) - cfg.rangeMargin);
+    const gx = ax + (c.x - ax) / d * desired;
+    const gz = az + (c.z - az) / d * desired;
+    if (Math.hypot(gx - c.x, gz - c.z) < AIConfig.archerStandoffTolerance) return { type: 'hold' };
+    return { type: 'move', subKind: 'standoff', x: gx, z: gz, facing: Math.atan2(ax - c.x, az - c.z) };
   }
 
   // Nearest living soldier of `enemyUnit` to `unit`'s center, or null if
@@ -769,6 +856,21 @@ export class SkirmisherBehavior {
   // its own cooldown. If ANY soldier is drawing, the whole unit holds
   // this cycle. If NO soldier is drawing (all are between shots, or
   // none has a target), the caller may proceed to kite.
+  _crewShouldHold(unit, enemyUnits) {
+    const cfg = AIConfig.specialUnits;
+    const reach = getRangedRange(unitTypeOf(unit)) * cfg.crewHoldRangeShare;
+    const { x, z } = unit.getCenter();
+    let inRange = false;
+    for (const enemy of enemyUnits) {
+      if (enemy.isDefeated()) continue;
+      const c = enemy.getCenter();
+      const d = Math.hypot(c.x - x, c.z - z);
+      if (d < cfg.crewFleeRange) return false;
+      if (d <= reach) inRange = true;
+    }
+    return inRange;
+  }
+
   _holdIfMidVolley(unit) {
     for (const s of unit.getAliveSoldiers()) {
       if (s.state === 'ranged') {

@@ -31,6 +31,7 @@
 import * as THREE from 'three';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
+import { createOfficerInsignia, officerDefOf } from './mesh/OfficerInsignia.js';
 import { ShieldViewFactory } from './ShieldViewFactory.js';
 import { getTeamColor } from './TeamColors.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
@@ -119,8 +120,21 @@ const SHADOW_MID_DIM_MIN = 0.14;
 const _shadowCastCache = new WeakMap();
 const _shadowBoxSize = new THREE.Vector3();
 
-function geometryCastsShadow(geometry) {
+// Skeleton bones are all thin; with the normal cut-off the legs drop out and
+// the shadow starts at the pelvis, well away from the feet.
+const SKELETON_SHADOW_MID_DIM_MIN = 0.03;
+
+function geometryCastsShadow(geometry, thin = false) {
   if (!geometry) return false;
+  if (thin) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const b = geometry.boundingBox;
+    if (!b) return false;
+    b.getSize(_shadowBoxSize);
+    const mx = Math.max(_shadowBoxSize.x, _shadowBoxSize.y, _shadowBoxSize.z);
+    const mn = Math.min(_shadowBoxSize.x, _shadowBoxSize.y, _shadowBoxSize.z);
+    return (_shadowBoxSize.x + _shadowBoxSize.y + _shadowBoxSize.z - mx - mn) >= SKELETON_SHADOW_MID_DIM_MIN;
+  }
   let cached = _shadowCastCache.get(geometry);
   if (cached !== undefined) return cached;
 
@@ -357,7 +371,9 @@ function attachStaticLegs(body, bodyVariant) {
   // already excluded from the shadow pass.
   const staticLegsMesh = new THREE.Mesh(poseGeometries[0],
     body.userData.legMaterial || body.userData.baseMaterial);
-  staticLegsMesh.userData.noShadow = true;
+  // Skeleton legs do cast: the bones are so thin that without them the
+  // shadow starts at the pelvis and the figure looks like it floats.
+  staticLegsMesh.userData.noShadow = bodyVariant !== 'skeleton';
 
   // Rig for SoldierInstancer: lets it draw this mesh as thigh/shin parts
   // instead of one bucket per pose geometry. SoldierView writes the
@@ -401,7 +417,12 @@ function attachStaticLegs(body, bodyVariant) {
 }
 
 export class SoldierModelComposer {
-static compose(unitTypeDef, teamId, bodyVariant, crewRole = null) {
+static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = null) {
+    // An officer carries a sword and wears insignia (see OfficerInsignia.js).
+    if (officerRank) {
+      unitTypeDef = officerDefOf(unitTypeDef);
+      crewRole = null;
+    }
     const group = new THREE.Group();
     const rider = new THREE.Group();
     group.add(rider);
@@ -564,12 +585,16 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null) {
       }
     }
 
+    if (officerRank && !isRiderless && !isSkeleton && !isGoblinWarlord) {
+      body.add(createOfficerInsignia(officerRank, bodyVariant));
+    }
+
     group.traverse((obj) => {
       if (!obj.isMesh) return;
       if (obj.userData.noShadow) {
         obj.castShadow = false;
       } else {
-        obj.castShadow = geometryCastsShadow(obj.geometry);
+        obj.castShadow = geometryCastsShadow(obj.geometry, isSkeleton);
       }
     });
 

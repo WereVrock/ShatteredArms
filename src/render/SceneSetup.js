@@ -1,6 +1,7 @@
 // ===== SceneSetup.js =====
 import * as THREE from 'three';
 import { GrassField } from './GrassField.js';
+import { watchContextLoss } from './ContextRecovery.js';
 import { HorizonView } from './HorizonView.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { viewRangeFor, clampZoom, zoomStepScale } from './ViewRange.js';
@@ -30,6 +31,8 @@ const SHADOW_MAX_INTERVAL_MS = 100;
 // first: three.js creates its empty 3D textures at start-up, and WebGL
 // rejects that upload while FLIP_Y or PREMULTIPLY_ALPHA is still on.
 const contextByCanvas = new WeakMap();
+// Context-loss listeners of the previous renderer on the same canvas.
+const unwatchByCanvas = new WeakMap();
 
 function resetPixelStore(gl) {
   if (!gl) return;
@@ -138,6 +141,22 @@ export class SceneSetup {
       antialias: !!(options.settings && options.settings.antialias)
     });
     contextByCanvas.set(canvas, this.renderer.getContext());
+    // main.js holds a single-player battle while this is true.
+    this.contextLost = false;
+    const unwatch = unwatchByCanvas.get(canvas);
+    if (unwatch) unwatch();
+    unwatchByCanvas.set(canvas, watchContextLoss(canvas, {
+      onLost: () => { this.contextLost = true; },
+      onRestored: () => {
+        this.contextLost = false;
+        this._shadowStale = true;
+        this._lastShadowUpdateMs = -Infinity;
+        // The stall must not count as slow frames for Auto resolution.
+        this._lastRenderMs = undefined;
+        this._frameMsEma = undefined;
+        this._workMsEma = undefined;
+      }
+    }));
     // Cap the device pixel ratio at 1.5 so a 4K/high-DPR display does not
     // silently quadruple fill cost. applySettings may further scale this
     // by the user's renderScale setting; _appliedPixelRatio tracks the

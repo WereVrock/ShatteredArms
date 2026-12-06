@@ -1,6 +1,7 @@
 // Roster size scaling. Pure logic, no DOM.
 //
-// A roster entry's soldier count has no upper limit. The type's BASE size
+// A roster entry's soldier count is capped at x3 of the base size, like
+// campaign upgrades (MAX_UPGRADES). The type's BASE size
 // (its default recruitment size) is the step the +/- buttons move by: a
 // human spearman (base 15) goes 15 -> 30 -> 45 -> ..., a goblin spearman
 // (base 30) goes 30 -> 60 -> 90 -> ... A unit cannot be stepped down below
@@ -16,6 +17,7 @@
 import { UnitTypes } from '../config/UnitTypes.js';
 import { CampaignConfig } from '../campaign/CampaignConfig.js';
 import { raceOf } from '../config/RaceConfig.js';
+import { MAX_UPGRADES } from '../campaign/UnitSize.js';
 
 // Human baseline used when a type has no explicit defaultSizes entry.
 const HUMAN_BASELINE_SIZE = 15;
@@ -38,7 +40,7 @@ export function sizeStateOf(entry) {
   const typeDef = UnitTypes[entry.typeId];
   const count = Math.max(1, entry.aliveCount || 1);
   const base = typeDef ? baseSizeFor(typeDef) : count;
-  return { base, count, canDecrease: count > base };
+  return { base, count, canDecrease: count > base, canIncrease: count + base <= base * (MAX_UPGRADES + 1) };
 }
 
 // Moves the entry up or down by one base size, mutating it in place.
@@ -47,7 +49,7 @@ export function stepSoldierCount(entry, delta) {
   const { base, count, canDecrease } = sizeStateOf(entry);
 
   let next = count;
-  if (delta > 0) next = count + base;
+  if (delta > 0) next = Math.min(count + base, base * (MAX_UPGRADES + 1));
   else if (canDecrease) next = Math.max(base, count - base);
 
   if (entry.aliveCount === next && entry.maxCount === next) return false;

@@ -118,7 +118,8 @@ export class PlanScheduler {
     const picked = WeightedSelect.pick(gated, {
       getScore: (c) => c.expectedValue,
       qualityFloorFraction: this.tierCfg.qualityFloorFraction,
-      temperature: this.tierCfg.softmaxTemperature
+      temperature: this.tierCfg.softmaxTemperature,
+      normalize: !!this.tierCfg.normalizeSelectScores
     });
     if (!picked) return null;
 

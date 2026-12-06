@@ -37,6 +37,7 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { flat, loftGeometry } from './BlockyHead.js';
 
 // Palette matched to SkeletonBodyBuilder so rider and mount read as one
 // material family. Both are cached — every skeleton horse shares them.
@@ -94,7 +95,9 @@ const VERTEBRA_SPAN  = NECK_LENGTH - VERTEBRA_INSET * 2;
 const TAIL_SEGMENT_COUNT = 4;
 const TAIL_SEGMENT_SPAN  = 0.22;
 
-export function createSkeletonHorseBase() {
+// blocky: tier 0 (close-up) faceted skull with a separate jaw and teeth, and
+// jointed bone legs (see addSkullT0 / addLegsT0).
+export function createSkeletonHorseBase(blocky = false) {
   const group = new THREE.Group();
 
   const boneMat = cachedMaterial('skelHorse.boneMat', () =>
@@ -181,13 +184,14 @@ export function createSkeletonHorseBase() {
   addNeck(group, boneMat);
 
   // --- head group: bone parts and dark parts merged inside head frame --
-  addSkull(group, boneMat, darkMat);
+  if (blocky) addSkullT0(group, boneMat, darkMat);
+  else addSkull(group, boneMat, darkMat);
 
   // --- tail group: four bone segments merged inside tail frame ---------
   addTail(group, boneMat);
 
   // --- legs: four pivots, never merged (they animate) ------------------
-  addLegs(group, boneMat);
+  addLegs(group, boneMat, blocky);
 
   // Same scale as the flesh mount: the rider sits at the same world height,
   // so the pick proxy and camera framing need no change.
@@ -313,9 +317,11 @@ function addTail(group, mat) {
 // Four stubby bone legs, each hanging from a shoulder/hip pivot so the view
 // can swing them for a walk cycle. Same pivot Y and mesh offset as the flesh
 // mount, so the trot cycle reads identically.
-function addLegs(group, mat) {
-  const legGeo = cachedGeometry('skelHorse.legGeo', () =>
-    new THREE.CylinderGeometry(0.015, 0.012, HORSE_LEG_LENGTH, 5));
+function addLegs(group, mat, blocky = false) {
+  const legGeo = blocky
+    ? cachedGeometry('skelHorse.t0.legGeo', buildLegT0)
+    : cachedGeometry('skelHorse.legGeo', () =>
+      new THREE.CylinderGeometry(0.015, 0.012, HORSE_LEG_LENGTH, 5));
 
   const horseLegs = {};
   for (const lx of [-0.1, 0.1]) {
@@ -324,7 +330,8 @@ function addLegs(group, mat) {
       pivot.position.set(lx, HORSE_LEG_TOP_Y, lz);
 
       const leg = new THREE.Mesh(legGeo, mat);
-      leg.position.y = HORSE_LEG_MID_Y;
+      // The tier 0 leg is authored pivot-relative (top at 0).
+      leg.position.y = blocky ? 0 : HORSE_LEG_MID_Y;
       pivot.add(leg);
       group.add(pivot);
 
@@ -338,4 +345,79 @@ function addLegs(group, mat) {
     }
   }
   group.userData.horseLegs = horseLegs;
+}
+// --- tier 0 -----------------------------------------------------------------
+
+// Skull lofted along its own axis. Head-group frame as addSkull: local +Y of
+// the loft is laid forward (and 0.10 rad down) by the matrix below, so in the
+// loft's frame -Z is the top of the skull and +Z the underside.
+const SKULL_AXIS = partMatrix(0, 0, 0, Math.PI / 2 + 0.10, 0, 0);
+const SKULL_BASE = { hx: 0.042, hz: 0.04, c: 0.014 };
+const SKULL_RINGS = [
+  [-0.13, 1, 0.000, 0.80, 0.80],
+  [-0.09, 1, 0.000, 1.05, 1.00],
+  [-0.03, 1, 0.004, 1.00, 0.90],
+  [0.04, 1, 0.006, 0.72, 0.70],
+  [0.12, 1, 0.006, 0.60, 0.58],
+  [0.17, 1, 0.008, 0.55, 0.50]
+];
+
+function onAxis(g, x, s, z, rx = 0, ry = 0, rz = 0) {
+  return { geometry: g, matrix: SKULL_AXIS.clone().multiply(partMatrix(x, s, z, rx, ry, rz)) };
+}
+
+function addSkullT0(group, boneMat, darkMat) {
+  const head = new THREE.Group();
+  head.position.set(0, HEAD_CENTER_Y, HEAD_CENTER_Z);
+  head.rotation.x = HEAD_TILT_X;
+
+  const boneGeo = cachedGeometry('skelHorse.t0.headBoneGeo', () => {
+    const e = [{ geometry: loftGeometry(SKULL_RINGS, SKULL_BASE), matrix: SKULL_AXIS }];
+    for (const side of [-1, 1]) {
+      // Brow bone over each socket and the cheek ridge under it.
+      e.push(onAxis(new THREE.BoxGeometry(0.016, 0.05, 0.012), side * 0.04, -0.05, -0.036));
+      e.push(onAxis(new THREE.BoxGeometry(0.014, 0.09, 0.014), side * 0.038, 0.0, 0.022, 0, 0, 0));
+      // Lower jaw: a bar each side, a rising back (ramus) and a chin.
+      e.push(onAxis(new THREE.BoxGeometry(0.014, 0.21, 0.02), side * 0.022, 0.045, 0.062, 0.10, 0, 0));
+      e.push(onAxis(new THREE.BoxGeometry(0.016, 0.03, 0.07), side * 0.03, -0.075, 0.03, -0.3, 0, 0));
+      // Teeth along both jaws.
+      for (let i = 0; i < 4; i++) {
+        const s = 0.07 + i * 0.026;
+        e.push(onAxis(new THREE.BoxGeometry(0.012, 0.016, 0.014), side * 0.016, s, 0.03));
+        e.push(onAxis(new THREE.BoxGeometry(0.011, 0.015, 0.012), side * 0.016, s - 0.006, 0.05 + i * 0.002));
+      }
+    }
+    e.push(onAxis(new THREE.BoxGeometry(0.05, 0.026, 0.024), 0, 0.152, 0.066, 0.1, 0, 0));
+    for (const x of [-0.006, 0.006]) {
+      e.push(onAxis(new THREE.BoxGeometry(0.01, 0.014, 0.014), x, 0.168, 0.028));
+    }
+    return mergeGeometries(e);
+  });
+  head.add(new THREE.Mesh(boneGeo, boneMat));
+
+  const darkGeo = cachedGeometry('skelHorse.t0.headDarkGeo', () => mergeGeometries([
+    onAxis(new THREE.BoxGeometry(0.03, 0.042, 0.034), -0.03, -0.045, -0.012, 0, 0, -0.2),
+    onAxis(new THREE.BoxGeometry(0.03, 0.042, 0.034), 0.03, -0.045, -0.012, 0, 0, 0.2),
+    // Nasal opening on top of the nose, and the gap between the jaws.
+    onAxis(new THREE.BoxGeometry(0.03, 0.07, 0.012), 0, 0.12, -0.018),
+    onAxis(new THREE.BoxGeometry(0.036, 0.12, 0.008), 0, 0.09, 0.04)
+  ]));
+  const dark = new THREE.Mesh(darkGeo, darkMat);
+  dark.userData.noShadow = true;
+  head.add(dark);
+
+  group.add(head);
+}
+
+// Jointed bone leg, pivot-relative: top at 0, hoof bottom at -HORSE_LEG_LENGTH.
+function buildLegT0() {
+  const L = HORSE_LEG_LENGTH;
+  return mergeGeometries([
+    { geometry: flat(new THREE.CylinderGeometry(0.013, 0.017, 0.13, 6)), matrix: partMatrix(0, -0.075, 0) },
+    { geometry: new THREE.BoxGeometry(0.034, 0.028, 0.032), matrix: partMatrix(0, -0.145, 0) },
+    { geometry: flat(new THREE.CylinderGeometry(0.01, 0.012, 0.11, 6)), matrix: partMatrix(0, -0.21, 0) },
+    { geometry: new THREE.BoxGeometry(0.026, 0.022, 0.026), matrix: partMatrix(0, -0.27, 0.002) },
+    { geometry: new THREE.BoxGeometry(0.016, 0.03, 0.018), matrix: partMatrix(0, -0.29, 0.008, 0.3, 0, 0) },
+    { geometry: new THREE.BoxGeometry(0.034, 0.018, 0.042), matrix: partMatrix(0, -L + 0.009, 0.012) }
+  ]);
 }

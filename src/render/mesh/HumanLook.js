@@ -163,7 +163,29 @@ export function armorTierFor(helmetType) {
   return ARMOR_TIER_BY_HELMET[helmetType] || 'light';
 }
 
-const MANTLE_CHANCE = { cloth: 0.5, light: 0.4, medium: 0.3, heavy: 0.25 };
+// ---------------------------------------------------------------------------
+// facial hair
+// ---------------------------------------------------------------------------
+
+// [style, weight]. null = clean shaven.
+const FACIAL_HAIR_WEIGHTS = [
+  [null, 40],
+  ['mustache', 14],
+  ['goatee', 12],
+  ['shortBeard', 20],
+  ['fullBeard', 14]
+];
+
+function rollFacialHair(r) {
+  let left = r * FACIAL_HAIR_WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
+  for (const [style, w] of FACIAL_HAIR_WEIGHTS) {
+    left -= w;
+    if (left < 0) return style;
+  }
+  return null;
+}
+
+const MANTLE_CHANCE ={ cloth: 0.5, light: 0.4, medium: 0.3, heavy: 0.25 };
 // Heavy armor has a breastplate where the sash would go.
 const SASH_CHANCE = { cloth: 0.35, light: 0.35, medium: 0.35, heavy: 0 };
 
@@ -214,8 +236,10 @@ export function rollHumanLook(helmetType, seed) {
   const metalBase = pick(METAL_COLORS);
   const mantle = rng() < MANTLE_CHANCE[tier];
   const sash = rng() < SASH_CHANCE[tier];
+  const facialHair = rollFacialHair(rng());
 
   return {
+    facialHair,
     tier,
     skin,
     hair,
@@ -228,6 +252,99 @@ export function rollHumanLook(helmetType, seed) {
     mantle,
     sash
   };
+}
+
+// ---------------------------------------------------------------------------
+// facial hair geometry
+// ---------------------------------------------------------------------------
+//
+// Coordinates are relative to the head centre (+Z = face), head radius 0.16.
+// The scarf / gorget covers the underside of the chin, so beards stand proud
+// of it. Everything stays within radius 0.185 above the chest, inside the
+// full-face helm.
+
+const FACE_R = 0.16;
+
+function ellipsoid(rx, ry, rz) {
+  const g = new THREE.SphereGeometry(1, 8, 6);
+  g.scale(rx, ry, rz);
+  return g;
+}
+
+// Smooth shell along the jaw: deepest at the chin, narrowing up to sideburns.
+// `hang` is the radius it drapes at below the mouth (the scarf / gorget reaches
+// about 0.154, so anything less is hidden); `thick` is the extra bulge.
+function jawline(hang, thick) {
+  const COLS = 14;
+  const ROWS = 5;
+  const HALF_ARC = 1.35;                      // radians from straight ahead
+  const positions = [];
+  const index = [];
+  for (let i = 0; i <= COLS; i++) {
+    const k = (i / COLS) * 2 - 1;
+    const a = k * HALF_ARC;
+    const top = -0.056 + 0.056 * k * k;
+    const bottom = -0.132 + 0.082 * k * k;
+    for (let j = 0; j <= ROWS; j++) {
+      const v = j / ROWS;
+      const y = top + (bottom - top) * v;
+      const bulge = Math.sin(Math.PI * (0.12 + 0.76 * v)) * (1 - 0.7 * k * k);
+      const r = Math.max(Math.sqrt(FACE_R * FACE_R - y * y) + 0.002, hang) + thick * bulge;
+      positions.push(Math.sin(a) * r, y, Math.cos(a) * r);
+    }
+  }
+  for (let i = 0; i < COLS; i++) {
+    for (let j = 0; j < ROWS; j++) {
+      const p = i * (ROWS + 1) + j;
+      const q = p + ROWS + 1;
+      index.push(p, p + 1, q, q, p + 1, q + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return { geometry: g };
+}
+
+// t0: the tier 0 head has a boxy nose whose underside reaches y ~ -0.07 and
+// z ~ 0.175, so the moustache sits lower and further back, under the nose
+// instead of through it.
+function mustacheEntries(t0 = false) {
+  const half = ellipsoid(0.038, 0.013, 0.014);
+  const y = t0 ? -0.083 : -0.048;
+  const z = t0 ? 0.150 : 0.155;
+  return [-1, 1].map((side) => ({
+    geometry: half,
+    matrix: partMatrix(side * 0.030, y, z, 0, side * 0.2, -side * 0.32)
+  }));
+}
+
+const FACIAL_HAIR_BUILDERS = {
+  mustache: (t0) => mustacheEntries(t0),
+  goatee: (t0) => [
+    ...mustacheEntries(t0),
+    { geometry: ellipsoid(0.038, 0.044, 0.030), matrix: partMatrix(0, -0.102, 0.136, -0.25, 0, 0) }
+  ],
+  shortBeard: (t0) => [
+    jawline(0.153, 0.008),
+    ...mustacheEntries(t0),
+    { geometry: ellipsoid(0.062, 0.040, 0.032), matrix: partMatrix(0, -0.094, 0.142) }
+  ],
+  fullBeard: (t0) => [
+    jawline(0.160, 0.016),
+    ...mustacheEntries(t0),
+    { geometry: ellipsoid(0.084, 0.056, 0.040), matrix: partMatrix(0, -0.102, 0.136) },
+    { geometry: ellipsoid(0.054, 0.062, 0.034), matrix: partMatrix(0, -0.148, 0.136, -0.15, 0, 0) }
+  ]
+};
+
+// Shared geometry per style, or null for a clean-shaven soldier. Place the
+// mesh at the head centre. t0: the tier 0 (blocky head) variant.
+export function facialHairGeometry(style, t0 = false) {
+  if (!style) return null;
+  return cachedGeometry(`human.face.${style}${t0 ? '.t0' : ''}`, () =>
+    mergeGeometries(FACIAL_HAIR_BUILDERS[style](t0)));
 }
 
 // ---------------------------------------------------------------------------

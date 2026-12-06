@@ -26,6 +26,7 @@ import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, partMatrix } from './MeshMerge.js';
 import { colored, shadedPart, addTaper, mountRng, weightedIndex } from './MountParts.js';
+import { horseBlockyHeadEntries } from './HorseHeadT0.js';
 
 const HORSE_LEG_TOP_Y = 0.32;
 
@@ -67,7 +68,8 @@ export function rollHorseLook(seed) {
 const HEAD_PITCH = 0.5;                       // muzzle points down this much
 const HEAD_X = 0, HEAD_Y = 0.735, HEAD_Z = 0.375;
 
-export function createHorseBase(seed) {
+// blocky: tier 0 (close-up) faceted head with a bridle (HorseHeadT0.js).
+export function createHorseBase(seed, blocky = false) {
   const group = new THREE.Group();
   const look = rollHorseLook(seed);
   const C = HORSE_COATS[look.coat];
@@ -80,7 +82,7 @@ export function createHorseBase(seed) {
   // haunch axis) or the leg top hangs in empty air. The chest's front extent
   // (Z = +0.28) stays behind the neck base.
   const bodyGeo = cachedGeometry(
-    `horse.v3.body.${HAS_CAPSULE ? 'cap' : 'cyl'}.${look.coat}.${look.blaze ? 1 : 0}.${look.mane}`,
+    `horse.v3.body.${HAS_CAPSULE ? 'cap' : 'cyl'}.${look.coat}.${look.blaze ? 1 : 0}.${look.mane}${blocky ? '.t0' : ''}`,
     () => {
       const e = [];
       const shade = (geo, m) => e.push(shadedPart(geo, m, C.top, C.side, C.belly));
@@ -102,41 +104,55 @@ export function createHorseBase(seed) {
 
       // Head. `along(s, up)` is a point s units down the head's axis from the
       // cranium centre (the axis tilts down toward the muzzle).
+      if (blocky) {
+        e.push(...horseBlockyHeadEntries(C, look, {
+          headY: HEAD_Y, headZ: HEAD_Z, pitch: HEAD_PITCH,
+          white: WHITE, eye: EYE, nostril: NOSTRIL
+        }));
+        for (const side of [-1, 1]) {
+          addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
+            0.3, -side * 0.12, C.points);
+        }
+        part(new THREE.BoxGeometry(0.04, 0.05, 0.05), C.points,
+          partMatrix(0, 0.825, 0.385, HEAD_PITCH, 0, 0));
+      }
       const dy = -Math.sin(HEAD_PITCH);
       const dz = Math.cos(HEAD_PITCH);
       const along = (s, up = 0) => [HEAD_X, HEAD_Y + dy * s + up, HEAD_Z + dz * s];
 
-      shade(new THREE.BoxGeometry(0.11, 0.14, 0.15),
-        partMatrix(HEAD_X, HEAD_Y, HEAD_Z, HEAD_PITCH, 0, 0));
-      shade(new THREE.BoxGeometry(0.095, 0.07, 0.15),
-        partMatrix(...along(0.07, -0.06), HEAD_PITCH, 0, 0));
-      part(new THREE.BoxGeometry(0.085, 0.09, 0.15), C.muzzle,
-        partMatrix(...along(0.13), HEAD_PITCH + 0.05, 0, 0));
+      if (!blocky) {
+        shade(new THREE.BoxGeometry(0.11, 0.14, 0.15),
+          partMatrix(HEAD_X, HEAD_Y, HEAD_Z, HEAD_PITCH, 0, 0));
+        shade(new THREE.BoxGeometry(0.095, 0.07, 0.15),
+          partMatrix(...along(0.07, -0.06), HEAD_PITCH, 0, 0));
+        part(new THREE.BoxGeometry(0.085, 0.09, 0.15), C.muzzle,
+          partMatrix(...along(0.13), HEAD_PITCH + 0.05, 0, 0));
 
-      const tip = along(0.205);
-      for (const side of [-1, 1]) {
-        part(new THREE.BoxGeometry(0.018, 0.02, 0.016), NOSTRIL,
-          partMatrix(side * 0.027, tip[1] + 0.012, tip[2] - 0.005, HEAD_PITCH + 0.05, 0, 0));
-        const eye = along(0.03, 0.015);
-        part(new THREE.BoxGeometry(0.016, 0.022, 0.03), EYE,
-          partMatrix(side * 0.058, eye[1], eye[2], HEAD_PITCH, 0, 0));
-        addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
-          0.3, -side * 0.12, C.points);
-      }
+        const tip = along(0.205);
+        for (const side of [-1, 1]) {
+          part(new THREE.BoxGeometry(0.018, 0.02, 0.016), NOSTRIL,
+            partMatrix(side * 0.027, tip[1] + 0.012, tip[2] - 0.005, HEAD_PITCH + 0.05, 0, 0));
+          const eye = along(0.03, 0.015);
+          part(new THREE.BoxGeometry(0.016, 0.022, 0.03), EYE,
+            partMatrix(side * 0.058, eye[1], eye[2], HEAD_PITCH, 0, 0));
+          addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
+            0.3, -side * 0.12, C.points);
+        }
 
-      // Forelock tuft over the forehead.
-      part(new THREE.BoxGeometry(0.04, 0.05, 0.05), C.points,
-        partMatrix(0, 0.825, 0.385, HEAD_PITCH, 0, 0));
+        // Forelock tuft over the forehead.
+        part(new THREE.BoxGeometry(0.04, 0.05, 0.05), C.points,
+          partMatrix(0, 0.825, 0.385, HEAD_PITCH, 0, 0));
 
-      // Blaze: white strip down the face (cranium top, then muzzle top).
-      if (look.blaze) {
-        const cp = Math.cos(HEAD_PITCH), sp = Math.sin(HEAD_PITCH);
-        part(new THREE.BoxGeometry(0.028, 0.01, 0.14), WHITE,
-          partMatrix(HEAD_X, HEAD_Y + 0.072 * cp, HEAD_Z + 0.072 * sp, HEAD_PITCH, 0, 0));
-        const m = along(0.13);
-        const mp = HEAD_PITCH + 0.05;
-        part(new THREE.BoxGeometry(0.024, 0.01, 0.15), WHITE,
-          partMatrix(m[0], m[1] + 0.047 * Math.cos(mp), m[2] + 0.047 * Math.sin(mp), mp, 0, 0));
+        // Blaze: white strip down the face (cranium top, then muzzle top).
+        if (look.blaze) {
+          const cp = Math.cos(HEAD_PITCH), sp = Math.sin(HEAD_PITCH);
+          part(new THREE.BoxGeometry(0.028, 0.01, 0.14), WHITE,
+            partMatrix(HEAD_X, HEAD_Y + 0.072 * cp, HEAD_Z + 0.072 * sp, HEAD_PITCH, 0, 0));
+          const m = along(0.13);
+          const mp = HEAD_PITCH + 0.05;
+          part(new THREE.BoxGeometry(0.024, 0.01, 0.15), WHITE,
+            partMatrix(m[0], m[1] + 0.047 * Math.cos(mp), m[2] + 0.047 * Math.sin(mp), mp, 0, 0));
+        }
       }
 
       // Mane + tail. Style 0: ragged tufts, tail fans out in three.

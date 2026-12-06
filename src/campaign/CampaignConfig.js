@@ -183,7 +183,12 @@ export const CampaignConfig = {
     // ChampionConfig.initialBodyguards + 1 so any code path that reads
     // defaultSizes for a fresh retinue (preview, price, layout) agrees
     // with the roster entry.
-    hobgoblinSwordsman: 30,
+    hobgoblinWarrior: 14,
+    hobgoblinSpearman: 14,
+    hobgoblinShortSpearman: 14,
+    hobgoblinArcher: 11,
+    // Beast riders.
+    hobgoblinSwordsman: 12,
     goblinWarlordRetinue: 7
   },
 

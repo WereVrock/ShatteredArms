@@ -84,7 +84,8 @@ export function createLavaMaterial() {
     depthWrite: false,
     fog: true,
     polygonOffset: true,
-    polygonOffsetFactor: -4,
-    polygonOffsetUnits: -4
+    // Small: a stronger pull draws the lava over the low bank and feet.
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
   });
 }

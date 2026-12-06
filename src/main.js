@@ -6,6 +6,7 @@ import { OrderPreviewView } from './render/OrderPreviewView.js';
 import { SelectionBoxView } from './render/SelectionBoxView.js';
 import { HudView } from './ui/HudView.js';
 import { MainMenu } from './ui/MainMenu.js';
+import { ModelViewer } from './ui/ModelViewer.js';
 import { ScenarioMenu } from './ui/ScenarioMenu.js';
 import { ArmyBarView } from './ui/armybar/ArmyBarView.js';
 import { CommandBarView } from './ui/CommandBarView.js';
@@ -159,6 +160,19 @@ const armyBarElement = document.getElementById('armyBar');
 const commandBarElement = document.getElementById('commandBar');
 
 let isPaused = false;
+
+// Single-player game speed: 1, 2 or 3. Keys 1 / 2 / 3 set it (pressing the
+// active speed again drops back to 1). Ignored in multiplayer and turn-based
+// local play, where the sim must stay in step. Reset by every battle start.
+let gameSpeed = 1;
+const speedIndicator = document.getElementById('speedIndicator');
+function setGameSpeed(s) {
+  gameSpeed = s;
+  if (speedIndicator) {
+    speedIndicator.textContent = '×' + s;
+    speedIndicator.classList.toggle('hidden', s === 1);
+  }
+}
 
 // True while this module is still evaluating, i.e. while any battle started
 // is a resume after a reload. Cleared in a microtask, which runs right after
@@ -426,6 +440,8 @@ const menuBattleToggle = new MenuBattleToggle({
 // Apply the persisted setting on boot.
 if (SettingsStore.get().menuBattleView === false) mainMenuBattle.hide();
 
+const modelViewer = new ModelViewer();
+
 const menu = new MainMenu(menuElement, {
   onScenarios: () => scenarioMenu.show(),
   onCampaign: () => campaignFlow.startNewCampaign(),
@@ -434,6 +450,7 @@ const menu = new MainMenu(menuElement, {
   onHighScores: () => {
     highScoresView.show({ onBack: () => menu.show() });
   },
+  onModelView: () => modelViewer.open(),
   onMultiplayer: () => {
     _pausedBeforePauseMenu = isPaused;
     isPaused = true;
@@ -732,6 +749,16 @@ window.addEventListener('keydown', (e) => {
       isPaused = !isPaused;
       pauseIndicator.classList.toggle('hidden', !isPaused);
     }
+    return;
+  }
+
+  // Game speed: 1 / 2 / 3 (top row or numpad). Single player only.
+  const m = /^(?:Digit|Numpad)([123])$/.exec(e.code);
+  if (m && battleActive && !e.ctrlKey && !e.altKey && !e.metaKey &&
+      !(e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) {
+    if (localTurnBasedActive || currentMPPause) return;
+    const s = Number(m[1]);
+    setGameSpeed(s === gameSpeed ? 1 : s);
   }
 });
 
@@ -851,6 +878,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   // launcher can forget it. Also clears the previous battle's turn-
   // based flag defensively.
   isPaused = false;
+  setGameSpeed(1);
   localTurnBasedActive = false;
   if (currentLocalController) { currentLocalController.dispose(); currentLocalController = null; }
   // battleActive is set AFTER the paint-frame await below, so Escape
@@ -1063,7 +1091,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
         if (battleRenderer.views) {
           for (const view of battleRenderer.views.values()) {
             const t = view._tier;
-            if (t >= 1 && t <= 4) tierHisto[t]++;
+            if (t >= 0 && t <= 4) tierHisto[t]++;
           }
         }
 
@@ -1101,7 +1129,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
           `progs=${info.programs ? info.programs.length : '?'} ` +
           `| mats=${uniqueMats} ` +
           `shadowHz=${shadowHz.toFixed(1)} ` +
-          `tiers=${tierHisto[1]}/${tierHisto[2]}/${tierHisto[3]}/${tierHisto[4]} ` +
+          `tiers=${tierHisto[0]}/${tierHisto[1]}/${tierHisto[2]}/${tierHisto[3]}/${tierHisto[4]} ` +
           `| soldiers=${soldierCount}${census}`
         );
       }
@@ -1601,9 +1629,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     orderDragController._issueGroupOrder = function (unitsArg, x, z, facing, width, directMarch = false) {
       const explicitFacing = facing !== undefined && facing !== null;
       const ids = unitsArg.map(u => u.id);
-      const opts = (directMarch || explicitFacing)
-        ? { directMarch: !!directMarch, forceFacing: explicitFacing }
-        : undefined;
+      const opts = { directMarch: !!directMarch, forceFacing: explicitFacing, byPlayer: true };
 
       if (width) {
         mpGuest.sendOrder('formation', ids, { x, z, facing, width, opts });
@@ -1849,6 +1875,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   const tickIntervalMs = 1000 / CombatConfig.tickRateHz;
   let lastTickTime = performance.now();
   let lastFrameTime = performance.now();
+  let speedTickDebt = 0;
 
   // Pause-transition tracking, used to fire one-shot cleanups on the
   // frame the effective pause state flips false -> true. Currently used
@@ -1879,8 +1906,12 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     if (mpPause) effectivePaused = mpPause.isPaused();
     else effectivePaused = isPaused;
     if (localController && localController.isPaused()) effectivePaused = true;
+    // Nothing can be seen without a GL context. A networked battle goes on.
+    if (sceneSetup.contextLost && !mpPause) effectivePaused = true;
 
-    const visualDelta = effectivePaused ? 0 : frameDelta;
+    // Speed-up is single player only; networked / turn-based sims stay at 1.
+    const speed = (mpPause || mpHost || mpGuest || localController) ? 1 : gameSpeed;
+    const visualDelta = effectivePaused ? 0 : frameDelta * speed;
 
     // SP "PAUSED" indicator is suppressed in turn-based local MP. The sim
     // is legitimately frozen during every coin toss and every player's
@@ -1990,23 +2021,48 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
 
     let meleeEvents = [];
     let rangedEvents = [];
-    if (!effectivePaused && now - lastTickTime >= tickIntervalMs) {
+    // Speed 1 keeps the original one-tick-per-interval pacing. At x2 / x3 a
+    // time accumulator runs several ticks per frame (capped so a slow frame
+    // cannot snowball).
+    let tickCount = 0;
+    if (effectivePaused || speed === 1) {
+      speedTickDebt = 0;
+      if (!effectivePaused && now - lastTickTime >= tickIntervalMs) {
+        lastTickTime = now;
+        tickCount = 1;
+      }
+    } else {
+      speedTickDebt += Math.min(frameDelta, 0.1) * 1000 * speed;
       lastTickTime = now;
+      while (speedTickDebt >= tickIntervalMs && tickCount < speed * 2) {
+        speedTickDebt -= tickIntervalMs;
+        tickCount++;
+      }
+      if (speedTickDebt > tickIntervalMs) speedTickDebt = tickIntervalMs;
+    }
+    let anyTicked = false;
+    for (let i = 0; i < tickCount; i++) {
       const ticked = battleFlow.step();
       if (ticked) battleRenderer.noteSimTick();
       if (ticked) {
-        meleeEvents = simulation.combatResolutionSystem.drainEvents();
-        rangedEvents = simulation.projectileSystem.drainEvents();
-
-        // Arm the HUD's sim-tick notification. The registry consumes
-        // this in the hudView.update() call below and runs its per-unit
-        // diffs exactly once per tick — not once per render frame. The
-        // arrays are shared read-only with the renderer; no consumer
-        // mutates them.
-        hudView.notifySimTick(meleeEvents, rangedEvents);
-
-        if (mpHost) mpHost.afterTick();
+        anyTicked = true;
+        const melee = simulation.combatResolutionSystem.drainEvents();
+        const ranged = simulation.projectileSystem.drainEvents();
+        meleeEvents = meleeEvents.length ? meleeEvents.concat(melee) : melee;
+        rangedEvents = rangedEvents.length ? rangedEvents.concat(ranged) : ranged;
+      } else {
+        break;
       }
+    }
+    if (anyTicked) {
+      // Arm the HUD's sim-tick notification. The registry consumes
+      // this in the hudView.update() call below and runs its per-unit
+      // diffs exactly once per tick — not once per render frame. The
+      // arrays are shared read-only with the renderer; no consumer
+      // mutates them.
+      hudView.notifySimTick(meleeEvents, rangedEvents);
+
+      if (mpHost) mpHost.afterTick();
     }
 
     const _tC = _diagLoopTimings ? performance.now() : 0;

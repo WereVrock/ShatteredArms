@@ -4,3 +4,6 @@
 
 # tool index
 .codesage/
+
+# arena runner output
+tools/arena-results/

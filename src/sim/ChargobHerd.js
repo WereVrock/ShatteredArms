@@ -8,6 +8,7 @@ import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobTurn } from './ChargobTurn.js';
 import { ChargobFetch } from './ChargobFetch.js';
 import { ChargobAvoid } from './ChargobAvoid.js';
+import { ChargobFile } from './ChargobFile.js';
 
 // A chargob unit as ONE herd. The player only picks a target position and a
 // facing; everything else follows from here.
@@ -29,12 +30,14 @@ import { ChargobAvoid } from './ChargobAvoid.js';
 //                        behind the beasts (open = current front opening)
 //             enemies    enemies within engageR; no handler walks into them
 //             offset     px the handler arc leads forward
+//             file       set while filing through a narrow place (ChargobFile)
 //             headLag    rad, how far the handlers lag behind their slots
 //             ring       herd boundary radii (px), see ChargobRing
 
 const _beasts = [];
 const _strays = [];
 const _handlers = [];
+const _pushers = [];
 const _enemies = [];
 const _query = [];
 
@@ -169,7 +172,7 @@ function finishOrder(unit, herd) {
 }
 
 // Phase logic: sets herd.motion, the arc offset and turns the heading.
-function steerUnit(unit, herd, units, dt) {
+function steerUnit(unit, herd, units, dt, terrain, tick) {
   const S = H.metersPerPx;
   let want = null;
   let motion = 0;
@@ -184,7 +187,9 @@ function steerUnit(unit, herd, units, dt) {
       herd.phase = 'turn';
       herd.finalF = unit.formationFacing;
     } else {
-      want = Math.atan2(dx, dz);
+      // Round water and rocks: head for the next corner of a terrain path.
+      const w = ChargobFile.waypoint(herd, terrain, tick);
+      want = Math.atan2(w.x - herd.cx, w.z - herd.cz);
       if (units) want = ChargobAvoid.detour(unit, herd, want, units);
       if (!herd.walking) {
         herd.walking = !H.turnFirst || Math.abs(ChargobTurn.norm(want - herd.f)) <= H.startDiff;
@@ -242,7 +247,7 @@ export const ChargobHerd = {
 
   // Per tick. `line` = the living beasts that belong to the unit (strays
   // included). Returns the beasts that stand in the herd.
-  update(unit, line, unitsById, byId, grid, combat, units) {
+  update(unit, line, unitsById, byId, grid, combat, units, terrain = null, tickNo = 0) {
     const tick = 1 / CombatConfig.tickRateHz;
     const strayOn = ChargobStray.enabled();
     _beasts.length = 0;
@@ -299,13 +304,30 @@ export const ChargobHerd = {
 
     scanEnemies(unit, herd, grid);
     readOrder(unit, herd, unitsById);
-    steerUnit(unit, herd, units, dt);
+    if (ChargobFile.update(unit, herd, _beasts, _strays, _handlers, terrain, speed, dt, tickNo)) {
+      if (H.selfSave) ChargobHandlers.markSelfSave(_handlers, _enemies);
+      return _beasts;
+    }
+    steerUnit(unit, herd, units, dt, terrain, tickNo);
     ChargobRing.update(herd, _beasts, dt);
     ChargobFetch.update(unit, herd, _beasts, _strays, _handlers, speed.kv, speed.walk, dt);
     ChargobRing.drive(unit, herd, _beasts, speed.kv, speed.walk, combat);
     if (H.selfSave) ChargobHandlers.markSelfSave(_handlers, _enemies);
 
-    ChargobBeasts.step(unit, herd, _beasts, _handlers, _enemies, byId, speed.kv, dt);
+    // Catcher hounds (experimental chargob) that are not chasing a stray push
+    // the beasts like handlers do.
+    _pushers.length = 0;
+    for (let i = 0; i < _handlers.length; i++) _pushers.push(_handlers[i]);
+    const catchers = unit.catchers;
+    for (let i = 0; i < catchers.length; i++) {
+      const h = catchers[i];
+      if (!h.isAlive() || h.catchId !== null || h.state === 'knockedDown'
+          || h.state === 'routing' || h.state === 'shattered') continue;
+      // Only from outside the herd: a hound inside would push beasts out of it.
+      const out = Math.hypot(h.pos.x - herd.cx, h.pos.z - herd.cz) / H.metersPerPx;
+      if (out >= herd.meanR) _pushers.push(h);
+    }
+    ChargobBeasts.step(unit, herd, _beasts, _pushers, _enemies, byId, speed.kv, dt);
     ChargobStray.detect(herd, _beasts, dt);
     ChargobStray.step(herd, _strays, speed.kv, dt);
     ChargobFetch.lone(unit, _beasts, grid, tick);

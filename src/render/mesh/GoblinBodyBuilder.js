@@ -104,7 +104,8 @@ const HUMP_LOCAL_Z = -0.030;
 // --- builder ---------------------------------------------------------------
 
 // seed: any integer (SoldierView passes soldier.id). Omit for a random look.
-export function createGoblinBody(color, seed) {
+// blocky: tier 0 faceted head (see BlockyHead.js).
+export function createGoblinBody(color, seed, blocky = false) {
   const look = rollGoblinLook(seed);
   const group = new THREE.Group();
 
@@ -118,7 +119,7 @@ export function createGoblinBody(color, seed) {
   // mesh as the body origin), then the head group.
   addLowerTorso(group, mat);
   const headResult = addGoblinHead(
-    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: true });
+    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: true, blocky });
   const extraTemplates = [...headResult.templates];
 
   group.add(createWaistRags(ragMat, {

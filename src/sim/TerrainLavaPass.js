@@ -111,6 +111,28 @@ function openValleys(terrain, blots, level) {
   }
 }
 
+// The water carve digs below the surface right up to the edge of the dry
+// cells, which reads as wading in a river but as standing inside the lava
+// here. Lifts every vertex shared by lava and dry ground just clear of it.
+const SHORE_LIFT = 0.12;
+
+function liftShore(terrain) {
+  const { cols, rows, types, lavaMask } = terrain;
+  const H = terrain.height;
+  const min = terrain.waterLevel + SHORE_LIFT;
+  for (let iz = 1; iz < rows; iz++) {
+    for (let ix = 1; ix < cols; ix++) {
+      const i = iz * cols + ix;
+      let lava = false, dry = false;
+      for (const c of [i, i - 1, i - cols, i - cols - 1]) {
+        if (!isWater(types[c])) dry = true;
+        else if (lavaMask[c]) lava = true;
+      }
+      if (lava && dry && H.getVertex(ix, iz) < min) H.setVertex(ix, iz, min);
+    }
+  }
+}
+
 export const TerrainLavaPass = {
   // lakeLevel: null on flat terrain (no heights to shape).
   paint(terrain, { rng, lakeLevel }) {
@@ -243,10 +265,11 @@ export const TerrainLavaPass = {
     (terrain.roadGaps || (terrain.roadGaps = [])).push({ x: v.x, z: v.z, r: R * 0.86 });
   },
 
-  // Nothing grows or stands on the cone.
+  // Runs once the crossings are laid. Nothing grows or stands on the cone.
   clear(terrain) {
     const v = terrain.volcano;
     if (!v) return;
+    if (terrain.waterLevel !== undefined && terrain.waterLevel !== null) liftShore(terrain);
     const r = v.radius * TerrainConfig.volcano.blockShare + 3;
     const inside = (x, z) => Math.hypot(x - v.x, z - v.z) < r;
     terrain.removeObstaclesWhere(o => o.kind === ObstacleKind.WALL

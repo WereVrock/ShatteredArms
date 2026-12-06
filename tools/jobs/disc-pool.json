@@ -1,0 +1,3 @@
+{ "parallel": 14, "sets": 1, "stallSeconds": 180,
+  "opponents": ["best", "straightAttack", "holdDefence", "edgeStack", "skirmish", "flankRide"],
+  "variants": [ {"name": "disc", "flags": {"archerFireDiscipline": true}} ] }

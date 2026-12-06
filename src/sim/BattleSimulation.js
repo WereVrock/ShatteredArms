@@ -145,6 +145,8 @@ setTerrain(terrain) {
     this.terrain = terrain || null;
     this.movementSystem.terrain = this.terrain;
     this.terrainCollisionSystem.terrain = this.terrain;
+    this.houndSystem.terrain = this.terrain;
+    this.chargobSystem.terrain = this.terrain;
     // Arrows need the terrain for two things: launch/landing heights at
     // spawn (so arcs sit above the local ground), and per-tick ground
     // collision plus a ground-relative defender body band. See
@@ -162,7 +164,7 @@ getAllSoldiers() {
     // same references, no behavioural difference. Called once per frame
     // by main.js for the renderer sync, so this is on the render hot path.
     let total = 0;
-    for (const unit of this.units) total += unit.soldiers.length + unit.companions.length;
+    for (const unit of this.units) total += unit.soldiers.length + unit.companions.length + unit.catchers.length;
     const all = new Array(total);
     let idx = 0;
     for (const unit of this.units) {
@@ -173,6 +175,10 @@ getAllSoldiers() {
       const companions = unit.companions;
       for (let i = 0; i < companions.length; i++) {
         all[idx++] = companions[i];
+      }
+      const catchers = unit.catchers;
+      for (let i = 0; i < catchers.length; i++) {
+        all[idx++] = catchers[i];
       }
     }
     return all;

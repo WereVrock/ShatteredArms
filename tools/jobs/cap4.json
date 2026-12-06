@@ -1,0 +1,3 @@
+{"parallel":14,"sets":2,"stallSeconds":180,"scenarios":["archers","infantry","mixed"],"opponents":["best","edgeStack","skirmish","straightAttack"],
+ "variants":[
+  {"name":"pdcf","flags":{"archerFireDiscipline":true,"pursuitDiscipline":true,"focusFireInReach":true,"cavOverkillCap":true,"routedLineIsNoLine":true}}]}

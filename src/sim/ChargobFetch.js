@@ -4,6 +4,8 @@ import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobCharge } from './ChargobCharge.js';
 import { ChargobRing } from './ChargobRing.js';
 import { ChargobBody } from './ChargobBody.js';
+import { ChargobCatchers } from './ChargobCatchers.js';
+import { rand } from './Rng.js';
 
 // Beasts away from the handlers.
 //
@@ -78,6 +80,8 @@ export const ChargobFetch = {
       strays[i].strayLed = false;
       _byBeast.set(strays[i].id, strays[i]);
     }
+    // Catcher hounds (experimental chargob) take the strays they run down.
+    for (const id of ChargobCatchers.update(unit, herd, strays, handlers)) _byBeast.delete(id);
 
     const busy = unit._busyHandlers;
     const soldiers = unit.soldiers;
@@ -150,7 +154,7 @@ export const ChargobFetch = {
       b.loneTime += tick;
       if (b.loneTime < H.loneDelay) continue;
       if (H.strayOn) b.beastStray = true;
-      if (Math.random() * 100 >= H.loneChargePct * tick) continue;
+      if (rand() * 100 >= H.loneChargePct * tick) continue;
       b.loneTime = 0;
       ChargobCharge.start(b, 'wild', grid);
       list.splice(i, 1);

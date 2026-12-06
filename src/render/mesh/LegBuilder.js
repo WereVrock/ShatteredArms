@@ -30,10 +30,12 @@ export const LEG_HIP_SPACING = 0.08;
 export const THIGH_LENGTH = 0.15;
 export const SHIN_LENGTH = 0.15;
 
-export function addLegs(group, mat) {
-  const thighGeo = cachedGeometry('leg.thighGeo', () =>
+// thighGeo / shinGeo: optional replacements (tier 0 skeleton bones). They must
+// be centred like the cylinders: length THIGH_LENGTH / SHIN_LENGTH along Y.
+export function addLegs(group, mat, thighGeo = null, shinGeo = null) {
+  thighGeo = thighGeo || cachedGeometry('leg.thighGeo', () =>
     new THREE.CylinderGeometry(LEG_RADIUS, LEG_RADIUS, THIGH_LENGTH, 5));
-  const shinGeo = cachedGeometry('leg.shinGeo', () =>
+  shinGeo = shinGeo || cachedGeometry('leg.shinGeo', () =>
     new THREE.CylinderGeometry(LEG_RADIUS, LEG_RADIUS, SHIN_LENGTH, 5));
 
   const left = buildLeg(mat, thighGeo, shinGeo, -LEG_HIP_SPACING);

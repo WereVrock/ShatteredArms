@@ -1,0 +1,11 @@
+{ "parallel": 16, "sets": 4,
+  "variants": [
+    {"name": "ctl", "base": "best_possible"},
+    {"name": "base"},
+    {"name": "def", "flags": {"forceStance": "defence"}},
+    {"name": "off", "flags": {"forceStance": "offence"}},
+    {"name": "fast", "flags": {"decisionIntervalTicks": 5}},
+    {"name": "greedy", "flags": {"softmaxTemperature": 0.05, "qualityFloorFraction": 0.98}},
+    {"name": "plans", "flags": {"enabledPlans": ["combined_arms", "hammer_and_anvil"]}},
+    {"name": "risk", "flags": {"riskTolerance": 1.0}}
+  ] }

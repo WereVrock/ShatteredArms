@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Model Test</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #1a2230; overflow: hidden;
+    font-family: system-ui, 'Segoe UI', sans-serif; color: #cdd6e2; }
+  canvas { display: block; }
+  #bar { position: fixed; top: 0; left: 0; right: 0; padding: 6px 10px; font-size: 12px;
+    background: rgba(10, 14, 20, 0.85); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #bar b { color: #d0b878; letter-spacing: 1px; }
+  #bar a, #bar button { color: #d0f0c0; background: #1c2f12; border: 1px solid #4a8a3a;
+    border-radius: 3px; padding: 2px 8px; cursor: pointer; text-decoration: none; font-size: 12px; }
+  #labels { position: fixed; pointer-events: none; inset: 0; }
+  .lbl { position: absolute; font-size: 11px; color: #e8d8a0; text-shadow: 0 0 3px #000;
+    transform: translate(-50%, 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b>MODEL TEST</b>
+  <span>?tiers=1,0 &amp; rows=blob,skeleton,goblin,goblinElite,hobgoblin,blob:horse,skeleton:horse &amp; helm=nasalHelm &amp; weapon=sword</span>
+  <button id="front">front</button><button id="side">side</button><button id="top">top</button>
+  <button id="head">head close-up</button>
+</div>
+<div id="labels"></div>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js';
+import { SoldierMeshFactory } from './src/render/SoldierMeshFactory.js';
+import { SoldierModelComposer } from './src/render/SoldierModelComposer.js';
+
+const q = new URLSearchParams(location.search);
+const tiers = (q.get('tiers') || '1,0').split(',').map(Number);
+const rows = (q.get('rows') || 'blob,skeleton,goblin,goblinElite').split(',');
+const helmArg = q.get('helm');
+const weapon = q.get('weapon') || 'sword';
+const shield = q.get('shield') === '1';
+const seed0 = Number(q.get('seed') || 7);
+const SPACING = 1.0;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7d96ad);
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.05, 200);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xdde8f5, 0x5a5440, 1.0));
+const sun = new THREE.DirectionalLight(0xfff2d8, 1.6);
+sun.position.set(-3, 6, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 0.5, far: 30 });
+scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60),
+  new THREE.MeshLambertMaterial({ color: 0x6b7a4a }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const HELMS = [null, 'roundCap', 'nasalHelm', 'conicalHelm', 'hood', 'plumedHelm', 'bandedHelm', 'crestedHelm'];
+const labels = document.getElementById('labels');
+const labelItems = [];
+const spots = [];
+
+function addLabel(text, pos) {
+  const el = document.createElement('div');
+  el.className = 'lbl';
+  el.textContent = text;
+  labels.appendChild(el);
+  labelItems.push({ el, pos });
+}
+
+// One subject = { variant, helm, seed }.
+const subjects = [];
+for (const r of rows) {
+  if (r === 'blob' && !helmArg) {
+    HELMS.forEach((h, i) => subjects.push({ variant: 'blob', helm: h, seed: seed0 + i * 3 }));
+  } else if (r === 'blob') {
+    for (let i = 0; i < 4; i++) subjects.push({ variant: 'blob', helm: helmArg === 'none' ? null : helmArg, seed: seed0 + i * 5 });
+  } else {
+    const [variant, mod] = r.split(':');
+    for (let i = 0; i < 4; i++) subjects.push({ variant, mounted: mod === 'horse', helm: null, seed: seed0 + i * 5 });
+  }
+}
+
+// Layout: subjects along X, tiers along -Z.
+const perRow = Math.max(...rows.map((r) => (r === 'blob' && !helmArg ? HELMS.length : 4)));
+let idx = 0;
+let rowIndex = 0;
+for (const r of rows) {
+  const n = r === 'blob' && !helmArg ? HELMS.length : 4;
+  for (let i = 0; i < n; i++) {
+    const s = subjects[idx++];
+    tiers.forEach((tier, ti) => {
+      const def = {
+        weaponType: weapon, hasShield: shield, shieldSide: 'left',
+        helmetType: s.helm, unitClasses: [], mounted: !!s.mounted
+      };
+      SoldierMeshFactory.setTier(tier);
+      SoldierMeshFactory.setSeed(s.seed);
+      let model;
+      try {
+        model = SoldierModelComposer.compose(def, i % 2 ? 'red' : 'blue', s.variant);
+      } catch (e) {
+        console.error('compose failed', s.variant, tier, e);
+        return;
+      }
+      SoldierMeshFactory.setTier(1);
+      const x = (i - (perRow - 1) / 2) * SPACING;
+      const z = -(rowIndex * tiers.length + ti) * SPACING * 1.1;
+      model.group.position.set(x, 0, z);
+      model.group.traverse((o) => {
+        if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; }
+      });
+      scene.add(model.group);
+      spots.push({ x, z, tier, variant: s.variant, helm: s.helm, model });
+      if (i === 0) addLabel(`${r} · tier ${tier}`, new THREE.Vector3(x - SPACING * 0.9, 0.1, z));
+    });
+  }
+  rowIndex++;
+}
+
+const controls = new OrbitControls(camera, renderer.domElement);
+const cx = 0;
+const cz = -((rowIndex * tiers.length - 1) * SPACING * 1.1) / 2;
+controls.target.set(cx, 0.7, cz);
+camera.position.set(cx, 3.2 + rowIndex * 0.6, cz + 7 + rowIndex * 1.4);
+controls.update();
+
+function go(pos, target) {
+  camera.position.set(...pos);
+  controls.target.set(...target);
+  controls.update();
+}
+const view = {
+  scene, camera, controls, spots, THREE,
+  go,
+  front() { go([cx, 1.5, cz + 9 + rowIndex], [cx, 0.7, cz]); },
+  side() { go([cx + 14 + rowIndex, 1.5, cz], [cx, 0.7, cz]); },
+  top() { go([cx, 16 + rowIndex * 2, cz + 0.01], [cx, 0, cz]); },
+  // Camera aimed at one soldier's head from the front, slightly above.
+  head(i = 0, dist = 0.9, yaw = 0, y = 1.0) {
+    const s = spots[i];
+    const a = yaw;
+    go([s.x + Math.sin(a) * dist, y + 0.15, s.z + Math.cos(a) * dist], [s.x, y, s.z]);
+  },
+  // Camera framing the whole body of one soldier.
+  body(i = 0, dist = 2.4, yaw = 0) {
+    const s = spots[i];
+    go([s.x + Math.sin(yaw) * dist, 1.0, s.z + Math.cos(yaw) * dist], [s.x, 0.62, s.z]);
+  },
+  shot() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png').length; }
+};
+window.view = view;
+document.getElementById('front').onclick = () => view.front();
+document.getElementById('side').onclick = () => view.side();
+document.getElementById('top').onclick = () => view.top();
+document.getElementById('head').onclick = () => view.head(0);
+
+const v3 = new THREE.Vector3();
+function frame() {
+  controls.update();
+  renderer.render(scene, camera);
+  for (const l of labelItems) {
+    v3.copy(l.pos).project(camera);
+    l.el.style.display = v3.z < 1 ? 'block' : 'none';
+    l.el.style.left = ((v3.x * 0.5 + 0.5) * innerWidth) + 'px';
+    l.el.style.top = ((-v3.y * 0.5 + 0.5) * innerHeight) + 'px';
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>

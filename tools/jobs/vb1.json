@@ -1,0 +1,5 @@
+{"parallel":14,"sets":3,"stallSeconds":180,"scenarios":["infantry","mixed"],"opponents":["best"],
+ "variants":[
+  {"name":"exp"},
+  {"name":"pdcf","flags":{"archerFireDiscipline":true,"pursuitDiscipline":true,"focusFireInReach":true,"cavOverkillCap":true,"routedLineIsNoLine":true}},
+  {"name":"nopurs","flags":{"archerFireDiscipline":true,"focusFireInReach":true,"cavOverkillCap":true,"routedLineIsNoLine":true}}]}

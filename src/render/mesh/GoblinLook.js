@@ -17,9 +17,17 @@
 // is colour (per instance) plus transforms. Template materials carry
 // userData.tintGroup so SoldierView HP-tints them through ExtraTints.js.
 import * as THREE from 'three';
-import { cachedGeometry } from './MeshCache.js';
+import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix, poseMatrix } from './MeshMerge.js';
 import { templateMaterial, LEATHER_COLORS } from './HumanLook.js';
+import {
+  flat,
+  goblinBlockyHeadEntries,
+  goblinEyesGeometry,
+  goblinBlockyBandGeometry,
+  GOBLIN_BAND_BACK_Z,
+  GOBLIN_BLOCKY_EAR_X
+} from './BlockyHead.js';
 
 export const GOBLIN_HEAD_RADIUS = 0.13;
 export const GOBLIN_HEAD_VARIANTS = 6;
@@ -164,14 +172,20 @@ function variantParams(i) {
   };
 }
 
-function buildHeadGeometry(index) {
+// blocky: tier 0 head, a faceted squarish block with a brow ridge and
+// four-sided, flat-shaded nose and ears (BlockyHead.js).
+function buildHeadGeometry(index, blocky = false, brow = true) {
   const p = variantParams(index);
   const R = GOBLIN_HEAD_RADIUS;
   const entries = [];
 
-  const headGeo = new THREE.SphereGeometry(R, 10, 8);
-  headGeo.scale(1, p.squashY, 1);
-  entries.push({ geometry: headGeo });
+  if (blocky) {
+    entries.push(...goblinBlockyHeadEntries(p.squashY, brow));
+  } else {
+    const headGeo = new THREE.SphereGeometry(R, 10, 8);
+    headGeo.scale(1, p.squashY, 1);
+    entries.push({ geometry: headGeo });
+  }
 
   // Nose: base stays buried in the face; length and downward tilt vary.
   const t = p.noseTilt;
@@ -179,7 +193,9 @@ function buildHeadGeometry(index) {
   const noseBase = new THREE.Vector3(0, 0.0285, R - 0.11);
   const noseCenter = noseBase.clone().addScaledVector(noseDir, p.noseLen / 2);
   entries.push({
-    geometry: new THREE.ConeGeometry(p.noseRad, p.noseLen, 6),
+    geometry: blocky
+      ? flat(new THREE.ConeGeometry(p.noseRad, p.noseLen, 4))
+      : new THREE.ConeGeometry(p.noseRad, p.noseLen, 6),
     matrix: partMatrix(noseCenter.x, noseCenter.y, noseCenter.z, Math.PI / 2 + t, 0, 0)
   });
 
@@ -190,11 +206,14 @@ function buildHeadGeometry(index) {
     const dir = new THREE.Vector3(
       side * (0.30 + p.earSplay), -0.50 + p.earDrop, -0.80
     ).normalize();
-    const base = new THREE.Vector3(side * (R - 0.030), 0.020, -0.010);
+    // The slender tier 0 head is narrower: ears root on its side faces.
+    const base = new THREE.Vector3(side * (blocky ? GOBLIN_BLOCKY_EAR_X : R - 0.030), 0.020, -0.010);
     const position = base.clone().addScaledVector(dir, len / 2);
     const quaternion = new THREE.Quaternion().setFromUnitVectors(up, dir);
     entries.push({
-      geometry: new THREE.ConeGeometry(0.035, len, 4),
+      geometry: blocky
+        ? flat(new THREE.ConeGeometry(0.035, len, 4))
+        : new THREE.ConeGeometry(0.035, len, 4),
       matrix: poseMatrix(position, quaternion, new THREE.Vector3(0.22, 1, 1))
     });
   }
@@ -204,8 +223,9 @@ function buildHeadGeometry(index) {
 
 // Head cloth: a band round the forehead, a knot at the back and two cloth
 // tails (tapered flat triangles), head-local space.
-function buildHeadWrapGeometry() {
-  const R = GOBLIN_HEAD_RADIUS;
+function buildHeadWrapGeometry(blocky = false) {
+  // Tier 0: the band is a faceted tube following the slender head block.
+  const R = blocky ? -GOBLIN_BAND_BACK_Z : GOBLIN_HEAD_RADIUS;
   const tail = (len, w) => {
     const s = new THREE.Shape();
     s.moveTo(-w / 2, 0);
@@ -216,10 +236,12 @@ function buildHeadWrapGeometry() {
     return new THREE.ShapeGeometry(s);
   };
   return mergeGeometries([
-    {
-      geometry: new THREE.TorusGeometry(R * 0.96, 0.014, 5, 14),
-      matrix: partMatrix(0, 0.042, 0, Math.PI / 2 - 0.10, 0, 0)
-    },
+    blocky
+      ? { geometry: goblinBlockyBandGeometry(0.028, 0.056) }
+      : {
+        geometry: new THREE.TorusGeometry(R * 0.96, 0.014, 5, 14),
+        matrix: partMatrix(0, 0.042, 0, Math.PI / 2 - 0.10, 0, 0)
+      },
     {
       geometry: new THREE.SphereGeometry(0.02, 6, 5),
       matrix: partMatrix(0, 0.034, -R * 0.97)
@@ -241,22 +263,38 @@ function buildHeadWrapGeometry() {
 //
 // Add the body's lower torso BEFORE calling this: the instancer's flicker
 // audit treats the first emitted mesh as the body origin.
-export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true } = {}) {
+// brow: tier 0 brow ridge; off under a helm dome (it would poke through it).
+export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true, blocky = false, brow = true } = {}) {
   const head = new THREE.Group();
   head.position.set(0, headY, headZ);
   head.rotation.set(look.headPitch, look.headYaw, look.headRoll);
   head.scale.setScalar(look.headScale);
   group.add(head);
 
-  const geo = cachedGeometry(`goblin.head.v${look.headVariant}`, () =>
-    buildHeadGeometry(look.headVariant));
+  const geo = blocky
+    ? cachedGeometry(`goblin.head.blocky.${brow ? '' : 'nobrow.'}v${look.headVariant}`, () =>
+      buildHeadGeometry(look.headVariant, true, brow))
+    : cachedGeometry(`goblin.head.v${look.headVariant}`, () =>
+      buildHeadGeometry(look.headVariant));
   head.add(new THREE.Mesh(geo, skinMat));
+
+  if (blocky) {
+    const eyeMat = cachedMaterial('goblin.eyeMat.blocky', () =>
+      new THREE.MeshLambertMaterial({ color: 0xd8c63a }));
+    const eyes = new THREE.Mesh(
+      cachedGeometry('goblin.eyesGeo.blocky', goblinEyesGeometry), eyeMat);
+    eyes.userData.noShadow = true;
+    head.add(eyes);
+  }
 
   const templates = [];
   if (wrap && look.headWrap) {
     const wrapMat = templateMaterial(look.wrapColor, true);
     const wrapMesh = new THREE.Mesh(
-      cachedGeometry('goblin.headWrapGeo.v2', buildHeadWrapGeometry), wrapMat);
+      blocky
+        ? cachedGeometry('goblin.headWrapGeo.blocky', () => buildHeadWrapGeometry(true))
+        : cachedGeometry('goblin.headWrapGeo.v2', buildHeadWrapGeometry),
+      wrapMat);
     wrapMesh.userData.noShadow = true;
     head.add(wrapMesh);
     templates.push(wrapMat);

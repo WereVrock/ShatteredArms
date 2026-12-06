@@ -5,16 +5,19 @@
 import { OfficerStats, officersFor } from '../config/OfficerConfig.js';
 import { upgradeLevel } from '../campaign/UnitSize.js';
 
-// Soldier indices of the officers: spread through the unit. Index 0 is left
-// alone where possible (the commander's retinue puts the champion there).
-function officerIndices(size, count) {
-  const out = [];
-  for (let i = 0; i < count; i++) {
-    let idx = Math.floor((size * (i + 1)) / (count + 1));
-    if (idx === 0) idx = 1;
-    if (idx < size && !out.includes(idx)) out.push(idx);
-  }
-  return out;
+// Soldier indices of the officers, in the order of `defs` (captain first).
+// Formation slots follow the soldier order and the FIRST indices fill the back
+// row (see FormationGrid), so the officers take the middle of the back row:
+// the captain in the centre with a lieutenant on each side.
+function officerIndices(size, count, cols) {
+  const remainder = size % Math.max(1, cols);
+  const backRow = Math.min(size, remainder > 0 ? remainder : cols);
+  const first = Math.max(0, Math.floor((backRow - count) / 2));
+  const slots = [];
+  for (let i = 0; i < count && first + i < size; i++) slots.push(first + i);
+  // Slots run left to right; the captain (defs[0]) takes the middle one.
+  if (slots.length === 3) return [slots[1], slots[0], slots[2]];
+  return slots;
 }
 
 // True when the officer is lost: dead, or only the riderless mount is left.
@@ -26,15 +29,24 @@ function hasFallen(s) {
 export const Officers = {
   // Officer definitions for a unit about to be built with `count` soldiers.
   // Without an explicit upgrade level it is read from the size.
-  plan(typeDef, count, isUndead, level) {
+  // `missing` is a list of ranks lost and not replaced yet: a dead captain
+  // leaves the captain's place empty, a dead lieutenant a lieutenant's.
+  plan(typeDef, count, isUndead, level, missing = []) {
     if (isUndead || count <= 0) return [];
-    return officersFor(typeDef, level ?? upgradeLevel({ typeId: typeDef.id, maxCount: count }));
+    const defs = officersFor(typeDef, level ?? upgradeLevel({ typeId: typeDef.id, maxCount: count }));
+    const gaps = [...missing];
+    return defs.filter(d => {
+      const i = gaps.indexOf(d.rank);
+      if (i < 0) return true;
+      gaps.splice(i, 1);
+      return false;
+    });
   },
 
   // Call once, right after the unit's soldiers (officers included) are created.
   attach(unit, defs) {
     if (!defs || defs.length === 0) return;
-    unit.officers = officerIndices(unit.soldiers.length, defs.length).map((idx, i) => {
+    unit.officers = officerIndices(unit.soldiers.length, defs.length, unit.formationCols || 1).map((idx, i) => {
       const s = unit.soldiers[idx];
       const stats = OfficerStats[defs[i].rank];
       s.officer = defs[i];
@@ -65,6 +77,7 @@ export const Officers = {
       total: all.length,
       survived,
       fallen: own.filter(hasFallen).length,
+      fallenRanks: own.filter(hasFallen).map(s => s.officer.rank),
       extracted: own.filter(s => s.state === 'extracted').length,
       leaderless: own.length > 0 && survived === 0
     };

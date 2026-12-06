@@ -99,6 +99,32 @@ export class LineBehavior {
       }
     }
 
+    // Experimental (reserveTiming): a freshly committed reserve marches on
+    // the enemy unit TeamAI picked for it (the one grinding down our
+    // weakest engaged unit) instead of the nearest enemy.
+    const strike = worldCtx && worldCtx.reserveStrike ? worldCtx.reserveStrike.get(unit.id) : null;
+    if (strike && !strike.isDefeated()) {
+      intent.targetUnitId = strike.id;
+      const myCenter = unit.getCenter();
+      const { dx, dz, dist, facing } = centerTowardUnit(unit, strike);
+      const stopDist = AIConfig.lineApproachStopDist;
+      if (dist <= stopDist) return { x: myCenter.x, z: myCenter.z, facing: dist > 0.0001 ? facing : unit.formationFacing };
+      const tc = strike.getCenter();
+      return { x: tc.x - dx / dist * stopDist, z: tc.z - dz / dist * stopDist, facing };
+    }
+
+    // Experimental (obliqueOrder): the team's attack plan names this unit's
+    // target; a flank assignment goes round the target's attack-wing side
+    // first and turns in once level with it.
+    const plan = worldCtx && worldCtx.attackPlan ? worldCtx.attackPlan.get(unit.id) : null;
+    const planDist = plan ? (plan.flank ? AIConfig.oblique.flankStartDist : AIConfig.oblique.pairStartDist) : 0;
+    if (plan && context && !plan.target.isDefeated()
+        && centerTowardUnit(unit, plan.target).dist <= planDist) {
+      intent.targetUnitId = plan.target.id;
+      const order = this._planOrder(unit, plan, context);
+      if (order) return order;
+    }
+
     // Defence stance: hold the line in place and let the enemy come to
     // us. The team's initial stance is committed once at battle start
     // (see TeamAI._decide) and does not flip mid-battle. Retreat posture
@@ -126,6 +152,14 @@ export class LineBehavior {
         worldCtx
       );
       if (assaultOrder) return assaultOrder;
+    }
+
+    // LineSync (experimental): walk to the shared dress line and wait there,
+    // or stand and receive a closing enemy. Returns null in the advance phase,
+    // so the normal approach below runs.
+    if (worldCtx && worldCtx.lineSync && context) {
+      const syncOrder = this._lineSyncOrder(unit, context, worldCtx.lineSync);
+      if (syncOrder) return syncOrder;
     }
 
     // Defence hold, unless the ranged tether has been exceeded. When
@@ -218,6 +252,25 @@ export class LineBehavior {
     }
 
     return { x: goalX, z: goalZ, facing };
+  }
+
+  // LineSync order for one unit. `ls` is worldCtx.lineSync (see src/ai/LineSync.js).
+  _lineSyncOrder(unit, context, ls) {
+    if (!ls.units.has(unit.id)) return null;
+    if (ls.phase !== 'approach' && ls.phase !== 'receive') return null;
+    const c = unit.getCenter();
+    const hold = { x: c.x, z: c.z, facing: context.lineFacing };
+    if (ls.phase === 'receive') return hold;
+
+    const fwd = context.forward;
+    const right = context.right;
+    const f = c.x * fwd.x + c.z * fwd.z;
+    if (f >= ls.dressForward - 0.3) return hold; // already on (or past) the dress line
+    const lateral = ls.enemyMeanLateral + context.lateralOffset;
+    const goalX = fwd.x * ls.dressForward + right.x * lateral;
+    const goalZ = fwd.z * ls.dressForward + right.z * lateral;
+    if (Math.hypot(goalX - c.x, goalZ - c.z) < AIConfig.slotArrivalRadius) return hold;
+    return { x: goalX, z: goalZ, facing: context.lineFacing };
   }
 
   // Swordsman anti-archer aggression. Returns the nearest enemy RANGED
@@ -376,6 +429,34 @@ export class LineBehavior {
     return { x: slotX, z: slotZ, facing: context.lineFacing };
   }
 
+  // obliqueOrder: march order for an attack-plan assignment.
+  _planOrder(unit, plan, context) {
+    const t = plan.target;
+    const tc = t.getCenter();
+    const my = unit.getCenter();
+    const right = context.right, fwd = context.forward;
+    const stopDist = AIConfig.lineApproachStopDist;
+    let gx, gz;
+    if (plan.flank) {
+      const half = Math.max(t.currentWidthUnits || 3, 1) / 2;
+      const side = plan.flank * (half + Math.max(unit.currentWidthUnits || 3, 1) / 2 + AIConfig.oblique.flankGap);
+      // Level with the target's flank yet? (along our forward axis)
+      const ahead = (tc.x - my.x) * fwd.x + (tc.z - my.z) * fwd.z;
+      const sideNow = ((my.x - tc.x) * right.x + (my.z - tc.z) * right.z) * plan.flank;
+      if (ahead > 1.5 || sideNow < half) {
+        // Go to the point beside the flank (outside it), then turn in.
+        gx = tc.x + right.x * side; gz = tc.z + right.z * side;
+        const facing = Math.atan2(tc.x - gx, tc.z - gz);
+        if (Math.hypot(gx - my.x, gz - my.z) >= AIConfig.slotArrivalRadius) return { x: gx, z: gz, facing };
+      }
+      const dx = tc.x - my.x, dz = tc.z - my.z, d = Math.hypot(dx, dz) || 1;
+      return { x: tc.x - dx / d * stopDist, z: tc.z - dz / d * stopDist, facing: Math.atan2(dx, dz) };
+    }
+    const dx = tc.x - my.x, dz = tc.z - my.z, d = Math.hypot(dx, dz) || 1;
+    if (d <= stopDist) return { x: my.x, z: my.z, facing: Math.atan2(dx, dz) };
+    return { x: tc.x - dx / d * stopDist, z: tc.z - dz / d * stopDist, facing: Math.atan2(dx, dz) };
+  }
+
   // A1: caps the goal's forward-axis position at
   // (neighborForwardMedian + 2 * lineUnitSpacing). The cap is floored at
   // the unit's OWN current forward position, so a unit already past the
@@ -399,7 +480,7 @@ export class LineBehavior {
     const myForward = myCenter.x * fwdX + myCenter.z * fwdZ;
     const goalForward = goalX * fwdX + goalZ * fwdZ;
 
-    const capDistance = 2 * AIConfig.lineUnitSpacing;
+    const capDistance = (context.forwardCapMult ?? 2) * AIConfig.lineUnitSpacing;
     const capForward = Math.max(myForward, context.neighborForwardMedian + capDistance);
 
     if (goalForward > capForward) {

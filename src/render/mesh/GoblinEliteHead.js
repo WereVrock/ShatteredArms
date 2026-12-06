@@ -189,8 +189,9 @@ const HELM_BUILDERS = {
   plated: () => platedHelm()
 };
 
-// Adds the helm (dark + trim meshes) to the head group.
-export function addEliteHelm(head, elite, darkMat, trimMat) {
+// Adds the helm (dark + trim meshes) to the head group. scaleX < 1 narrows it
+// for the slender tier 0 head (which stays inside the narrowed dome).
+export function addEliteHelm(head, elite, darkMat, trimMat, scaleX = 1) {
   const style = elite.helmStyle;
   const sized = style === 'horned' || style === 'bull';
   const key = `goblinElite.helm.${style}.${sized ? elite.hornSize : 'n'}`;
@@ -201,6 +202,8 @@ export function addEliteHelm(head, elite, darkMat, trimMat) {
   const trim = new THREE.Mesh(
     cachedGeometry(`${key}.trim`, () => mergeGeometries(build().trim)), trimMat);
   trim.userData.noShadow = true;
+  dark.scale.x = scaleX;
+  trim.scale.x = scaleX;
   head.add(dark);
   head.add(trim);
 }

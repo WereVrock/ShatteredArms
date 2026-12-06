@@ -32,23 +32,24 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { flat } from './BlockyHead.js';
 
 // --- materials -------------------------------------------------------------
 
 // Dark steel. Flat Lambert; the read at battle zoom is "military kit", not
 // metal specularity.
-export function getHobgoblinMetalMaterial() {
-  return cachedMaterial('hobgoblin.metalMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0x50505a }));
+export function getHobgoblinMetalMaterial(hex = 0x50505a) {
+  return cachedMaterial(`hobgoblin.metalMat.${hex}`, () =>
+    new THREE.MeshLambertMaterial({ color: hex }));
 }
 
 // Team-coloured cloth for the skirt. Slightly darkened so it reads as dyed
 // wool, not as a bright banner. Double-sided because the skirt is an open
 // shell.
-export function getHobgoblinClothMaterial(teamColor) {
-  return cachedMaterial(`hobgoblin.clothMat.${teamColor}`, () =>
+export function getHobgoblinClothMaterial(teamColor, shade = 0.82) {
+  return cachedMaterial(`hobgoblin.clothMat.${teamColor}.${shade}`, () =>
     new THREE.MeshLambertMaterial({
-      color: new THREE.Color(teamColor).multiplyScalar(0.82),
+      color: new THREE.Color(teamColor).multiplyScalar(shade),
       side: THREE.DoubleSide
     }));
 }
@@ -78,20 +79,20 @@ export function createHobgoblinTorsoArmor(metalMat, {
     const slice = offsetProfileSlice(profile, yFrom, yTo, pad);
     if (slice.length >= 2) {
       entries.push({
-        geometry: new THREE.LatheGeometry(
-          slice, 10,
-          -Math.PI * 0.75, Math.PI * 1.5
-        )
+        // Full wrap: the back is plated too, so the skin never shows there.
+        geometry: new THREE.LatheGeometry(slice, 24)
       });
     }
 
     for (const side of [-1, 1]) {
       entries.push({
         geometry: new THREE.SphereGeometry(
-          pauldronRadius, 8, 5,
-          0, Math.PI * 2, 0, Math.PI * 0.55
+          pauldronRadius, 10, 6,
+          0, Math.PI * 2, 0, Math.PI * 0.62
         ),
-        matrix: partMatrix(side * pauldronX, pauldronY, 0, 0, 0, side * -0.45)
+        // Sits on the shoulder, outside the cuirass edge, so it never cuts
+        // into the chest or the arm line.
+        matrix: partMatrix(side * (pauldronX + 0.012), pauldronY + 0.01, 0, 0, 0, side * -0.55)
       });
     }
 
@@ -117,10 +118,25 @@ export function createHobgoblinTorsoArmor(metalMat, {
 export function createHobgoblinBodyArmor(metalMat, {
   beltY, beltRadius,
   headY, headRadius, headZ,
-  cachePrefix
+  cachePrefix,
+  helm = 'plain',
+  blocky = false
 }) {
-  const geo = cachedGeometry(`${cachePrefix}.bodyArmorGeo`, () =>
-    mergeGeometries([
+  // Tier 0: the flat brow box poked out of the faceted dome as small blocks on
+  // its sides. A faceted rim band round the dome takes its place, and the cheek
+  // plates (if any) sit against the block head.
+  const geo = cachedGeometry(`${cachePrefix}.bodyArmorGeo.${helm}`, () => {
+    const brow = blocky
+      ? {
+        geometry: flat(new THREE.CylinderGeometry(headRadius + 0.027, headRadius + 0.027, 0.03, 10, 1, true)),
+        matrix: partMatrix(0, headY + 0.016, headZ)
+      }
+      : {
+        geometry: new THREE.BoxGeometry(0.200, 0.026, 0.040),
+        matrix: partMatrix(0, headY + 0.035, headZ + headRadius * 0.85)
+      };
+    return mergeGeometries([
+      ...helmFitting(helm, headY, headRadius, headZ, blocky),
       // Belt: a solid ring at the waist, slightly proud of the torso.
       {
         geometry: new THREE.CylinderGeometry(
@@ -137,12 +153,35 @@ export function createHobgoblinBodyArmor(metalMat, {
         matrix: partMatrix(0, headY, headZ)
       },
       // Brow ridge: a thin band above the eyes.
-      {
-        geometry: new THREE.BoxGeometry(0.200, 0.026, 0.040),
-        matrix: partMatrix(0, headY + 0.035, headZ + headRadius * 0.85)
-      }
-    ]));
+      brow
+    ]);
+  });
   return new THREE.Mesh(geo, metalMat);
+}
+
+// Small helmet fittings that tell one soldier from the next without changing
+// the silhouette: a low crest ridge, hinged cheek plates, or a short spike.
+function helmFitting(helm, headY, headRadius, headZ, blocky = false) {
+  const top = headY + headRadius + 0.022;
+  if (helm === 'crest') {
+    return [{
+      geometry: new THREE.BoxGeometry(0.030, 0.050, 0.220),
+      matrix: partMatrix(0, top + 0.005, headZ)
+    }];
+  }
+  if (helm === 'spike') {
+    return [{
+      geometry: new THREE.ConeGeometry(0.024, 0.085, 5),
+      matrix: partMatrix(0, top + 0.030, headZ)
+    }];
+  }
+  if (helm === 'cheeks') {
+    return [-1, 1].map(side => ({
+      geometry: new THREE.BoxGeometry(0.026, 0.085, 0.075),
+      matrix: partMatrix(side * (blocky ? 0.158 : headRadius + 0.012), headY - 0.045, headZ + 0.050)
+    }));
+  }
+  return [];
 }
 
 // --- cloth skirt (team-colour carry) ---------------------------------------

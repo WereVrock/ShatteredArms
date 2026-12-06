@@ -319,7 +319,8 @@ const DEFAULTS = Object.freeze({
   // the per-frame decision.
   lodEnabled: true,
   // The most detailed tier the player allows. Lower number = more detail.
-  // 1 = Detailed, 2 = Reduced Details, 3 = Simplified, 4 = Abstracted.
+  // 0 = Close-up, 1 = Detailed, 2 = Reduced Details, 3 = Simplified,
+  // 4 = Abstracted.
   // When lodEnabled is false this is the fixed tier for the whole battle.
   modelDetail: 1,
   // The most simplified tier the player allows. Higher number = less

@@ -17,6 +17,7 @@
 // per flank cluster (see CavalryGroup.js) and passes THIS unit's group in.
 // A follower defers to its group leader's target unless it has a strictly
 // better local option.
+import { SpecialUnitTactics } from '../SpecialUnitTactics.js';
 import { AIConfig } from '../../config/AIConfig.js';
 import { CombatConfig } from '../../config/CombatConfig.js';
 import { toSimSpeed } from '../../config/SpeedScale.js';
@@ -27,6 +28,7 @@ import { AIDebugLog } from '../AIDebugLog.js';
 import { WeightedSelect } from '../WeightedSelect.js';
 import { TerrainSense } from '../TerrainSense.js';
 import { Gait } from '../../sim/Gait.js';
+import { aiRand } from '../../sim/Rng.js';
 
 // Convergence radius for the pure-cavalry mass charge. When the team has
 // no melee line and no ranged units, all cavalry converge to within this
@@ -129,6 +131,12 @@ export class FlankerBehavior {
       candidate = objectiveUnit;
     } else {
       candidate = this._pickFlankTarget(unit, pool, group, null, worldCtx);
+    }
+
+    // Experimental: don't pile every squadron onto one target.
+    if (candidate && !massCharge && worldCtx.tierCfg && worldCtx.tierCfg.cavOverkillCap) {
+      const alt = this._spreadFromSaturated(unit, candidate, pool, worldCtx);
+      if (alt) candidate = alt;
     }
 
     // Nothing to attack right now. If this cav has been assigned to
@@ -709,6 +717,15 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
         intent.releaseToSeeking(tick);
         return null;
       }
+      // Experimental (tierCfg.pursuitDiscipline): give up a chase that is
+      // not gaining or has run far from our army. A router as fast as the
+      // cavalry was chased right off the map while the enemy's standing
+      // units were left alone.
+      if (worldCtx.tierCfg && worldCtx.tierCfg.pursuitDiscipline &&
+          this._pursuitShouldStop(unit, target, distToTarget, intent, worldCtx)) {
+        intent.releaseToSeeking(tick);
+        return null;
+      }
     }
 
     // Committed-phase range re-check. There is no seek-to-commit range
@@ -1164,10 +1181,13 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
   _tryRouterChase(unit, enemyUnits, intent, worldCtx) {
     if (intent.phase === 'committed') return null;
 
-    const router = this._nearestRouting(unit, enemyUnits);
+    const tick = worldCtx.currentTick;
+    const pool = (worldCtx.tierCfg && worldCtx.tierCfg.pursuitDiscipline && intent.abandonedRouters)
+      ? enemyUnits.filter(e => !this._isAbandonedRouter(intent, e.id, tick))
+      : enemyUnits;
+    const router = this._nearestRouting(unit, pool);
     if (!router) return null;
 
-    const tick = worldCtx.currentTick;
     const mode = worldCtx.routerChaseMode || 'smart';
 
     if (mode === 'simple') {
@@ -1318,7 +1338,7 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
 
     // 9) Roll. Last so a failed roll only costs one draw on chases that
     //    would otherwise have started.
-    if (Math.random() < AIConfig.routerChaseFailProbability) {
+    if (aiRand() < AIConfig.routerChaseFailProbability) {
       if (worldCtx.setRouterChaseCooldown) {
         worldCtx.setRouterChaseCooldown(tick + AIConfig.routerChaseCooldownTicks);
       }
@@ -1326,6 +1346,44 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
     }
 
     return { ok: true };
+  }
+
+  // Pursuit leash (experimental). Tracks the best distance reached in the
+  // current chase on the intent; stops when it has not improved by
+  // gainMeters within noGainSeconds, or when the router is more than
+  // leashDist from our team anchor. A given-up router is not chased again
+  // by this unit for cooldownSeconds.
+  _pursuitShouldStop(unit, target, dist, intent, worldCtx) {
+    const cfg = AIConfig.pursuit;
+    const tick = worldCtx.currentTick;
+    let chase = intent._chase;
+    if (!chase || chase.id !== target.id) {
+      chase = intent._chase = { id: target.id, best: dist, gainTick: tick };
+    }
+    if (dist < chase.best - cfg.gainMeters) {
+      chase.best = dist;
+      chase.gainTick = tick;
+    }
+    let reason = null;
+    if (tick - chase.gainTick > cfg.noGainSeconds * CombatConfig.tickRateHz) reason = 'no-gain';
+    const anchor = worldCtx.teamAnchor;
+    if (!reason && anchor) {
+      const tc = target.getCenter();
+      if (Math.hypot(tc.x - anchor.x, tc.z - anchor.z) > cfg.leashDist) reason = 'leash';
+    }
+    if (!reason) return false;
+    if (!intent.abandonedRouters) intent.abandonedRouters = new Map();
+    intent.abandonedRouters.set(target.id, tick + cfg.cooldownSeconds * CombatConfig.tickRateHz);
+    intent._chase = null;
+    AIDebugLog.log('routerchase', tick, `cav=${unit.id} GIVE-UP router=${target.id} ${reason}`);
+    return true;
+  }
+
+  _isAbandonedRouter(intent, id, tick) {
+    const m = intent && intent.abandonedRouters;
+    if (!m) return false;
+    const until = m.get(id);
+    return until != null && tick < until;
   }
 
   // Is this unit routing (>=50% of alive soldiers on routing state)?
@@ -1486,7 +1544,7 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
   // brace, cannot present a spear wall, and cannot produce the geometric
   // refusal that put it on the list. Any surviving cooldown entry against
   // a routing target is stripped before the set is returned.
-  _excludedTargetIds(intent, tick, worldCtx) {
+  _excludedTargetIdsBase(intent, tick, worldCtx) {
     const excluded = intent.blockedTargetIds(tick);
     if (excluded.size === 0) return excluded;
 
@@ -1494,6 +1552,16 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
     for (const id of Array.from(excluded)) {
       const u = enemyUnits.find(e => e.id === id);
       if (u && this._isRoutingUnit(u)) excluded.delete(id);
+    }
+    return excluded;
+  }
+
+  // Blocked targets plus (experimental pursuitDiscipline) routers this unit
+  // gave up on.
+  _excludedTargetIds(intent, tick, worldCtx) {
+    const excluded = this._excludedTargetIdsBase(intent, tick, worldCtx);
+    if (worldCtx && worldCtx.tierCfg && worldCtx.tierCfg.pursuitDiscipline && intent.abandonedRouters) {
+      for (const [id, until] of intent.abandonedRouters) if (tick < until) excluded.add(id);
     }
     return excluded;
   }
@@ -1659,8 +1727,9 @@ _hasEnoughAlliesNearby(unit, worldCtx) {
       }
 
       const type = unitTypeOf(enemy);
-      if (type && isRanged(type) && dist < nearestRangedDist) {
-        nearestRangedDist = dist;
+      const shooterDist = dist * SpecialUnitTactics.cavalryShooterMult(enemy);
+      if (type && isRanged(type) && shooterDist < nearestRangedDist) {
+        nearestRangedDist = shooterDist;
         nearestRanged = enemy;
       }
     }
@@ -1684,6 +1753,44 @@ _hasEnoughAlliesNearby(unit, worldCtx) {
     }
 
     return nearestAny;
+  }
+
+  // Our committed cavalry strength (non-routing riders) per enemy unit id,
+  // other squadrons only.
+  _committedCavStrength(unit, worldCtx) {
+    const out = new Map();
+    const intents = worldCtx.intents;
+    if (!intents) return out;
+    for (const u of worldCtx.teamUnits) {
+      if (u === unit || u.isDefeated() || !isCavalry(unitTypeOf(u))) continue;
+      const it = intents.get(u.id);
+      if (!it || it.phase !== 'committed' || !it.targetUnitId) continue;
+      out.set(it.targetUnitId, (out.get(it.targetUnitId) || 0) + u.getNonRoutingAliveCount());
+    }
+    return out;
+  }
+
+  // Experimental cavOverkillCap. When our other committed squadrons already
+  // outnumber `candidate` cfg.ratio to 1, returns the nearest valid target
+  // that is not saturated the same way and not much further away; else null
+  // (keep the candidate: piling on beats idling).
+  _spreadFromSaturated(unit, candidate, pool, worldCtx) {
+    const cfg = AIConfig.cavOverkill;
+    const committed = this._committedCavStrength(unit, worldCtx);
+    const saturated = e => (committed.get(e.id) || 0) >= cfg.ratio * Math.max(1, e.getNonRoutingAliveCount());
+    if (!saturated(candidate)) return null;
+    const c = unit.getCenter();
+    const d = e => { const ec = e.getCenter(); return Math.hypot(ec.x - c.x, ec.z - c.z); };
+    const limit = d(candidate) + cfg.extraDist;
+    let best = null, bestD = Infinity;
+    for (const e of pool) {
+      if (e === candidate || e.isDefeated() || saturated(e)) continue;
+      if (!this._isValidCavalryTarget(e, unit, worldCtx)) continue;
+      const de = d(e) * SpecialUnitTactics.cavalryShooterMult(e);
+      if (de <= limit && de < bestD) { bestD = de; best = e; }
+    }
+    if (best) AIDebugLog.regroup?.(worldCtx.currentTick, unit.id, 'overkill-spread ' + candidate.id + '->' + best.id);
+    return best;
   }
 
   _nearestRouting(unit, enemyUnits) {
@@ -1756,6 +1863,11 @@ _hasEnoughAlliesNearby(unit, worldCtx) {
     // exactly the target cavalry should be hunting.
     if (isRanged(type)) return true;
 
+    // Herds are left to the spears; short spearmen cannot brace.
+    const special = SpecialUnitTactics.cavalryTarget(enemy);
+    if (special === false && this._teamHasMeleeLine(worldCtx)) return false;
+    if (special === true && this._hasFriendlySupport(enemy, unit, worldCtx)) return true;
+
     // No-melee-line exemption, checked FIRST after the ranged branch. With
     // no melee line of our own, both remaining gates are meaningless:
     // there is no other friendly unit to provide "support", and nobody can
@@ -1789,8 +1901,13 @@ _hasEnoughAlliesNearby(unit, worldCtx) {
   // the original rule.
   _teamHasMeleeLine(worldCtx) {
     if (!worldCtx || !Array.isArray(worldCtx.infantryLineUnits)) return true;
+    // Experimental: a line that has broken (most men fleeing) supports no
+    // one; without this the cavalry trails a standing enemy forever.
+    const brokenIsGone = worldCtx.tierCfg && worldCtx.tierCfg.routedLineIsNoLine;
     for (const u of worldCtx.infantryLineUnits) {
-      if (!u.isDefeated()) return true;
+      if (u.isDefeated()) continue;
+      if (brokenIsGone && u.getNonRoutingAliveCount() * 2 < u.getAliveSoldiers().length) continue;
+      return true;
     }
     return false;
   }

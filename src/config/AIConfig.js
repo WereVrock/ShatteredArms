@@ -3,6 +3,36 @@
 // so a fast sim tick doesn't cause jittery re-issuing of orders.
 
 export const AIConfig = {
+  // Hounds, chargobs, megabowmen and short spearmen (ai/SpecialUnitTactics,
+  // ChargobDirector). Target multipliers scale a distance score: < 1 attracts.
+  specialUnits: {
+    spearVsHerd: 0.55,
+    otherVsHerd: 1.35,
+    meleeVsCrew: 0.7,
+    spearVsShortSpear: 0.85,
+    shortSpearVsSpear: 1.3,
+    shortSpearVsBoggedCavalry: 0.6,
+    herdVsSpear: 1.7,
+    herdVsRanged: 0.7,
+    houndsVsSpear: 1.4,
+    // Swords carve hounds (x1.5), so swordsmen prefer a hound unit as a target.
+    swordVsHounds: 0.8,
+    // ...and a hound unit avoids swordsmen (they take x1.5 from swords).
+    houndsVsSword: 1.3,
+    objectiveCrew: 0.65,
+    objectiveHerd: 1.25,
+    cavalryVsCrew: 0.7,
+    // A crew weapon holds still while anything is within this share of range.
+    crewHoldRangeShare: 0.95,
+    crewFleeRange: 12,
+    goadMinRange: 7,
+    goadMaxRange: 28,
+    goadArcDeg: 40,
+    goadMinVictims: 5,
+    goadAtOnce: 2,
+    goadKeepShare: 0.5,
+    goadLaneWidth: 6
+  },
   decisionIntervalTicks: 15,
   assessmentIntervalTicks: 15,
 
@@ -182,6 +212,40 @@ export const AIConfig = {
   archerStandoffDist: 13.0,
   archerStandoffTolerance: 1.5,
   archerKiteTriggerDist: 8.0,
+  // Experimental tier only (AITierConfig.experimental.archerFireDiscipline).
+  // An archer shoots only without a move order and each new order restarts
+  // its draw, so a disciplined unit stands while holdFireFraction of it can
+  // shoot, otherwise closes to (own range - rangeMargin). Near melee it steps
+  // behindLineDist behind its own infantry line (kiteDist away with no line).
+  // Experimental tier only (AITierConfig.experimental.pursuitDiscipline).
+  // Cavalry gives up a router when the gap has not shrunk by gainMeters in
+  // noGainSeconds, or the router is leashDist from our (non-cavalry) team
+  // anchor, and leaves it alone for cooldownSeconds. Foot units only go
+  // after routers within footReach (archers: their range).
+  // Experimental cavOverkillCap: a squadron skips a target that our other
+  // committed cavalry already outnumber `ratio` to 1, if another valid target
+  // lies no more than `extraDist` further away than that one.
+  // Experimental reserveTiming: commit the reserve once an engaged line unit
+  // within reserveDeployRadius * radiusMult has lost allyLossTrigger of its
+  // men, or its enemy is down to enemyWaverFrac standing.
+  // Experimental obliqueOrder: attack wing (+1 = right, the cavalry side) and
+  // the most our line may overhang the enemy's flank there (m).
+  oblique: { side: 1, maxOverlap: 6, reserveSkip: 3, flankGap: 1.0, pairStartDist: 10, flankStartDist: 22 },
+  reserveTiming: { allyLossTrigger: 0.2, enemyWaverFrac: 0.75, radiusMult: 1.5 },
+  cavOverkill: { ratio: 1.5, extraDist: 15 },
+  pursuit: {
+    gainMeters: 1.5,
+    noGainSeconds: 4,
+    leashDist: 45,
+    cooldownSeconds: 60,
+    footReach: 8
+  },
+  archerDiscipline: {
+    holdFireFraction: 0.7,
+    rangeMargin: 2.5,
+    behindLineDist: 6.0,
+    kiteDist: 8.0
+  },
   // DESIGN-space speed threshold (see src/config/SpeedScale.js) — compared
   // against `soldier.currentSpeed`, which is SIM space, so any comparison
   // MUST route through SpeedScale.toSimSpeed(). Same contract as
@@ -752,6 +816,19 @@ export const AIConfig = {
   // lineCohesionForwardCapMult * lineUnitSpacing). See LineBehavior's
   // _applyForwardCap and BattleLineFormation's _assignNeighbors.
   lineCohesionForwardCapMult: 2,
+
+  // --- LineSync (experimental tier only, tierCfg.lineSync) ---
+  // The line meets the enemy together: walk to a dress line, wait for the
+  // slowest unit, then advance as one; if the enemy is the one closing, hold
+  // and receive them. See src/ai/LineSync.js and docs/ai-experimental-design.md (L2).
+  lineSync: {
+    dressDist: 11,            // m: dress line is this far short of the enemy's nearest infantry
+    dressToleranceM: 1.5,     // forward spread allowed across the line before advancing
+    dressTimeoutTicks: 75,    // 5 s: advance anyway after waiting this long
+    receiveClosingSpeed: 0.6, // m/s: enemy front closing faster than this = receive, do not advance
+    receiveGiveUpCycles: 3,   // cycles without the enemy closing before receive turns back into approach
+    maxDressesPerApproach: 1
+  },
 
   // --- A4: Fragile-unit morale awareness ---
   // A unit whose average living-soldier morale is below this is "fragile":

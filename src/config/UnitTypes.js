@@ -550,7 +550,7 @@ const goblinMegabowman = goblinOf(archer, 'goblinMegabowman', 'Megabowman', {
 const hobgoblinSwordsman = {
   ...swordsman,
   id: 'hobgoblinSwordsman',
-  displayName: 'Hobgoblin Swordsman',
+  displayName: 'Hobgoblin Beast Rider',
   race: 'hobgoblin',
   bodyVariant: 'hobgoblin',
 
@@ -598,6 +598,37 @@ const hobgoblinSwordsman = {
   // Hobgoblins in the retinue share the swordsman's helmet silhouette so
   // they read as the same discipline tier at a glance.
   helmetType: 'nasalHelm',
+
+  description: 'Disciplined swordsman on a war beast. Quicker and heavier than foot soldiers, but no charging cavalry. Fights dirty.',
+};
+
+// Hobgoblins on foot. Same weapons and rules as the human base types; the
+// differences (damage, HP, morale, dirty fighting) come from the hobgoblin
+// race record. Human mass, high discipline.
+function hobgoblinOf(base, id, displayName, description) {
+  return {
+    ...base,
+    id,
+    displayName,
+    race: 'hobgoblin',
+    bodyVariant: 'hobgoblin',
+    discipline: 'high',
+    spriteColor: '#6a8a3a',
+    description
+  };
+}
+
+const hobgoblinWarrior = hobgoblinOf(swordsman, 'hobgoblinWarrior', 'Hobgoblin Swordsman',
+  'Disciplined goblin-kin swordsman. Holds formation and morale well. Fights dirty: stronger on the flank, weaker head-on.');
+const hobgoblinSpearman = hobgoblinOf(spearman, 'hobgoblinSpearman', 'Hobgoblin Long Spearman',
+  'Disciplined spear wall that is slow to break. Fights dirty: stronger on the flank, weaker head-on.');
+const hobgoblinShortSpearman = hobgoblinOf(shortSpearman, 'hobgoblinShortSpearman', 'Hobgoblin Short Spearman',
+  'Steady line infantry, deadly to bogged cavalry. Cannot brace. Fights dirty.');
+// Arrows never read DIRTY_FIGHTING (see goblinArcher).
+const hobgoblinArcher = {
+  ...hobgoblinOf(archer, 'hobgoblinArcher', 'Hobgoblin Archer',
+    'Steady bowman with human range and aim. Holds his ground longer than other archers.'),
+  excludesProperties: [Property.DIRTY_FIGHTING]
 };
 
 // The Goblin Warlord's personal unit. Mechanically identical to a
@@ -614,6 +645,7 @@ const goblinWarlordRetinue = {
   ...hobgoblinSwordsman,
   id: 'goblinWarlordRetinue',
   displayName: 'Hobgoblin Retinue',
+  description: "The Warlord's beast-riding bodyguard.",
   preferredRows: 2,
   // Champion-specific body model. The campaign battle builder flags
   // soldiers[0] as isChampion (see CampaignBattleBuilder.buildChampionUnit);
@@ -664,6 +696,10 @@ const goblinHound = {
   baseMoveSpeed: 2.2,
   mass: 0.25,
   weaponType: 'bite',
+  // Swords cut hounds down: x1.5 damage. A type table REPLACES the race's
+  // (CombatResolutionSystem), so the goblin spear resist is repeated here.
+  // UnitPower reads the same table, so the AI's power and matchup reads follow.
+  incomingDamageMultipliers: { spear: 0.75, sword: 1.5 },
   // Never counts as a charge (no halved block chance, no slow charge turn
   // rate). Only heavy units such as the chargob keep charge impact.
   noChargeImpact: true,
@@ -749,6 +785,39 @@ const goblinChargob = goblinOf(shortSpearman, 'goblinChargob', 'Chargob', {
   description: 'Handlers with short spears drive savage chargob beasts, one beast to every three handlers. The beasts fight in the front line while the handlers hold back; once the last beast is gone the handlers fall back. Order the handlers to goad beasts into a charge: three of them must prod a beast from behind for two seconds. A badly mauled beast may also break through on its own, and with too few handlers left the beasts break loose. Beasts are replaced in full after the battle.'
 });
 
+// EXPERIMENTAL chargob (sandbox test): a faster beast and catcher hounds.
+// The beast RUNS (charge, strays) at 1.2x the goblin handlers' run speed; the
+// goblins alone cannot catch such a stray, so the unit also fields one hound
+// per three handlers (rounded up, see ChargobPack.attach) that run it down.
+// Walk speed is the standard beast's, so the herd marches as before.
+const GOBLIN_RUN_SPEED = goblinChargob.baseMoveSpeed * RunConfig.infantryRunMult;
+const EXP_BEAST_RUN_MULT = 1.2;
+const goblinChargobBeastExp = {
+  ...goblinChargobBeast,
+  id: 'goblinChargobBeastExp',
+  displayName: 'Chargob Beast (Exp)',
+  runSpeedMult: GOBLIN_RUN_SPEED * EXP_BEAST_RUN_MULT / goblinChargobBeast.baseMoveSpeed,
+  strayRuns: true,
+  description: goblinChargobBeast.description + ' Experimental: runs 1.2x as fast as a goblin.'
+};
+// Catcher hound: the goblin hound, but fast enough to out-run a stray beast
+// clearly (run 1.9x the goblin's, 1.6x the beast's). The plain hound's run
+// (1.3x the goblin's) only gains 10% on a beast and took ~13 s per stray.
+const goblinCatcherHound = {
+  ...goblinHound,
+  id: 'goblinCatcherHound',
+  displayName: 'Catcher Hound',
+  runSpeedMult: 2.2,
+  description: 'A very fast hound that runs down strayed chargob beasts.'
+};
+const goblinChargobExp = {
+  ...goblinChargob,
+  id: 'goblinChargobExp',
+  displayName: 'Chargob (Exp)',
+  chargob: { beastTypeId: 'goblinChargobBeastExp', handlersPerBeast: 3, catchers: { typeId: 'goblinCatcherHound', handlersPer: 3 } },
+  description: 'Experimental chargob: the beasts run 1.2x as fast as a goblin, and one hound to every three handlers (rounded up) runs down the strays.'
+};
+
 export const UnitTypes = {
   spearman,
   spearmanNoShield: withoutShield(spearman, 'spearmanNoShield', 'Long Spearman (No Shield)', 'roundCap'),
@@ -773,6 +842,10 @@ export const UnitTypes = {
   eliteGoblinShortSpearman,
   eliteGoblinShortSpearmanNoShield,
 
+  hobgoblinWarrior,
+  hobgoblinSpearman,
+  hobgoblinShortSpearman,
+  hobgoblinArcher,
   hobgoblinSwordsman,
   goblinWarlordRetinue,
 
@@ -784,6 +857,9 @@ export const UnitTypes = {
   goblinHound,
   goblinChargob,
   goblinChargobBeast,
+  goblinChargobExp,
+  goblinChargobBeastExp,
+  goblinCatcherHound,
 
   horsemen,
   horsemenNoShield: withoutShield(horsemen, 'horsemenNoShield', 'Horsemen (No Shield)', 'crestedHelm')

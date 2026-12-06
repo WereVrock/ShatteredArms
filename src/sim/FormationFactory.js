@@ -62,13 +62,22 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     );
     const effectiveRows = Math.ceil(totalSoldiers / effectiveCols);
 
+    // Rows are laid out in the unit's own frame (row 0 = back) and turned by
+    // `facing`, as createUnitWithCount does. Without the turn, a unit facing
+    // away from +z had its rows reversed (front rank at the back), which
+    // starved the side facing north in every scenario (found by the AI arena:
+    // the unit at -z facing south won even 1-vs-1 with no AI).
+    const cos = Math.cos(facing);
+    const sin = Math.sin(facing);
     let placed = 0;
     for (let r = 0; r < effectiveRows && placed < totalSoldiers; r++) {
       const remaining = totalSoldiers - placed;
       const rowCols = Math.min(effectiveCols, remaining);
       for (let c = 0; c < rowCols; c++) {
-        const x = originX + (c - (rowCols - 1) / 2) * spacing;
-        const z = originZ + r * spacing;
+        const localX = (c - (rowCols - 1) / 2) * spacing;
+        const localZ = r * spacing;
+        const x = originX + localX * cos + localZ * sin;
+        const z = originZ - localX * sin + localZ * cos;
         const soldier = new Soldier({
           unitId: id,
           teamId,
@@ -103,14 +112,14 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
   // explicit number (typically a surviving soldier count read back from the
   // extraction record) and doubling it would be wrong. A goblin unit
   // deployed at 30 survivors deploys with 30 goblins.
-static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, count: size, spacing: requestedSpacing, isUndead, officerLevel }) {
+static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, count: size, spacing: requestedSpacing, isUndead, officerLevel, officersMissing }) {
     const spacing = unitTypeDef.formationSpacing ?? requestedSpacing;
     const unit = new Unit({ id, teamId, formationFacing: facing, isUndead });
     if (size <= 0) {
       unit.formationOrigin = { x: originX, z: originZ };
       return unit;
     }
-    const officers = Officers.plan(unitTypeDef, size, isUndead, officerLevel);
+    const officers = Officers.plan(unitTypeDef, size, isUndead, officerLevel, officersMissing);
     const count = size + officers.length;
 
     if (unitTypeDef.crew) {

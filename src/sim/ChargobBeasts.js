@@ -4,6 +4,7 @@ import { ChargobPack } from './ChargobPack.js';
 import { ChargobFear } from './ChargobFear.js';
 import { ChargobTurn } from './ChargobTurn.js';
 import { ChargobAvoid } from './ChargobAvoid.js';
+import { rand } from './Rng.js';
 
 // Movement of the beasts of a herd. A beast never walks on its own will: its
 // velocity (beast.herdVelX / Z, px/s, kept between ticks) is driven by
@@ -112,8 +113,8 @@ export const ChargobBeasts = {
         }
 
         if (!calm) {
-          ax += (Math.random() - 0.5) * H.jitter * H.panic * motion;
-          az += (Math.random() - 0.5) * H.jitter * H.panic * motion;
+          ax += (rand() - 0.5) * H.jitter * H.panic * motion;
+          az += (rand() - 0.5) * H.jitter * H.panic * motion;
         }
       }
 
@@ -272,9 +273,9 @@ export const ChargobBeasts = {
     unit._scuffleCd = (unit._scuffleCd | 0) - 1;
     if (unit._scuffleCd > 0 || beasts.length < 2) return;
     unit._scuffleCd = cfg.scuffleMinTicks
-      + Math.floor(Math.random() * (cfg.scuffleMaxTicks - cfg.scuffleMinTicks));
+      + Math.floor(rand() * (cfg.scuffleMaxTicks - cfg.scuffleMinTicks));
 
-    const victim = beasts[Math.floor(Math.random() * beasts.length)];
+    const victim = beasts[Math.floor(rand() * beasts.length)];
     let attacker = null;
     let best = cfg.scuffleReach * cfg.scuffleReach;
     for (let i = 0; i < beasts.length; i++) {

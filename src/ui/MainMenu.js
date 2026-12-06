@@ -19,7 +19,7 @@ import { createMenuCard, createMenuButton } from './MenuCard.js';
 import { MusicManager } from '../audio/MusicManager.js';
 
 export class MainMenu {
-  constructor(rootElement, { onScenarios, onCampaign, onCustomBattle, onSettings, onMultiplayer, onHighScores }) {
+  constructor(rootElement, { onScenarios, onCampaign, onCustomBattle, onSettings, onMultiplayer, onHighScores, onModelView }) {
     this.root = rootElement;
     this.onScenarios = onScenarios;
     this.onCampaign = onCampaign;
@@ -27,6 +27,7 @@ export class MainMenu {
     this.onSettings = onSettings || null;
     this.onMultiplayer = onMultiplayer || null;
     this.onHighScores = onHighScores || null;
+    this.onModelView = onModelView || null;
   }
 
   // Helper: set multiple inline styles with !important.
@@ -175,6 +176,27 @@ export class MainMenu {
         name: 'High Scores',
         description: 'Top campaign scores for the current balance version.',
         onClick: () => this.onHighScores()
+      });
+    }
+    // BETA section: temporary tools, to be removed.
+    if (this.onModelView) {
+      const head = document.createElement('div');
+      head.textContent = 'BETA';
+      this._forceStyle(head, {
+        'margin': '8px 0 0',
+        'padding': '0 2px',
+        'font-size': '13px',
+        'font-weight': 'bold',
+        'letter-spacing': '0.2em',
+        'color': '#d8b878',
+        'border-bottom': '1px solid rgba(176,136,72,0.5)',
+        'text-shadow': '0 1px 2px rgba(0,0,0,0.8)'
+      });
+      list.appendChild(head);
+      pushCard({
+        name: 'Model View',
+        description: 'Pick any unit and animation and look at the model.',
+        onClick: () => this.onModelView()
       });
     }
     panel.appendChild(list);

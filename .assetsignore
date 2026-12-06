@@ -26,3 +26,6 @@ been cleaned.
 # Local secrets and tool index
 .dev.vars
 .codesage/
+
+# Local arena tooling (tools/arena_run.py) and its results
+tools/

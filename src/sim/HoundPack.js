@@ -1,6 +1,7 @@
 import { Soldier } from './Soldier.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { CombatConfig } from '../config/CombatConfig.js';
+import { rand } from './Rng.js';
 
 // Goblin hounds. A handler unit (type declares `hounds: { typeId, perHandler }`)
 // owns a list of COMPANION soldiers (unit.companions). Companions are NOT in
@@ -133,7 +134,7 @@ export const HoundPack = {
       p = c.regenMaxRate + (c.regenMinRate - c.regenMaxRate) * t;
     }
     let n = current;
-    for (let i = current; i < perHandler; i++) if (Math.random() < p) n++;
+    for (let i = current; i < perHandler; i++) if (rand() < p) n++;
     return n;
   },
 
@@ -175,6 +176,10 @@ export const HoundPack = {
       HoundPack.slotAround(owner, hound, cfg.perHandler, unit.formationFacing, slot);
       hound.pos.x = slot.x;
       hound.pos.z = slot.z;
+      // A slot over water falls back to the owner, not to where the hound was
+      // before the move (see TerrainCollisionSystem).
+      hound.terrainSafeX = owner.pos.x;
+      hound.terrainSafeZ = owner.pos.z;
       hound.formationSlot = { x: slot.x, z: slot.z };
       hound.facing = unit.formationFacing;
       hound.desiredFacing = unit.formationFacing;

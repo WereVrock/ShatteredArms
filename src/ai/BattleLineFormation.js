@@ -30,6 +30,20 @@ import { isCavalry, isRanged } from '../config/UnitClasses.js';
 import { unitTypeOf } from './behaviorUtils.js';
 
 export class BattleLineFormation {
+  // Optional per-team switches, set once by TeamAI from its tier (all off for
+  // best_possible, which therefore takes the exact old code paths):
+  //   lineAxisFromLineUnits : the line axis uses infantry only (no cavalry or
+  //                           archers), so a horse wing does not tilt it.
+  //   forwardCapMode        : 'laggard' -> a unit may not lead the neighbour that
+  //                           trails the most (default: the one in front).
+  //   forwardCapMult        : cap slack in lineUnitSpacings (default 2).
+  configure(tierCfg) {
+    this._lineUnitsOnly = !!tierCfg.lineAxisFromLineUnits;
+    this._laggardCap = tierCfg.lineForwardCapMode === 'laggard';
+    this._capMult = tierCfg.lineForwardCapMult;
+    this._oblique = !!tierCfg.obliqueOrder;
+  }
+
 computeContexts(teamUnits, enemyUnits) {
     const map = new Map();
     if (teamUnits.length === 0 || enemyUnits.length === 0) return map;
@@ -66,7 +80,40 @@ computeContexts(teamUnits, enemyUnits) {
       fwdX, fwdZ, rightX, rightZ, lineFacing
     });
 
+    if (this._oblique) {
+      const shift = this._obliqueShift(frontHalfSpan, enemyUnits, rightX, rightZ);
+      for (const ctx of map.values()) ctx.lateralOffset += shift;
+    }
+
     return map;
+  }
+
+  // Experimental obliqueOrder (strategy). Slots are laid out around the enemy
+  // centroid; this slides our whole array toward the attack wing
+  // (AIConfig.oblique.side, the cavalry's side) so the far end lines up with
+  // the enemy's far end and all our extra frontage overlaps the enemy's flank
+  // on the attack wing (capped at maxOverlap). A narrower line lines up its
+  // attack end instead and leaves the far end refused.
+  _obliqueShift(halfSpan, enemyUnits, rightX, rightZ) {
+    const W = AIConfig.oblique.side;
+    const line = enemyUnits.filter(u => !u.isDefeated() && this._isLineUnit(u));
+    if (line.length === 0 || halfSpan <= 0) return 0;
+    const all = enemyUnits.filter(u => !u.isDefeated());
+    let cLat = 0;
+    for (const u of all) { const c = u.getCenter(); cLat += c.x * rightX + c.z * rightZ; }
+    cLat /= all.length;
+    let ew = -Infinity, ef = -Infinity;
+    for (const u of line) {
+      const c = u.getCenter();
+      const lat = (c.x * rightX + c.z * rightZ - cLat) * W;
+      const half = Math.max(u.currentWidthUnits || 3, 1) / 2;
+      ew = Math.max(ew, lat + half);
+      ef = Math.max(ef, -lat + half);
+    }
+    let s;
+    if (2 * halfSpan >= ew + ef) s = Math.min(halfSpan - ef, ew + AIConfig.oblique.maxOverlap - halfSpan);
+    else s = ew - halfSpan;
+    return W * s;
   }
 
   // Exposed separately so EnemyLineAnalysis can bucket the ENEMY's units
@@ -74,8 +121,20 @@ computeContexts(teamUnits, enemyUnits) {
   // slice boundaries consistent between our formation and our weak-point
   // reads of the enemy.
   getLineAxis(teamUnits, enemyUnits) {
-    const teamCenter = this._meanCenter(teamUnits);
-    const enemyCenter = this._meanCenter(enemyUnits);
+    let teamCenter, enemyCenter;
+    if (this._lineUnitsOnly) {
+      // Infantry only; if one side has none, fall back to every unit (old path).
+      const ti = teamUnits.filter(u => this._isLineUnit(u));
+      const ei = enemyUnits.filter(u => this._isLineUnit(u));
+      if (ti.length && ei.length) {
+        teamCenter = this._meanCenter(ti);
+        enemyCenter = this._meanCenter(ei);
+      }
+    }
+    if (!teamCenter) {
+      teamCenter = this._meanCenter(teamUnits);
+      enemyCenter = this._meanCenter(enemyUnits);
+    }
 
     const dx = enemyCenter.x - teamCenter.x;
     const dz = enemyCenter.z - teamCenter.z;
@@ -142,7 +201,8 @@ _classify(teamUnits, rightX, rightZ) {
     // lowest-id units were taken, which happened to be the leftmost after
     // an id sort but would now be the leftmost after a lateral sort — a
     // visible asymmetry the reserve role wasn't designed for).
-    const reserveCount = Math.floor(frontEligible.length * AIConfig.reserveFraction);
+    // Experimental obliqueOrder: no idle reserve, every foot unit is in line.
+    const reserveCount = this._oblique ? 0 : Math.floor(frontEligible.length * AIConfig.reserveFraction);
     const reserve = [];
     const front = [];
     if (reserveCount > 0) {
@@ -351,9 +411,20 @@ _classify(teamUnits, rightX, rightZ) {
         ctx.neighborForwardMedian = null;
       } else {
         neighborForwards.sort((a, b) => a - b);
-        ctx.neighborForwardMedian = neighborForwards[Math.floor(neighborForwards.length / 2)];
+        // Default: the upper median (with two neighbours, the one in front).
+        // 'laggard': the one that trails, so the cap cannot chain forward.
+        ctx.neighborForwardMedian = this._laggardCap
+          ? neighborForwards[0]
+          : neighborForwards[Math.floor(neighborForwards.length / 2)];
       }
+      if (this._capMult !== undefined) ctx.forwardCapMult = this._capMult;
     }
+  }
+
+  _isLineUnit(u) {
+    if (u.isDefeated()) return false;
+    const type = unitTypeOf(u);
+    return !!type && !isCavalry(type) && !isRanged(type);
   }
 
   _meanCenter(units) {

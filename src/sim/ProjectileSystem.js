@@ -42,6 +42,7 @@ import { isCavalry } from '../config/UnitClasses.js';
 import { raceOfSoldier } from '../config/RaceConfig.js';
 import { ShieldBlockCalculator } from './ShieldBlockCalculator.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
+import { rand } from './Rng.js';
 
 export class ProjectileSystem {
   constructor(spatialGrid) {
@@ -311,7 +312,7 @@ _resolveHit(proj, defender, byId) {
     const blockChance = ShieldBlockCalculator.computeBlockChance(
       defender, attackFrom, proj.weaponType
     );
-    const blocked = Math.random() < blockChance;
+    const blocked = rand() < blockChance;
 
     if (blocked) {
       defender.shieldHp -= matchup.shieldDamage;
@@ -421,7 +422,7 @@ _resolveHit(proj, defender, byId) {
     if (defender.staggerTicksLeft <= 0 &&
         defender.state !== 'knockedDown' &&
         defender.state !== 'staggered' &&
-        Math.random() < CombatConfig.arrow.staggerChance) {
+        rand() < CombatConfig.arrow.staggerChance) {
       // Snapshot the pre-stagger state so CombatResolutionSystem.update
       // can restore it on expiry. Without this, an arrow-staggered
       // soldier whose logical state was 'marching' would be snapped into

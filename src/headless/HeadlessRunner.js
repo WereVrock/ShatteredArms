@@ -34,6 +34,14 @@ const DEFAULT_SNAPSHOT_EVERY = 60;
 // negligible even for short scenarios.
 const YIELD_INTERVAL_MS = 50;
 
+function yieldToEventLoop() {
+  return new Promise(resolve => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => { ch.port1.close(); resolve(); };
+    ch.port2.postMessage(0);
+  });
+}
+
 export async function runScenario(scenario, options = {}) {
   const verbose = !!options.verbose;
   const maxTicks = options.maxTicks ?? scenario.maxTicks ?? DEFAULT_MAX_TICKS;
@@ -42,6 +50,8 @@ export async function runScenario(scenario, options = {}) {
   // signal.aborted flips true, the tick loop breaks at the next yield.
   const abortSignal = options.abortSignal || { aborted: false };
 
+  // Seeding is switched off: seedRng() did not give repeatable battles yet
+  // (see the TODO in sim/Rng.js). A/B runs use many unseeded games instead.
   const prevLogEnabled = AIDebugLog.enabled;
   AIDebugLog.enabled = verbose;
 
@@ -51,7 +61,8 @@ export async function runScenario(scenario, options = {}) {
     const aiTeams = scenario.aiTeams ?? ['red'];
     if (aiTeams.length > 0) {
       sim.battleAI = new BattleAI(sim.units, aiTeams, {
-        valiantDefenceTeamIds: scenario.valiantDefenceTeamIds
+        valiantDefenceTeamIds: scenario.valiantDefenceTeamIds,
+        tierNameByTeamId: scenario.aiTierByTeamId
       });
     }
 
@@ -103,9 +114,11 @@ export async function runScenario(scenario, options = {}) {
       // button and the log-refresh interval timer both get a chance to
       // fire during these gaps.
       const now = performance.now();
-      if (now - lastYield > YIELD_INTERVAL_MS) {
+      if (now - lastYield > (options.yieldIntervalMs ?? YIELD_INTERVAL_MS)) {
         lastYield = now;
-        await new Promise(resolve => setTimeout(resolve, 0));
+        // MessageChannel, not setTimeout: hidden tabs throttle timers to
+        // once a second (or a minute), which would stall long arena runs.
+        await yieldToEventLoop();
         if (typeof options.onProgress === 'function') {
           options.onProgress({
             ticks,

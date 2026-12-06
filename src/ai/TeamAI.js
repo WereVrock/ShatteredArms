@@ -40,6 +40,7 @@ import { toSimSpeed } from '../config/SpeedScale.js';
 import { getTierConfig, DEFAULT_AI_TIER } from '../config/AITierConfig.js';
 import { isCavalry as isCavalryClass, isCavalryForAI as isCavalryForAIClass, isRanged as isRangedClass, isSwordsmen as isSwordsmenClass, getRangedRange } from '../config/UnitClasses.js';
 import { PlanScheduler } from './PlanScheduler.js';
+import { ThreatMap } from './ThreatMap.js';
 import { UnitBehaviorRegistry } from './UnitBehaviorRegistry.js';
 import { UnitIntentRegistry } from './UnitIntent.js';
 import { BattleAssessment } from './BattleAssessment.js';
@@ -50,6 +51,7 @@ import { WinPlanner } from './WinPlanner.js';
 import { CavalryGroup } from './CavalryGroup.js';
 import { ArcherSupportCoordinator } from './ArcherSupportCoordinator.js';
 import { LineAlarmDetector } from './LineAlarmDetector.js';
+import { LineSync } from './LineSync.js';
 import { RangedPressureDetector } from './RangedPressureDetector.js';
 import { ChargeReadiness } from './ChargeReadiness.js';
 import { AIDebugLog } from './AIDebugLog.js';
@@ -58,6 +60,7 @@ import { TerrainSense } from './TerrainSense.js';
 import { RunDirector } from './RunDirector.js';
 import { CrossingAdvance } from './CrossingAdvance.js';
 import { HoundDirector } from './HoundDirector.js';
+import { ChargobDirector } from './ChargobDirector.js';
 import { AIProfiler } from './AIProfiler.js';
 
 export class TeamAI {
@@ -80,6 +83,7 @@ export class TeamAI {
     // same machinery; only these parameters differ.
     this.tierName = tierName || DEFAULT_AI_TIER;
     this.tierCfg = getTierConfig(this.tierName);
+    if (this.formation && this.formation.configure) this.formation.configure(this.tierCfg);
 
     // Stage B plan layer. _currentPlan is null when no tactic is active —
     // which is the normal state, and behaviorally identical to pre-plan AI.
@@ -407,8 +411,9 @@ tick() {
       if (t % decisionInterval === 0) {
         const _tD = AIProfiler.t();
         this._decide();
-        HoundDirector.update(this.teamUnits,
-          this.allUnits.filter(u => u.teamId !== this.teamId));
+        const foes = this.allUnits.filter(u => u.teamId !== this.teamId);
+        HoundDirector.update(this.teamUnits, foes);
+        ChargobDirector.update(this.teamUnits, foes);
         AIProfiler.mark('unitLoop');
         AIProfiler.add('DECIDE total', _tD);
       }
@@ -683,7 +688,7 @@ tick() {
         : 'defence';
       const archerPressureFlip = strengthStance === 'defence' &&
         this._shouldFlipForArcherPressure(enemyUnits);
-      this._stance = archerPressureFlip ? 'offence' : strengthStance;
+      this._stance = this.tierCfg.forceStance || (archerPressureFlip ? 'offence' : strengthStance);
       AIDebugLog.log('posture', this.tickCounter,
         `team=${this.teamId} STANCE=${this._stance} (initial strengthRatio=${this.assessment.strengthRatio.toFixed(2)}` +
         `${archerPressureFlip ? ', archerPressure=flip' : ''})`);
@@ -700,7 +705,7 @@ tick() {
     // Once _stance is 'offence', this never runs again. There is no
     // offence->defence path — a decision to close distance under ranged
     // pressure must not be second-guessed on the next casualty.
-    if (this._stance === 'defence') {
+    if (this._stance === 'defence' && !this.tierCfg.forceStance) {
       const currentCombatants = this._effectiveCombatantCount(this.teamUnits);
       const combatantLoss = this._lastEffectiveCombatantCount !== null &&
                             currentCombatants < this._lastEffectiveCombatantCount;
@@ -766,8 +771,11 @@ tick() {
     }
 
     AIProfiler.mark('stance');
+    // Experimental (pursuitDiscipline): fled enemy units do not pull our
+    // line axis, slots and flank points after them.
+    const lineEnemies = this.tierCfg.pursuitDiscipline ? this._standingOrAll(enemyUnits) : enemyUnits;
     const contexts = this.formation
-      ? this.formation.computeContexts(this.teamUnits, enemyUnits)
+      ? this.formation.computeContexts(this.teamUnits, lineEnemies)
       : null;
 
     AIProfiler.mark('contexts');
@@ -922,8 +930,53 @@ tick() {
       contexts
     );
 
+    // Experimental: the line meets the enemy together (src/ai/LineSync.js).
+    // Silent (and absent from worldCtx) for tiers without tierCfg.lineSync.
+    if (this.tierCfg.lineSync) {
+      if (!this.lineSync) this.lineSync = new LineSync();
+      worldCtx.lineSync = this.lineSync.update({
+        lineUnits: infantryLineData.units,
+        enemyUnits,
+        contexts,
+        tick: this.tickCounter,
+        suppressed: lineUnderAttack || this._stance === 'defence' ||
+          (this.assessment && this.assessment.posture === 'retreat') ||
+          !!worldCtx.rangedPressureTargets || rangedUnderFire
+      });
+    }
+
+    // Experimental: cavalry overkill cap reads the other squadrons' commits.
+    if (this.tierCfg.cavOverkillCap) worldCtx.intents = this.intents;
+
+    // Experimental (design L3, light): how many of our units already target each
+    // enemy, so LineAssault._pickNearest can spread the line along the front.
+    if (this.tierCfg.frontageSpread) {
+      const counts = new Map();
+      for (const u of this.teamUnits) {
+        if (u.isDefeated()) continue;
+        const it = this.intents.get(u.id);
+        if (it && it.targetUnitId) counts.set(it.targetUnitId, (counts.get(it.targetUnitId) || 0) + 1);
+      }
+      worldCtx.targetCounts = counts;
+    }
+
     AIProfiler.mark('worldCtx+alarms');
+    if (this.tierCfg.obliqueOrder && contexts) this._attackPlan = worldCtx.attackPlan = this._obliqueAssignments(enemyUnits, contexts);
     this._updateReserveDeployment(contexts, enemyUnits);
+    if (this.tierCfg.reserveTiming && this._reserveStrike) {
+      // Strike orders last until the target is gone or broken.
+      const live = new Map();
+      for (const [uid, eid] of this._reserveStrike) {
+        const e = enemyUnits.find(x => x.id === eid);
+        if (!e || e.isDefeated() || e.getNonRoutingAliveCount() * 2 < e.getAliveSoldiers().length) {
+          this._reserveStrike.delete(uid);
+          continue;
+        }
+        live.set(uid, e);
+      }
+      worldCtx.reserveStrike = live;
+    }
+    if (this.tierCfg.flankThreatReflex) this._flankThreatReflex(contexts, enemyUnits);
     AIProfiler.mark('reserve');
 
     // Single shared team objective for this decision cycle. Every
@@ -992,7 +1045,7 @@ tick() {
     // leader's live intent without TeamAI reaching back into itself — see
     // _cavalryGroupsWithIntents.
     AIProfiler.mark('archerSupport');
-    const axis = this.formation ? this.formation.getLineAxis(this.teamUnits, enemyUnits) : null;
+    const axis = this.formation ? this.formation.getLineAxis(this.teamUnits, lineEnemies) : null;
     const cavalryGroupsByUnitId = this._cavalryGroupsWithIntents(axis);
     AIProfiler.mark('cavGroups');
 
@@ -1110,6 +1163,21 @@ tick() {
       const isCavalry = !!(typeDef && isCavalryClass(typeDef));
       const isRanged = !!(typeDef && isRangedClass(typeDef));
 
+      // Experimental (tierCfg.pursuitDiscipline): foot units do not walk
+      // after routers they cannot catch. They see a routing enemy only
+      // while it is within reach (own range for archers); with nothing
+      // else left they stop where they are.
+      let unitEnemies = enemyUnits;
+      if (this.tierCfg.pursuitDiscipline && !isCavalry) {
+        unitEnemies = this._enemiesWorthPursuing(unit, enemyUnits, isRanged);
+        if (unitEnemies.length === 0) {
+          if (unit.hasActiveOrder) unit.stopOrder();
+          intent.targetUnitId = null;
+          intent.pendingMove = null;
+          continue;
+        }
+      }
+
       // Stage B plan-layer role handling. Units assigned a role in the
       // active plan are directed by the plan for this cycle — even a null
       // order (role 'hold') consumes the turn, since the plan exists to
@@ -1195,20 +1263,20 @@ tick() {
           // that is handled inside _dispatchRangedDecision; the rest of
           // the loop is skipped for ranged units.
           const _tR = AIProfiler.t();
-          const decision = behavior.decide(unit, enemyUnits, context, intent, this.assessment, worldCtx);
+          const decision = behavior.decide(unit, unitEnemies, context, intent, this.assessment, worldCtx);
           AIProfiler.add('. behavior:ranged', _tR);
-          this._dispatchRangedDecision(unit, intent, decision, enemyUnits);
+          this._dispatchRangedDecision(unit, intent, decision, unitEnemies);
           continue;
         } else {
           const wpTarget = weakPointTargets.get(unit.id) || null;
           const _tL = AIProfiler.t();
-          order = behavior.decide(unit, enemyUnits, context, intent, this.assessment, worldCtx, wpTarget);
+          order = behavior.decide(unit, unitEnemies, context, intent, this.assessment, worldCtx, wpTarget);
           AIProfiler.add('. behavior:line', _tL);
         }
       }
 
       if (!order && intent.phase === 'seeking' && intent.ticksSinceFormed(this.tickCounter) === 0) {
-        order = behavior.decide(unit, enemyUnits, context, intent, this.assessment, worldCtx);
+        order = behavior.decide(unit, unitEnemies, context, intent, this.assessment, worldCtx);
       }
 
       if (!order) continue;
@@ -1336,9 +1404,12 @@ tick() {
       return true;
     });
 
-    const concentrationFraction = objectiveUnit
+    // Experimental tier only: scale concentration by the tier knob.
+    const aggr = this.tierCfg.useConcentrationAggressiveness
+      ? (this.tierCfg.concentrationAggressiveness || 1) : 1;
+    const concentrationFraction = Math.min(1, aggr * (objectiveUnit
       ? AIConfig.winPlannerConcentrationFraction
-      : AIConfig.weakPointConcentrationFraction;
+      : AIConfig.weakPointConcentrationFraction));
     const concentrationCount = Math.max(1, Math.round(eligible.length * concentrationFraction));
 
     // C3: press posture loosens how far a unit will detour to join the
@@ -1360,7 +1431,7 @@ tick() {
       const { dist: weakDist } = centerTowardUnit(u, weakUnit);
       const detourRatio = weakDist / nearestDist;
       const baseMaxDetour = objectiveUnit ? AIConfig.winPlannerMaxDetourRatio : AIConfig.weakPointMaxDetourRatio;
-      const maxDetour = baseMaxDetour * detourMult;
+      const maxDetour = baseMaxDetour * detourMult * aggr;
       if (detourRatio > maxDetour) continue;
 
       scored.push({ unit: u, detourRatio });
@@ -1386,6 +1457,24 @@ tick() {
       const ctx = contexts.get(unit.id);
       if (!ctx || ctx.role !== 'reserve') continue;
       if (this._deployedReserveIds.has(unit.id)) continue;
+
+      // Experimental tier: no unit sits idle in reserve.
+      if (this.tierCfg.deployReservesAtOnce) {
+        this._deployedReserveIds.add(unit.id);
+        continue;
+      }
+
+      // Experimental (reserveTiming): commit when the clash nearby starts
+      // to cost men, or an enemy there wavers, and strike that spot.
+      if (this.tierCfg.reserveTiming) {
+        const strike = this._reserveStrikeTarget(unit, enemyUnits);
+        if (strike) {
+          this._deployedReserveIds.add(unit.id);
+          if (!this._reserveStrike) this._reserveStrike = new Map();
+          this._reserveStrike.set(unit.id, strike.id);
+          continue;
+        }
+      }
 
       const center = unit.getCenter();
 
@@ -1422,6 +1511,122 @@ tick() {
         this._deployedReserveIds.add(unit.id);
       }
     }
+  }
+
+  // Experimental obliqueOrder (strategy): who attacks whom before contact.
+  // The enemy's front units (their held-back reserve excluded) pair off with
+  // ours one to one, counted from the far (refused) end; every spare unit of
+  // ours goes round the flank of the enemy's end unit on the attack wing
+  // (AIConfig.oblique.side). A unit already in melee is left to the normal
+  // rules. Returns Map<ourUnitId, { target, flank }>.
+  _obliqueAssignments(enemyUnits, contexts) {
+    const out = new Map();
+    const W = AIConfig.oblique.side;
+    let right = null, fwd = null;
+    const ours = [];
+    for (const u of this.teamUnits) {
+      const c = contexts.get(u.id);
+      if (!c || c.role !== 'front' || u.isDefeated()) continue;
+      if (u.getNonRoutingAliveCount() * 2 < u.getAliveSoldiers().length) continue;
+      right = c.right; fwd = c.forward;
+      ours.push(u);
+    }
+    if (!right || ours.length === 0) return out;
+    const lat = u => { const c = u.getCenter(); return (c.x * right.x + c.z * right.z) * W; };
+    const dep = u => { const c = u.getCenter(); return c.x * fwd.x + c.z * fwd.z; };
+    let foes = enemyUnits.filter(e => {
+      if (e.isDefeated() || e.getNonRoutingAliveCount() * 2 < e.getAliveSoldiers().length) return false;
+      const t = unitTypeOf(e);
+      return t && !isCavalryClass(t) && !isRangedClass(t);
+    });
+    if (foes.length === 0) return out;
+    // Their front: within reserveSkip of their most forward line unit (most
+    // forward = nearest to us = smallest depth along our forward axis).
+    const front = Math.min(...foes.map(dep));
+    foes = foes.filter(e => dep(e) <= front + AIConfig.oblique.reserveSkip);
+    ours.sort((a, b) => lat(a) - lat(b));   // far end first, attack end last
+    foes.sort((a, b) => lat(a) - lat(b));
+    const extra = ours.length - foes.length;
+    // Once a unit is close enough to act on its assignment it keeps it (the
+    // enemy shuffling its line at contact must not swap every pairing).
+    if (!this._planLock) this._planLock = new Map();
+    const live = e => !e.isDefeated() && e.getNonRoutingAliveCount() * 2 >= e.getAliveSoldiers().length;
+    for (let i = 0; i < ours.length; i++) {
+      const u = ours[i];
+      if (u.getAliveSoldiers().some(s => s.isInMelee())) continue;
+      let a = this._planLock.get(u.id);
+      if (!a || !live(a.target)) {
+        if (extra > 0 && i >= foes.length) a = { target: foes[foes.length - 1], flank: W };
+        else if (extra >= 0) a = { target: foes[i], flank: 0 };
+        else a = { target: foes[i - extra], flank: 0 }; // narrower: line up on the attack end
+        const start = a.flank ? AIConfig.oblique.flankStartDist : AIConfig.oblique.pairStartDist;
+        if (centerTowardUnit(u, a.target).dist <= start) this._planLock.set(u.id, a);
+      }
+      out.set(u.id, a);
+    }
+    return out;
+  }
+
+  // Experimental reserveTiming. Our engaged line units near this reserve:
+  // the worst one (standing / starting strength) that has lost at least
+  // cfg.allyLossTrigger, or is fighting an enemy down to cfg.enemyWaverFrac,
+  // names the strike: the enemy unit with most men fighting that ally.
+  _reserveStrikeTarget(reserve, enemyUnits) {
+    const cfg = AIConfig.reserveTiming;
+    const rc = reserve.getCenter();
+    let best = null, bestScore = Infinity;
+    for (const ally of this.teamUnits) {
+      if (ally === reserve || ally.isDefeated()) continue;
+      const t = unitTypeOf(ally);
+      if (!t || isCavalryClass(t) || isRangedClass(t)) continue;
+      const ac = ally.getCenter();
+      if (Math.hypot(ac.x - rc.x, ac.z - rc.z) > AIConfig.reserveDeployRadius * cfg.radiusMult) continue;
+      const alive = ally.getAliveSoldiers();
+      if (!alive.some(s => s.isInMelee())) continue;
+      // Who is fighting this ally: enemy unit with most soldiers targeting it.
+      const ids = new Set(alive.map(s => s.id));
+      const tally = new Map();
+      for (const e of enemyUnits) for (const s of e.getAliveSoldiers()) {
+        if (s.targetId && ids.has(s.targetId) && !s.isRouting) tally.set(e, (tally.get(e) || 0) + 1);
+      }
+      let foe = null, fn = 0;
+      for (const [e, n] of tally) if (n > fn) { fn = n; foe = e; }
+      if (!foe) continue;
+      const allyFrac = ally.getNonRoutingAliveCount() / Math.max(1, ally.soldiers.length);
+      const foeFrac = foe.getNonRoutingAliveCount() / Math.max(1, foe.soldiers.length);
+      if (allyFrac > 1 - cfg.allyLossTrigger && foeFrac > cfg.enemyWaverFrac) continue;
+      const score = Math.min(allyFrac, foeFrac);
+      if (score < bestScore) { bestScore = score; best = foe; }
+    }
+    return best;
+  }
+
+  // Experimental tier: enemy cavalry about to hit one of ours wakes the
+  // reserve unit nearest to the threatened unit, whatever the stance.
+  _flankThreatReflex(contexts, enemyUnits) {
+    if (!contexts) return;
+    if (!this._threatMap) this._threatMap = new ThreatMap();
+    const threats = this._threatMap.assess(
+      enemyUnits, this.teamUnits, this.tickCounter,
+      this.tierCfg.flankThreatHorizonSeconds ?? 4,
+      this.tierCfg.flankThreatHitRadius ?? 7
+    );
+    if (threats.length === 0) return;
+    const reserves = this.teamUnits.filter(u => {
+      if (u.isDefeated() || this._deployedReserveIds.has(u.id)) return false;
+      const ctx = contexts.get(u.id);
+      return ctx && ctx.role === 'reserve';
+    });
+    if (reserves.length === 0) return;
+    const hit = threats[0].target.getCenter();
+    let best = null;
+    let bestD = Infinity;
+    for (const r of reserves) {
+      const c = r.getCenter();
+      const d = Math.hypot(c.x - hit.x, c.z - hit.z);
+      if (d < bestD) { bestD = d; best = r; }
+    }
+    if (best && bestD <= AIConfig.reserveDeployRadius * 2) this._deployedReserveIds.add(best.id);
   }
 
   // Assigns a small number of line units (preferring swordsmen, then
@@ -1834,12 +2039,13 @@ tick() {
       const type = unitTypeOf(eu);
       if (!type) continue;
       const weapon = type.weaponType;
-      if (weapon !== 'spear' && weapon !== 'sword') continue;
+      // Short spears hit slowed cavalry hard, so they count too.
+      if (weapon !== 'spear' && weapon !== 'sword' && weapon !== 'shortSpear') continue;
 
       const alive = eu.getAliveSoldiers().filter(s => !s.isRouting);
       if (alive.length === 0) continue;
 
-      const ratio = weapon === 'spear'
+      const ratio = weapon !== 'sword'
         ? AIConfig.cavalryDisengageSpearmanRatio
         : AIConfig.cavalryDisengageSwordsmanRatio;
       if (alive.length <= cavAlive * ratio) continue;
@@ -1878,6 +2084,31 @@ _unitIsInCombat(unit) {
   // empty unit should not be labelled routing. It has already been
   // filtered out by the isDefeated() check above; this is just the
   // defensive guard.
+  // Enemy units a foot unit may go after: every standing unit, and routing
+  // ones only while their nearest soldier is within reach (archer range, or
+  // AIConfig.pursuit.footReach for melee).
+  _enemiesWorthPursuing(unit, enemyUnits, isRanged) {
+    const reach = isRanged
+      ? getRangedRange(unitTypeOf(unit))
+      : AIConfig.pursuit.footReach;
+    const c = unit.getCenter();
+    const reachSq = reach * reach;
+    return enemyUnits.filter(e => {
+      if (!this._isMostlyRouting(e)) return true;
+      for (const s of e.getAliveSoldiers()) {
+        const dx = s.pos.x - c.x, dz = s.pos.z - c.z;
+        if (dx * dx + dz * dz <= reachSq) return true;
+      }
+      return false;
+    });
+  }
+
+  // Enemy units not mostly routing; all of them when every one is.
+  _standingOrAll(enemyUnits) {
+    const standing = enemyUnits.filter(e => !this._isMostlyRouting(e));
+    return standing.length ? standing : enemyUnits;
+  }
+
   _isMostlyRouting(unit) {
     const alive = unit.getAliveSoldiers();
     if (alive.length === 0) return false;
@@ -2159,10 +2390,16 @@ _allSoldiersOfBothSides(enemyUnits) {
   // anchor is never null while any friendly unit lives.
   _computeTeamAnchor() {
     let sx = 0, sz = 0, count = 0;
+    // Experimental (pursuitDiscipline): our own fleeing units are not where
+    // the army is.
+    const skipRouting = !!this.tierCfg.pursuitDiscipline &&
+      this.teamUnits.some(u => !u.isDefeated() && !this._isMostlyRouting(u) &&
+        !(unitTypeOf(u) && isCavalryClass(unitTypeOf(u))));
     for (const u of this.teamUnits) {
       if (u.isDefeated()) continue;
       const type = unitTypeOf(u);
       if (type && isCavalryClass(type)) continue;
+      if (skipRouting && this._isMostlyRouting(u)) continue;
       const c = u.getCenter();
       sx += c.x;
       sz += c.z;

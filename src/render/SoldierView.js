@@ -6,6 +6,7 @@ import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { ArrowArc } from '../sim/ArrowArc.js';
 import { SpearWall } from '../sim/SpearWall.js';
 import { layoutBowString } from './mesh/BowBuilder.js';
+import { officerDefOf } from './mesh/OfficerInsignia.js';
 import { layoutMegabowDraw, layoutMegabowDeploy } from './mesh/MegabowBuilder.js';
 import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL, KNEEL_REAR_HIP_RAD } from './KneelPose.js';
 import { CombatConfig } from '../config/CombatConfig.js';
@@ -23,6 +24,10 @@ import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js'
 import { LodTier } from './LodConfig.js';
 import { getTintedMaterial, quantizeTint } from './TintedMaterialCache.js';
 import { initExtraTints, syncExtraTints } from './ExtraTints.js';
+import {
+  SWORD_SWING_COMBO_FROM, SWORD_SWING_DURATION, pickSwing, sampleSwing, swordRestPose
+} from './SwordSwing.js';
+const COMMAND_GESTURE_DURATION = 0.9;
 
 const ATTACK_ANIM_DURATION = 0.18;
 // Chargob beast attack: rears the head up, then slams it down and lunges.
@@ -61,7 +66,8 @@ export function processLodQueue(cameraPos, unitsById, budgetMs) {
   let w = 0;
   for (let i = 0; i < q.length; i++) {
     const v = q[i];
-    if (!v._lodWant || v._lodWant === v._tier) {
+    // Tier 0 is a real tier, so test for null, not for falsy.
+    if (v._lodWant == null || v._lodWant === v._tier) {
       v._lodWant = null;
       v._lodQueued = false;
       continue;
@@ -134,12 +140,7 @@ const BOW_MAX_FLEX_RAD = 0.35;
 const BOW_ARROW_REST_CENTER_Z = 0.25;
 const BOW_DRAW_SMOOTHING = 0.35;
 
-const SWORD_ATTACK_ANIM_DURATION = 0.30;
 const SWORD_REST_RAD = -Math.PI / 2 + 0.20;
-const SWORD_ARM_SWING_MAX = -Math.PI / 4;
-const SWORD_WRIST_SWING_MAX = Math.PI;
-const SWORD_STRIKE_FRACTION = 0.55;
-const SWORD_TWIST_MAX_RAD = 0.25;
 
 // Goblin sword rest pose: the blade leans forward and out, so it stays clear
 // of the horns and spikes of the elite helms.
@@ -262,7 +263,7 @@ export class SoldierView {
 
     this.group = new THREE.Group();
     // Officers stand out: a captain a head taller, a lieutenant a little less.
-    if (soldier.officer) this.group.scale.setScalar(soldier.officer.rank === 'captain' ? 1.2 : 1.12);
+    if (soldier.officer) this.group.scale.setScalar(soldier.officer.rank === 'captain' ? 1.15 : 1.08);
 
     this._currentModel = null;
     this._buildModel(this._tier);
@@ -273,16 +274,19 @@ export class SoldierView {
     this.blockFlashTimeLeft = 0;
     this.deathProgress = 0;
 
-    const beastMounted = soldier.unitTypeDef.mountType === 'beast';
+    // An officer fights with a sword whatever the unit carries (see OfficerInsignia).
+    const def = soldier.officer ? officerDefOf(soldier.unitTypeDef) : soldier.unitTypeDef;
+    this._clubWeapon = def.clubWeapon === true;
+    const beastMounted = def.mountType === 'beast';
     // A riderless mount has no weapon mesh (see SoldierModelComposer's
     // riderless branch). Every weapon-animation branch must be disabled
     // on a null weapon, or _applyWeaponPitch / _applyAttackAnim crash
     // on the first frame.
     const hasWeapon = !!this.weapon;
-    this._isBow = hasWeapon && !beastMounted && soldier.unitTypeDef.weaponType === 'bow';
-    this._isSword = hasWeapon && !beastMounted && soldier.unitTypeDef.weaponType === 'sword';
-    this._isLance = hasWeapon && !beastMounted && soldier.unitTypeDef.weaponType === 'lance';
-    this._isShortSpear = hasWeapon && !beastMounted && soldier.unitTypeDef.weaponType === 'shortSpear';
+    this._isBow = hasWeapon && !beastMounted && def.weaponType === 'bow';
+    this._isSword = hasWeapon && !beastMounted && def.weaponType === 'sword';
+    this._isLance = hasWeapon && !beastMounted && def.weaponType === 'lance';
+    this._isShortSpear = hasWeapon && !beastMounted && def.weaponType === 'shortSpear';
     // A crew-served megabow's CARRIER carries the weapon and animates
     // its draw; the SHOOTER (front cell) fires but has no weapon mesh.
     // This flag routes the carrier's per-frame animation to
@@ -292,6 +296,7 @@ export class SoldierView {
     // same way, so the flag stays correct across _buildModel.
     this._isMegabowCarrier = hasWeapon
       && !beastMounted
+      && !soldier.officer
       && soldier.crewRole === 'carrier'
       && soldier.unitTypeDef.rangedWeaponType === 'crossbow';
     this._aimTarget = null;
@@ -301,6 +306,14 @@ export class SoldierView {
     this._megabowPitch = MEGABOW_DEFAULT_PITCH;
     this._megabowYaw = 0;
     this._bowDrawProgress = 0;
+
+    // Sword swing (see SwordSwing.js).
+    this._swing = null;
+    this._swingCount = 0;
+    this._swingFrom = {};
+    this._swingPose = null;
+    this._swingRest = {};
+    this._swingOut = {};
 
     this._walkPhase = 0;
     this._walkSpeed = 0;
@@ -360,7 +373,8 @@ export class SoldierView {
       this.soldier.unitTypeDef,
       this.soldier.teamId,
       this.soldier.bodyVariant,
-      this.soldier.crewRole
+      this.soldier.crewRole,
+      this.soldier.officer ? this.soldier.officer.rank : null
     );
     SoldierMeshFactory.setTier(LodTier.DETAILED);
 
@@ -517,9 +531,47 @@ triggerAttackAnim() {
       this.attackAnimTimeLeft = SPEAR_SWING_DURATION;
       return;
     }
-    this.attackAnimTimeLeft = this._isSword
-      ? SWORD_ATTACK_ANIM_DURATION
-      : ATTACK_ANIM_DURATION;
+    if (this._isSword) {
+      this._startSwordSwing();
+      return;
+    }
+    this.attackAnimTimeLeft = ATTACK_ANIM_DURATION;
+  }
+
+  // The officer's order: sword up, then pointed forward.
+  triggerCommandGesture() {
+    if (!this._isSword || GraphicsMode.disableAnimations || this.soldier.state === 'dead') return;
+    if (this.attackAnimTimeLeft > 0) return;
+    swordRestPose(this._swordRestRad, this._swingFrom);
+    this._swing = 'command';
+    this._swingDuration = COMMAND_GESTURE_DURATION;
+    this.attackAnimTimeLeft = COMMAND_GESTURE_DURATION;
+  }
+
+  _startSwordSwing() {
+    const running = this.attackAnimTimeLeft > 0;
+    const p = 1 - this.attackAnimTimeLeft / (this._swingDuration || SWORD_SWING_DURATION);
+    if (running && p < SWORD_SWING_COMBO_FROM) return;
+    if (running && this._swingPose) Object.assign(this._swingFrom, this._swingPose);
+    else swordRestPose(this._swordRestRad, this._swingFrom);
+    this._swingCount++;
+    this._swing = pickSwing(this._swing, running,
+      (this.soldier.id | 0) * 31 + this._swingCount,
+      this._clubWeapon);
+    this._swingDuration = SWORD_SWING_DURATION;
+    this.attackAnimTimeLeft = SWORD_SWING_DURATION;
+  }
+
+  // The swing pose this frame will show (the clock itself advances in
+  // _applyAttackAnim), or null when no swing runs.
+  _sampleSwordSwing(deltaSeconds) {
+    this._swingPose = null;
+    if (!this._isSword || this.attackAnimTimeLeft <= 0 || !this._swing ||
+        this.soldier.state === 'dead' || GraphicsMode.disableAnimations) return null;
+    const left = Math.max(0, this.attackAnimTimeLeft - deltaSeconds);
+    this._swingPose = sampleSwing(this._swing, 1 - left / (this._swingDuration || SWORD_SWING_DURATION),
+      this._swingFrom, swordRestPose(this._swordRestRad, this._swingRest), this._swingOut);
+    return this._swingPose;
   }
 
   triggerBlockFlash() {
@@ -670,14 +722,20 @@ triggerAttackAnim() {
 
     // Facing of the parts under the group (mounted: the group already has it).
     const partFacing = this.horseBase ? 0 : s.facing;
-    const twist = this._computeSwordTwist();
+    const swing = this._sampleSwordSwing(deltaSeconds);
+    const twist = swing ? swing.twist : 0;
+    const swingLean = swing ? swing.lean : 0;
+    if (swing && !this.horseBase) {
+      this.group.position.x += Math.sin(s.facing) * swing.lunge;
+      this.group.position.z += Math.cos(s.facing) * swing.lunge;
+    }
     this.body.rotation.y = partFacing + twist;
     // Forward pitch while running. Body euler order is 'YXZ' (set in
     // _buildModel), so rotation.x pitches in the body's local frame —
     // leaning into the direction of travel, not into world +Z. Smoothed
     // toward the target so a mid-march gait toggle eases instead of pops.
     this._updateRunLean(s, deltaSeconds);
-    this.body.rotation.x = this._runLean;
+    this.body.rotation.x = this._runLean + swingLean;
     // Riderless mounts have a null weapon (see SoldierModelComposer's
     // riderless branch). Skip the yaw reset for them.
     if (this.weapon) {
@@ -705,7 +763,7 @@ triggerAttackAnim() {
       // The shield rides with the leaning torso, or a running body pokes
       // out through it.
       const forward = (s.shieldSide === 'front' ? 0.32 : 0.30)
-        + Math.sin(this._runLean) * 0.55;
+        + Math.sin(this._runLean + swingLean * 0.5) * 0.55;
       const shieldFacing = partFacing + twist;
       const sinF = Math.sin(shieldFacing);
       const cosF = Math.cos(shieldFacing);
@@ -1264,8 +1322,7 @@ _applyAttackAnim(deltaSeconds) {
     }
 
     if (this._isSword && this.weaponArm) {
-      const p = 1 - this.attackAnimTimeLeft / SWORD_ATTACK_ANIM_DURATION;
-      this._applySwordSlash(p);
+      this._applySwordSwing();
       return;
     }
 
@@ -1328,35 +1385,13 @@ _applyAttackAnim(deltaSeconds) {
     this.weapon.rotation.x += delta;
   }
 
-  _applySwordSlash(p) {
-    let armRot;
-    let wristRot;
-
-    if (p < SWORD_STRIKE_FRACTION) {
-      const u = p / SWORD_STRIKE_FRACTION;
-      const eased = u * u;
-      armRot = eased * SWORD_ARM_SWING_MAX;
-      wristRot = SWORD_REST_RAD + eased * SWORD_WRIST_SWING_MAX;
-    } else {
-      const u = (p - SWORD_STRIKE_FRACTION) / (1 - SWORD_STRIKE_FRACTION);
-      const eased = 1 - (1 - u) * (1 - u);
-      armRot = eased * SWORD_ARM_SWING_MAX;
-      wristRot = SWORD_REST_RAD + eased * SWORD_WRIST_SWING_MAX;
-    }
-
-    if (p >= SWORD_STRIKE_FRACTION) {
-      // Recovery. The branch above counts 0 -> 1 here as well, which swung the
-      // arm a second time instead of bringing it back. Mirror it.
-      const back = (p - SWORD_STRIKE_FRACTION) / (1 - SWORD_STRIKE_FRACTION);
-      const k = (1 - back) * (1 - back);
-      armRot = k * SWORD_ARM_SWING_MAX;
-      wristRot = this._swordRestRad + k * SWORD_WRIST_SWING_MAX;
-    } else {
-      wristRot += this._swordRestRad - SWORD_REST_RAD;
-    }
-    this.weaponArm.rotation.x = armRot;
-    this.weaponArm.rotation.z = this._swordSplay;
-    this.weapon.rotation.x = wristRot;
+  _applySwordSwing() {
+    const pose = this._swingPose;
+    if (!pose) return;
+    this.weaponArm.rotation.set(pose.arm, pose.yaw, this._swordSplay);
+    // The wrist makes up what the shoulder pitch does not.
+    this.weapon.rotation.x = pose.pitch - pose.arm;
+    this.weapon.rotation.z = pose.roll;
   }
 
   // Death side for a hound — left flank (rotZ = -π/2) or right
@@ -1375,16 +1410,6 @@ _applyAttackAnim(deltaSeconds) {
       }
     }
     return (n & 1) ? 1 : -1;
-  }
-
-  _computeSwordTwist() {
-    if (!this._isSword || this.attackAnimTimeLeft <= 0) return 0;
-    const p = 1 - this.attackAnimTimeLeft / SWORD_ATTACK_ANIM_DURATION;
-    if (p < SWORD_STRIKE_FRACTION) {
-      return (p / SWORD_STRIKE_FRACTION) * SWORD_TWIST_MAX_RAD;
-    }
-    const u = (p - SWORD_STRIKE_FRACTION) / (1 - SWORD_STRIKE_FRACTION);
-    return (1 - u) * SWORD_TWIST_MAX_RAD;
   }
 
   _applyWeaponThrust(thrustAmount) {
@@ -1422,12 +1447,14 @@ _applyWeaponPitch(s) {
 
     if (this._isSword) {
       this.weapon.rotation.x = this._swordRestRad;
+      this.weapon.rotation.z = 0;
       // The arm is only written during a slash, so without this reset it kept
       // its last swing angle after the first attack. A running slash
       // overrides these values afterwards (_applyAttackAnim).
       if (this.weaponArm) {
-        this.weaponArm.rotation.x = 0;
-        this.weaponArm.rotation.z = this._swordSplay;
+        // Swing yaw first, then the pitch of the shoulder.
+        this.weaponArm.rotation.order = 'YXZ';
+        this.weaponArm.rotation.set(0, 0, this._swordSplay);
       }
       return;
     }

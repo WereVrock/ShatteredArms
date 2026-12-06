@@ -1,10 +1,15 @@
 // ===== src/render/LodConfig.js =====
 // Level-of-detail tier definitions and distance thresholds.
 //
-// Four tiers, ordered by detail level. Tier 1 is fully detailed, tier 4 is
-// an abstracted silhouette. SoldierMeshFactory picks the actual mesh
-// builder by tier; SoldierView decides which tier a soldier should be in
-// based on its distance from the camera and the user's settings.
+// Five tiers, ordered by detail level. Tier 0 is the close-up tier (faceted
+// blocky heads with faces, a bone-by-bone skeleton, a guarded sword), tier 1
+// is the standard detailed model, tier 4 is an abstracted silhouette.
+// SoldierMeshFactory picks the actual mesh builder by tier (a family with no
+// tier-0 builder uses its tier-1 one); SoldierView decides which tier a
+// soldier should be in based on its distance from the camera and the user's
+// settings.
+//
+// Tier 0 is a number, so never test a tier for truthiness (`if (tier)`).
 //
 // Consumed by:
 //   - SoldierView._maybeUpdateLod  (per-frame tier decision)
@@ -15,6 +20,7 @@
 // Pure data + two pure resolvers. No scene, no THREE, no sim import.
 
 export const LodTier = Object.freeze({
+  CLOSEUP:  0,
   DETAILED: 1,
   MEDIUM:   2,
   SIMPLE:   3,
@@ -24,6 +30,7 @@ export const LodTier = Object.freeze({
 // Display names for the settings panel. Keyed by tier number so a
 // <select> can render them in order. Must stay in sync with LodTier.
 export const LOD_TIER_NAMES = Object.freeze({
+  0: 'Close-up',
   1: 'Detailed',
   2: 'Reduced Details',
   3: 'Simplified',
@@ -36,7 +43,11 @@ export const LOD_TIER_NAMES = Object.freeze({
 // a pitch above the field, so a 3D measurement varies with the camera's
 // pitch and the same battlefield would change tier when the player tilted
 // the view. XZ distance tracks "how far away on the ground".
+//
+// LOD_DISTANCE[n] is the far edge of tier n. Tier 0 ends at 14 units: that is
+// roughly the zoomed-in battle camera, where a head is a few pixels wide.
 export const LOD_DISTANCE = Object.freeze({
+  0: 14,
   1: 25,
   2: 55,
   3: 100
@@ -69,7 +80,8 @@ export function tierForDistance(rawDistanceXZ, maxDetail, minDetail, distanceSca
   // 1 is the authored thresholds.
   const distanceXZ = rawDistanceXZ / distanceScale;
   let tier;
-  if (distanceXZ <= LOD_DISTANCE[1]) tier = 1;
+  if (distanceXZ <= LOD_DISTANCE[0]) tier = 0;
+  else if (distanceXZ <= LOD_DISTANCE[1]) tier = 1;
   else if (distanceXZ <= LOD_DISTANCE[2]) tier = 2;
   else if (distanceXZ <= LOD_DISTANCE[3]) tier = 3;
   else tier = 4;
@@ -98,8 +110,12 @@ export function tierForDistanceWithHysteresis(
 
   // Per-tier decision: only the two transitions touching this tier's own
   // band are evaluated; everything else keeps the current tier.
-  if (currentTier === 1) {
-    tier = distanceXZ > LOD_DISTANCE[1] + M ? 2 : 1;
+  if (currentTier === 0) {
+    tier = distanceXZ > LOD_DISTANCE[0] + M ? 1 : 0;
+  } else if (currentTier === 1) {
+    if (distanceXZ < LOD_DISTANCE[0] - M) tier = 0;
+    else if (distanceXZ > LOD_DISTANCE[1] + M) tier = 2;
+    else tier = 1;
   } else if (currentTier === 2) {
     if (distanceXZ < LOD_DISTANCE[1] - M) tier = 1;
     else if (distanceXZ > LOD_DISTANCE[2] + M) tier = 3;

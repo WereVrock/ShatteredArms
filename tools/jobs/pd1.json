@@ -1,0 +1,4 @@
+{ "parallel": 14, "sets": 1, "stallSeconds": 180, "scenarios": ["mixed", "cavalry", "archers"],
+  "opponents": ["best", "holdDefence", "skirmish", "edgeStack"],
+  "variants": [ {"name": "exp"},
+                {"name": "pd", "flags": {"archerFireDiscipline": true, "pursuitDiscipline": true, "focusFireInReach": true}} ] }

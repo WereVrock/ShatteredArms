@@ -9,7 +9,7 @@ import { generateAIRoster, processAISurvivors } from './CampaignBattleBuilder.js
 import { aliveRankAndFile, countAfterOfficerLosses, escapedRankAndFile, officerXpShare } from './OfficerOutcome.js';
 import { CampaignConfig } from './CampaignConfig.js';
 import { UnitTypes } from '../config/UnitTypes.js';
-import { UnitFamilies } from './UnitFamilies.js';
+import { UnitFamilies, armyRaceId } from './UnitFamilies.js';
 import { unitIconSvg } from '../ui/UnitIcon.js';
 import { attachRankBadge } from '../ui/UnitRank.js';
 import { CardPickerView } from '../ui/CardPickerView.js';
@@ -201,6 +201,12 @@ function ensureStyles() {
   document.head.appendChild(el);
 }
 
+// The commander picked at campaign start sets the army the player recruits from.
+const ARMY_RACE_OF_COMMANDER = {
+  goblin_warlord: 'goblin',
+  mercenary_captains: 'mercenaries'
+};
+
 export class CampaignFlow {
   constructor({ menuElement, mainMenu, onStartBattle, unitInfoPanel, onProfileChange, onEnterBattle, exitDialog }) {
     ensureStyles();
@@ -326,9 +332,17 @@ startNewCampaign() {
     CampaignSession.clearPaused();
     const state = CampaignState.newCampaign();
     CampaignState.save(state);
+    this._showFirstPicker(state);
+  }
+
+  // First screen of a new campaign. There is no separate army choice: the
+  // commander decides it (see ARMY_RACE_OF_COMMANDER).
+  _showFirstPicker(state) {
     if (this._eligibleCommanderIds().length > 0) {
       this._showChampionPicker(state);
     } else {
+      state.phase = 'pick-difficulty';
+      CampaignState.save(state);
       this._showDifficultyPicker(state);
     }
   }
@@ -667,6 +681,7 @@ _showChampionPicker(state) {
       def,
       stats,
       onConfirm: () => {
+        state.armyRace = armyRaceId(ARMY_RACE_OF_COMMANDER[championId]);
         if (def.pseudoCommander) {
           this._commitPseudoCommander(state, def);
           return;
@@ -717,6 +732,7 @@ _showChampionPicker(state) {
     CampaignSession.clearPaused();
     CampaignArmy.normalize(state.roster, CampaignArmy.capFor(state.champion));
     switch (state.phase) {
+      case 'pick-army':    this._showFirstPicker(state); break;
       case 'pick-difficulty': this._showDifficultyPicker(state); break;
       case 'pick-initial': this._showInitialPicker(state); break;
       case 'pick-reward':  this._showRewardPicker(state); break;
@@ -821,7 +837,7 @@ _showChampionPicker(state) {
     // Officer losses: a unit without officers is gone for good; otherwise
     // soldiers step into the empty places.
     for (const entry of state.roster) {
-      entry.aliveCount = countAfterOfficerLosses(blueById.get(entry.id), entry.aliveCount);
+      entry.aliveCount = countAfterOfficerLosses(blueById.get(entry.id), entry.aliveCount, entry);
     }
 
     state.roster = CampaignRoster.removeDestroyed(state.roster);
@@ -960,7 +976,7 @@ _showChampionPicker(state) {
     state.phase = 'pick-reward';
     state.lastBattleOutcome = 'won';
     state.rewardOptions = generateRewards(
-      state.roster, state.champion?.def?.passive || null
+      state.roster, state.champion?.def?.passive || null, state.armyRace
     );
     state.recoveredThisReward = false;
     state.upgradedThisReward = false;
@@ -1168,7 +1184,7 @@ _showDifficultyPicker(state) {
     while (offers.length < CampaignConfig.initialOffersPerRound
            && attempts < maxAttempts) {
       attempts++;
-      const offer = UnitFamilies.randomOffer({ skeletonChance });
+      const offer = UnitFamilies.randomOffer({ skeletonChance, armyRace: state.armyRace });
       if (excluded.has(offer.typeId)) continue;
       if (offers.some(o => o.typeId === offer.typeId)) continue;
       offers.push(offer);

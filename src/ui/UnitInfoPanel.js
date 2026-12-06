@@ -54,6 +54,7 @@
 import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
 import { raceOf, raceHasProperty, raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
+import { UncannyApproach } from '../sim/UncannyApproach.js';
 import { OfficerStats } from '../config/OfficerConfig.js';
 import { Officers } from '../sim/Officers.js';
 import { unitHasClass, UnitClass, getRangedRange, isCavalry } from '../config/UnitClasses.js';
@@ -231,6 +232,10 @@ const PROPERTY_INFO = {
   [Property.SELFISH_ROUT]: {
     label: 'Selfish Rout',
     description: 'Each soldier flees on its own. Units without this trait rout and rally together, or not at all.'
+  },
+  [Property.UNCANNY_APPROACH]: {
+    label: 'Uncanny Approach',
+    description: 'Skeleton swordsmen: spear walls work at half strength against them, including the frontal penalty and the second-rank strike.'
   }
 };
 
@@ -1299,7 +1304,7 @@ export class UnitInfoPanel {
     // is the correct reading since 6 of 7 soldiers are hobgoblins.
     const race = raceOf(typeDef);
     const prefix = (race && race.displayName) || 'Human';
-    return `${prefix} ${baseName}`;
+    return baseName.startsWith(`${prefix} `) ? baseName : `${prefix} ${baseName}`;
   }
 
   // Ordered list of Property ids to display. Race properties first (in
@@ -1349,6 +1354,7 @@ export class UnitInfoPanel {
       }
     }
     if (unit.isUndead) list.push(Property.UNDEAD);
+    if (UncannyApproach.appliesTo(typeDef, !!unit.isUndead)) list.push(Property.UNCANNY_APPROACH);
     return list;
   }
 }

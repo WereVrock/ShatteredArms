@@ -181,7 +181,7 @@ export class FrameDiagnostics {
     if (battleRenderer.views) {
       for (const view of battleRenderer.views.values()) {
         const t = view._tier;
-        if (t >= 1 && t <= 4) tierHisto[t]++;
+        if (t >= 0 && t <= 4) tierHisto[t]++;
       }
     }
 
@@ -213,7 +213,7 @@ export class FrameDiagnostics {
       `progs=${info.programs ? info.programs.length : '?'} ` +
       `| mats=${uniqueMats} ` +
       `shadowHz=${shadowHz.toFixed(1)} ` +
-      `tiers=${tierHisto[1]}/${tierHisto[2]}/${tierHisto[3]}/${tierHisto[4]} ` +
+      `tiers=${tierHisto[0]}/${tierHisto[1]}/${tierHisto[2]}/${tierHisto[3]}/${tierHisto[4]} ` +
       `| soldiers=${soldierCount}${census}`
     );
   }

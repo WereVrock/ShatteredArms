@@ -235,3 +235,41 @@ export const DEFAULT_AI_TIER = 'best_possible';
 export function getTierConfig(name) {
   return AITierConfig[name] || AITierConfig[DEFAULT_AI_TIER];
 }
+
+// ===== Experimental tier =====
+// best_possible plus the ideas from docs/ai-improvement-suggestions.md.
+// best_possible is NOT edited: every addition below is an opt-in flag that
+// only this tier sets, so the two can be A/B tested in the headless
+// "AI arena" scenarios and the experiment can be dropped without a trace.
+//
+//   enabledPlans                 -> combined_arms + hammer_and_anvil switched on.
+//   normalizeSelectScores        -> WeightedSelect: temperature and quality
+//                                   band scale with the score magnitude
+//                                   (doc 2.3), so near-zero bests do not
+//                                   collapse the band.
+//   useConcentrationAggressiveness -> TeamAI._assignWeakPointBias reads
+//                                   concentrationAggressiveness (doc 2.4):
+//                                   more units and longer detours go to the
+//                                   enemy's weak point.
+//   flankThreatReflex            -> TeamAI: a ThreatMap reads enemy cavalry
+//                                   velocity; a unit about to be hit within
+//                                   flankThreatHorizonSeconds wakes the
+//                                   nearest reserve (doc 4). Works on any stance.
+//
+// Base reset (docs/ai-experimental-design.md section 1): every earlier
+// experiment above was measured while headless scenarios built the north-facing
+// side with its rows reversed (FormationFactory.createGridUnit), so none of
+// those numbers can be trusted. They stay available but OFF; this tier is now a
+// copy of best_possible plus the new flags of the design doc, one by one.
+AITierConfig.experimental = {
+  ...AITierConfig.best_possible,
+  // old experiments, kept switchable (off):
+  //   enabledPlans: ['combined_arms', 'hammer_and_anvil'],
+  normalizeSelectScores: false,
+  useConcentrationAggressiveness: false,
+  flankThreatReflex: false,
+  flankThreatHorizonSeconds: 4,
+  flankThreatHitRadius: 7,
+  // L3 light: a 3rd+ own unit on the same enemy is penalised in LineAssault._pickNearest (spreads the line).
+  frontageSpread: true
+};

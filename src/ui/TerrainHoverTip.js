@@ -79,7 +79,10 @@ export function describeTerrainAt(terrain, x, z, near = []) {
     }
     if (terrain.isHot(x, z)) lines.push('Scorching heat: troops tire faster.');
   }
-  return { title: dune ? 'Sand dune' : NAMES[type] || def.name, lines };
+  // Lava is water cells underneath (see TerrainLavaPass).
+  const lava = def.blocked && cell >= 0 && terrain.lavaMask && terrain.lavaMask[cell] === 1;
+  const title = lava ? 'Lava' : dune ? 'Sand dune' : NAMES[type] || def.name;
+  return { title, lines };
 }
 
 export class TerrainHoverTip {

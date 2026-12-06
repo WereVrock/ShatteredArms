@@ -80,7 +80,36 @@ export const ChargobPack = {
       b.herdIndex = i;
       unit.companions.push(b);
     }
+    ChargobPack.attachCatchers(unit, cfg);
     ChargobPack.snap(unit);
+  },
+
+  // Experimental chargob: one catcher hound per `handlersPer` handlers
+  // (rounded up). Hound k is owned by handler k * handlersPer.
+  attachCatchers(unit, cfg) {
+    unit.catchers = [];
+    const cc = cfg.catchers;
+    const houndDef = cc && UnitTypes[cc.typeId];
+    if (!houndDef) return;
+    const handlers = unit.soldiers.filter(s => !s.officer);
+    const n = Math.ceil(handlers.length / cc.handlersPer);
+    for (let k = 0; k < n; k++) {
+      const owner = handlers[Math.min(handlers.length - 1, k * cc.handlersPer)];
+      const hound = new Soldier({
+        unitId: unit.id,
+        teamId: unit.teamId,
+        unitTypeDef: houndDef,
+        x: owner.pos.x,
+        z: owner.pos.z,
+        facing: unit.formationFacing,
+        isUndead: false
+      });
+      hound.houndOwnerId = owner.id;
+      hound.houndIndex = 0;
+      hound.houndMode = 'leashed';
+      hound.catchId = null;
+      unit.catchers.push(hound);
+    }
   },
 
   // Frame of the herd at `facing`. Returns a shared scratch object: read it

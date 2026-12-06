@@ -12,6 +12,7 @@
 // chosen enemy unit, per the existing focus-target branch in
 // TargetingSystem.update(). Re-picking a team-wide focus target this way
 // concentrates fire without adding a second competing targeting system.
+import { isCrewUnit } from './SpecialUnitTactics.js';
 import { AIConfig } from '../config/AIConfig.js';
 import { getRangedRange } from '../config/UnitClasses.js';
 import { WeightedSelect } from './WeightedSelect.js';
@@ -26,6 +27,34 @@ export class FocusFireCoordinator {
   // matching pre-C3 output) when omitted, so existing callers are unaffected.
   static assign(archerUnits, enemyUnits, objectiveUnit, postureProfile, tierCfg, terrain) {
     if (archerUnits.length === 0 || enemyUnits.length === 0) return;
+
+    // Crew crossbows reach more than twice as far as bows: they pick their
+    // own target, or bows would be told to shoot at something out of reach.
+    const crews = archerUnits.filter(isCrewUnit);
+    if (crews.length > 0 && crews.length < archerUnits.length) {
+      this.assign(crews, enemyUnits, objectiveUnit, postureProfile, tierCfg, terrain);
+      this.assign(archerUnits.filter(u => !isCrewUnit(u)), enemyUnits, objectiveUnit, postureProfile, tierCfg, terrain);
+      return;
+    }
+
+    // Experimental (tierCfg.focusFireInReach): reach is judged soldier to
+    // soldier. Only enemy units that at least half as many of our archers can
+    // reach as the best-reached unit are candidates; with nothing in reach the
+    // focus is cleared, so each archer shoots whatever it can hit. Without
+    // this, a focus unit just out of reach (centre-to-centre test, or the
+    // "nothing reachable, take anything" fallback) kept whole archer units
+    // silent in 'marching' while other enemies stood in range.
+    if (tierCfg?.focusFireInReach) {
+      const counts = this._inReachCounts(archerUnits, enemyUnits);
+      let max = 0;
+      for (const n of counts.values()) if (n > max) max = n;
+      if (max === 0) {
+        for (const a of archerUnits) if (!a.isDefeated()) a.aiFocusTargetUnitId = null;
+        return;
+      }
+      enemyUnits = enemyUnits.filter(e => (counts.get(e.id) || 0) >= max * 0.5);
+      if (objectiveUnit && !enemyUnits.includes(objectiveUnit)) objectiveUnit = null;
+    }
 
     let target = null;
     if (objectiveUnit && !objectiveUnit.isDefeated()) {
@@ -71,10 +100,56 @@ export class FocusFireCoordinator {
       // the movement side effect, so TargetingSystem still concentrates
       // every archer's fire on the same chosen unit while the archer's
       // position stays under SkirmisherBehavior's sole control.
+      // Experimental (focusFireInReach): an archer unit that cannot reach
+      // the team's focus with at least half its men shoots what it can hit
+      // instead of marching toward the focus under fire.
+      if (tierCfg?.focusFireInReach && this._reachFraction(archerUnit, target) < 0.5) {
+        archerUnit.aiFocusTargetUnitId = null;
+        continue;
+      }
       if (archerUnit.aiFocusTargetUnitId !== target.id) {
         archerUnit.aiFocusTargetUnitId = target.id;
       }
     }
+  }
+
+  // Fraction of this archer unit's living soldiers with a living soldier of
+  // `target` inside their range.
+  static _reachFraction(archerUnit, target) {
+    const archers = archerUnit.getAliveSoldiers();
+    if (archers.length === 0) return 0;
+    const r = getRangedRange(unitTypeOf(archerUnit));
+    const rSq = r * r;
+    const foes = target.getAliveSoldiers();
+    let n = 0;
+    for (const s of archers) {
+      for (const e of foes) {
+        const dx = e.pos.x - s.pos.x, dz = e.pos.z - s.pos.z;
+        if (dx * dx + dz * dz <= rSq) { n++; break; }
+      }
+    }
+    return n / archers.length;
+  }
+
+  // enemy unit id -> number of our archer soldiers with at least one living
+  // soldier of that unit inside their range.
+  static _inReachCounts(archerUnits, enemyUnits) {
+    const counts = new Map();
+    const foes = enemyUnits.filter(e => !e.isDefeated()).map(e => [e.id, e.getAliveSoldiers()]);
+    for (const a of archerUnits) {
+      if (a.isDefeated()) continue;
+      const r = getRangedRange(unitTypeOf(a));
+      const rSq = r * r;
+      for (const s of a.getAliveSoldiers()) {
+        for (const [id, soldiers] of foes) {
+          for (const e of soldiers) {
+            const dx = e.pos.x - s.pos.x, dz = e.pos.z - s.pos.z;
+            if (dx * dx + dz * dz <= rSq) { counts.set(id, (counts.get(id) || 0) + 1); break; }
+          }
+        }
+      }
+    }
+    return counts;
   }
 
   static _pickFocusTarget(archerUnits, enemyUnits, postureProfile, tierCfg, terrain) {

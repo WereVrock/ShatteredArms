@@ -156,6 +156,7 @@ export function draw(ctx, canvas, cam, world, drag) {
   });
 
   for (const b of unit.companions) beast(ctx, cam, b);
+  for (const h of unit.catchers) soldier(ctx, cam, h, h.catchId !== null ? '#ffe14a' : '#c9b037', 0.3);
   const m = world.metrics();
   for (const s of unit.soldiers) {
     // Red rim: ahead of the foremost beast.

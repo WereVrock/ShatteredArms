@@ -15,7 +15,7 @@
 // {
 //   phase, battleIndex, difficulty, gold, roster, aiRoster,
 //   rewardOptions, recoveredThisReward, upgradedThisReward, lastBattleOutcome,
-//   initialPickState, champion, mercenaryCaptain,
+//   initialPickState, champion, mercenaryCaptain, armyRace,
 //   campaignScore: number,          // running total
 //   battleScores: [{ battleIndex, score, won }],
 //   battleAiStartPower: number|null // set at battle begin for scoring
@@ -132,7 +132,8 @@ export const CampaignState = {
 
   newCampaign() {
     return {
-      phase: 'pick-difficulty',
+      phase: 'pick-army',
+      armyRace: 'free',
       battleIndex: 0,
       difficulty: null,
       gold: CampaignConfig.startingGold,

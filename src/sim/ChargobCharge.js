@@ -1,5 +1,6 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { Property } from '../config/Properties.js';
+import { rand } from './Rng.js';
 
 // Charge mechanics of one chargob beast (see ChargobPack for the pack).
 //
@@ -105,7 +106,7 @@ export const ChargobCharge = {
     let dx = Math.sin(beast.facing);
     let dz = Math.cos(beast.facing);
     if (mode === 'wild') {
-      const a = Math.random() * Math.PI * 2;
+      const a = rand() * Math.PI * 2;
       dx = Math.sin(a);
       dz = Math.cos(a);
     } else if (mode !== 'panic') {
@@ -151,8 +152,8 @@ export const ChargobCharge = {
   deflect(beast) {
     const c = CombatConfig.chargob;
     const a = Math.atan2(beast.chargeDirX, beast.chargeDirZ);
-    const turn = (c.deflectMinDeg + Math.random() * (c.deflectMaxDeg - c.deflectMinDeg))
-      * DEG * (Math.random() < 0.5 ? -1 : 1);
+    const turn = (c.deflectMinDeg + rand() * (c.deflectMaxDeg - c.deflectMinDeg))
+      * DEG * (rand() < 0.5 ? -1 : 1);
     const na = a + turn;
     beast.chargeDirX = Math.sin(na);
     beast.chargeDirZ = Math.cos(na);

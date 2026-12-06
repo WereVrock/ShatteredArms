@@ -141,5 +141,7 @@ export const Property = {
   // adjacent-unit-wipe shock).
   WORTHLESS: 'worthless',
   FAST_TIRING: 'fastTiring',
-  SELFISH_ROUT: 'selfishRout'
+  SELFISH_ROUT: 'selfishRout',
+  // Per unit like UNDEAD: skeleton swordsmen (sim/UncannyApproach.js).
+  UNCANNY_APPROACH: 'uncannyApproach'
 };

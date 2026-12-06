@@ -41,7 +41,8 @@ function rollDistinctOffers(state) {
   while (offers.length < CampaignConfig.initialOffersPerRound && attempts < 500) {
     attempts++;
     const offer = UnitFamilies.randomOffer({
-      skeletonChance: CampaignConfig.skeletonOfferChance
+      skeletonChance: CampaignConfig.skeletonOfferChance,
+      armyRace: state.armyRace
     });
     if (excluded.has(offer.typeId)) continue;
     if (offers.some(o => o.typeId === offer.typeId)) continue;

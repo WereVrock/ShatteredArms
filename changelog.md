@@ -9,6 +9,14 @@
 -Music
 -Goblin units and short spearmen
 -Units can now be ordered to leave
+-Phone support and touch controls
+-New goblin, hobgoblin and elite goblin units
+-Army race selection (Free / Goblins / Mercenaries)
+-Merge and split removed, units are upgraded to x2 / x3 instead
+-Lieutenants and captains
+-Warlord skill rebalance
+-Model detail tier 0 (Close-up): squarish faceted heads (human-proportioned humans, slender goblins, hobgoblins), faceted horse heads with bridles, a more detailed skeleton (plain square bone legs, ribcage sash) and skeleton horse, an improved sword (Settings, Model Detail)
+-Bug fixes
 
 # Perseus Edition: 0.5.4
 -Added global highscores

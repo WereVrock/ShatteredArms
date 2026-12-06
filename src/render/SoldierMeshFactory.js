@@ -8,9 +8,15 @@
 // geometry itself - it is a pure index.
 //
 // LOD ROUTING
-// Every builder call is routed to one of FOUR tiers, chosen by a
+// Every builder call is routed to one of FIVE tiers, chosen by a
 // module-local `_currentTier` that callers set with setTier() before
-// composing a model:
+// composing a model (tier 0 is falsy: never test a tier for truthiness):
+//   0 Close-up - squarish faceted human / goblin / hobgoblin heads
+//                (mesh/BlockyHead.js), mesh/SkeletonBodyT0.js (bone legs too),
+//                mesh/SwordBuilderT0.js, horse head + bridle
+//                (mesh/HorseHeadT0.js), skeleton horse skull and legs
+//                (SkeletonHorseBuilder). Families without a tier-0 builder
+//                fall back to tier 1.
 //   1 Detailed - the original *Builder.js files.
 //   2 Medium   - mesh/MediumModels.js (humans: mesh/MediumHumanBody.js).
 //   3 Simple   - mesh/SimpleModels.js (humans: mesh/LowHumanBodies.js).
@@ -47,6 +53,8 @@ import { createMegabow } from './mesh/MegabowBuilder.js';
 import { createMegabowHarness } from './mesh/MegabowHarnessBuilder.js';
 import { createLance } from './mesh/LanceBuilder.js';
 import { createSword, createCrudeSword } from './mesh/SwordBuilder.js';
+import { createSwordT0 } from './mesh/SwordBuilderT0.js';
+import { createSkeletonBodyT0 } from './mesh/SkeletonBodyT0.js';
 import { createClub } from './mesh/ClubBuilder.js';
 import { createHorseBase } from './mesh/HorseBuilder.js';
 import { createSkeletonHorseBase } from './mesh/SkeletonHorseBuilder.js';
@@ -146,9 +154,10 @@ function seedArg() {
 // Routes one builder call to the tier-appropriate implementation, read at
 // INVOCATION time so a single SoldierMeshFactory entry can serve every tier
 // across a session.
-function pick(t1, t2, t3, t4) {
+function pick(t1, t2, t3, t4, t0 = t1) {
   return (...args) => {
     switch (_currentTier) {
+      case 0: return t0(...args);
       case 2: return t2(...args);
       case 3: return t3(...args);
       case 4: return t4(...args);
@@ -157,9 +166,13 @@ function pick(t1, t2, t3, t4) {
   };
 }
 
-const _pickBlob = pick(createBlobBody, createMediumHumanBody, createSimpleHumanBody, createUltraHumanBody);
-const _pickGoblin = pick(createGoblinBody, createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody);
-const _pickElite = pick(createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody);
+const _pickBlob = pick(createBlobBody, createMediumHumanBody, createSimpleHumanBody, createUltraHumanBody,
+  (color, helmetType, seed) => createBlobBody(color, helmetType, seed, true));
+const _pickGoblin = pick(createGoblinBody, createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody,
+  (color, seed) => createGoblinBody(color, seed, true));
+const _pickHobgoblin = pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody,
+  (color, seed) => createHobgoblinBody(color, seed, true));
+const _pickElite =pick(createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody);
 
 export const SoldierMeshFactory = {
   // Set the LOD tier used by subsequent builder calls. Also clears the look
@@ -177,8 +190,9 @@ export const SoldierMeshFactory = {
   // Goblin slave: unique silhouette (collar, loincloth-only) with no
   // simplified variants. Falls through to detailed at every tier.
   createGoblinSlaveBody: pick(createGoblinSlaveBody, createGoblinSlaveBody, createGoblinSlaveBody, createGoblinSlaveBody),
-  createSkeletonBody: pick(createSkeletonBody, createMediumSkeletonBody, createSimpleSkeletonBody, createUltraSimpleSkeletonBody),
-  createHobgoblinBody: pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody),
+  createSkeletonBody: pick(createSkeletonBody, createMediumSkeletonBody, createSimpleSkeletonBody, createUltraSimpleSkeletonBody, createSkeletonBodyT0),
+  // The seed picks the individual's skin, steel, cloth shade and helmet fitting.
+  createHobgoblinBody: (color) => _pickHobgoblin(color, seedArg()),
   // The Goblin Warlord is a unique character; the detailed-tier armored body
   // is the only representation.
   createGoblinWarlordBody: pick(createGoblinWarlordBody, createGoblinWarlordBody, createGoblinWarlordBody, createGoblinWarlordBody),
@@ -200,16 +214,18 @@ export const SoldierMeshFactory = {
   // Carrier's vest / rods / head hinge for the megabow. Single tier.
   createMegabowHarness: pick(createMegabowHarness, createMegabowHarness, createMegabowHarness, createMegabowHarness),
   createLance: pick(createLance, createMediumLance, createSimpleLance, createUltraSimpleLance),
-  createSword: pick(createSword, createMediumSword, createSimpleSword, createUltraSimpleSword),
+  createSword: pick(createSword, createMediumSword, createSimpleSword, createUltraSimpleSword, createSwordT0),
   // Club: single-tier weapon, one merged mesh, already minimal.
   createClub: pick(createClub, createClub, createClub, createClub),
   createCrudeSword: pick(createCrudeSword, createMediumCrudeSword, createSimpleCrudeSword, createUltraSimpleCrudeSword),
   // The seed picks the individual's coat, markings and mane (see HorseBuilder).
   createHorseBase: (() => {
-    const pickHorse = pick(createHorseBase, createMediumHorseBase, createSimpleHorseBase, createUltraSimpleHorseBase);
+    const pickHorse = pick(createHorseBase, createMediumHorseBase, createSimpleHorseBase, createUltraSimpleHorseBase,
+      (seed) => createHorseBase(seed, true));
     return () => pickHorse(seedArg());
   })(),
-  createSkeletonHorseBase: pick(createSkeletonHorseBase, createMediumSkeletonHorseBase, createSimpleSkeletonHorseBase, createUltraSimpleSkeletonHorseBase),
+  createSkeletonHorseBase: pick(createSkeletonHorseBase, createMediumSkeletonHorseBase, createSimpleSkeletonHorseBase, createUltraSimpleSkeletonHorseBase,
+    () => createSkeletonHorseBase(true)),
   // Temporary placeholder. Only the detailed-tier builder exists.
   // The seed picks the individual's skin and features (see BeastMountBuilder).
   createBeastMount: (() => {

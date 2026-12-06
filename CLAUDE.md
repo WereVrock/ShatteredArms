@@ -17,6 +17,11 @@ No unit test framework. Use `headless.html` in a browser: it runs the scenarios
 in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
 `unit()` from `helpers.js`). Numbering is automatic; don't prefix names.
 `terrain-test.html` is for terrain generation.
+Node is not installed and not needed (no build, no package.json). Don't mention it
+or try to run `node`; check code in the browser instead.
+Browser tools: the user's own server runs on port 8014. Navigate the Browser tool straight to
+`http://localhost:8014/`. Don't use `preview_start` ("static" in `.claude/launch.json`): it picks another
+port (8015/8017) and its python server never becomes ready, so navigation there is refused.
 
 ## Layout (`src/`)
 
@@ -60,8 +65,14 @@ in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
 - Terrain colours are sRGB: use `setRGB(..., THREE.SRGBColorSpace)` (bare floats are linear and wash out).
   Per-biome rock, water (sky/clarity), ground overrides and `embers` live in `config/BiomeVisuals.js`.
 - Facing is `atan2(dx, dz)`: 0 is +Z, PI/2 is +X.
+- Human looks are seeded in `render/mesh/HumanLook.js` (append rolls only). The scarf / gorget reaches radius
+  ~0.154 under the chin, so beards must drape further out or they vanish into it.
+- A soldier or hound whose walk target lies across blocked ground takes its own path (`sim/WaterDetour.js`);
+  the idle settle-tolerance ramp is capped for leashed hounds. Headless runs get terrain via `sim.setTerrain`.
+- The map road bends round water first (`sim/TerrainRoadRoute.js`); it bridges only where no dry way exists.
 - Lava (volcanic maps, `sim/TerrainLavaPass.js`) is water cell types flagged in `terrain.lavaMask`; the cone is
-  the blocked `VOLCANO` type. The road breaks off at `terrain.roadGaps` (oasis, volcano).
+  the blocked `VOLCANO` type. The road breaks off at `terrain.roadGaps` (oasis, volcano). Lava is opaque, so
+  `liftShore` keeps the dry shore above it (the water carve would otherwise leave soldiers standing in it).
 - All water (shallow too) and rock ridges are impassable; crossings, ridges and
   harbors come from `sim/Terrain*Pass.js`. AI gets across via `ai/CrossingAdvance.js`
   (turns an advance into an attack order, so line slots never strand units).
@@ -73,6 +84,8 @@ in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
 - Mounted views carry yaw on `view.group` (order YXZ) so deaths roll about the beast's spine: flank falls are
   `SIDE_FALL` in `render/ChargobDeathMotion.js`, gallop is `render/MountGait.js`; fleeing horses and planted
   weapons are visual only (`render/DeathEffects.js`).
+- Every live WebGL canvas calls `render/ContextRecovery.watchContextLoss` (screen off / GPU reset); anything
+  snapshotted from a canvas must be retaken on restore. Test with the `WEBGL_lose_context` extension.
 - Static preview caches ES modules: refetch edited files with `cache: 'reload'`
   before trusting a reload.
 - Phone support must not change PC: gate JS with `input/TouchDevice.js`, scope CSS to
@@ -90,6 +103,18 @@ in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
   follows skills (`CampaignRoster.syncChampionRetinue`). Removed skill ids refund their point on load.
 - Version lives in `config/Version.js`. Bump `balanceVersion` when stats,
   prices, difficulty or scoring change enough to make old scores incomparable.
+- Narrow places: `UnitMarch.waitingForCutOff` holds a march for cut-off men; herds file through (`sim/ChargobFile.js`).
+- AI for hounds, herds, crew crossbows, short spears: `ai/SpecialUnitTactics.js`, `ai/ChargobDirector.js`.
+- `UnitPower` counts weapon matchups; undead swords halve spearwalls (`sim/UncannyApproach.js`).
+- Sword swing poses: `render/SwordSwing.js`. Morale neighbours use `SpatialGrid.buildTallies` team sums.
+- Army race selection (Free/Goblins/Mercenaries): `ARMY_RACES` in `campaign/UnitFamilies.js`; hobgoblin types too.
+  Hobgoblin `displayName` includes the race (goblins' does not).
+- Officers stand mid back row (first soldier indices; `FormationGrid` row 0 is the back) and carry a sword whatever the
+  unit has (`render/mesh/OfficerInsignia.js`: own helm, plate and pauldrons; gold fan crest + cloak = captain,
+  silver ridge + sash = lieutenant). Hobgoblin individual looks: `render/mesh/HobgoblinLook.js`; each wears one
+  family crest (`HobgoblinCrest.js`: design, colour, place). Cuirass is full wrap (no open back).
+- Campaign army race comes from the commander picked (`ARMY_RACE_OF_COMMANDER` in `CampaignFlow.js`); no army picker.
+- `experimental` AI tier (`AITierConfig.experimental`, spread of best_possible) holds opt-in AI ideas from `docs/ai-improvement-suggestions.md`; best_possible stays untouched. A/B it with the `aiArenaExperimental` scenario (`scenario.aiTierByTeamId`).
 
 ## Design notes
 
@@ -103,3 +128,5 @@ When you learn something non-obvious that would save searching next time (a
 trap, a rule, where a feature starts), add one line here. Fix lines that turn
 out wrong. No file listings, import lists or change history. Keep it under
 about 100 lines.
+- `createGridUnit` origin is the BACK row for any facing (fixed 2026-12-06; red facing north used to be reversed). Arena tooling: `headless/arenaConsole.js` (+ `PlayerBots.js`, `ArenaMetrics.js`); results in `docs/ai-arena-results.md`.
+- Model detail tier 0 (Close-up, above tier 1) is falsy in JS: never test a tier for truthiness. Its squarish faceted heads are `render/mesh/BlockyHead.js` (human, goblin, hobgoblin; keep corners inside the helmet's FACETED radius, not its nominal one, or they poke through), skeleton `SkeletonBodyT0.js` (plain square bone legs, no knee/foot, keep the `LegBuilder` thigh/shin contract); human brows only bare-headed or hooded, beards narrowed to the slimmer face, sword `SwordBuilderT0.js`, horse head + bridle `HorseHeadT0.js`, skeleton horse `createSkeletonHorseBase(true)`; wired by the `t0` arg of `pick()` in `SoldierMeshFactory`. Look at all tiers in `models-test.html` (`?tiers=1,0&rows=blob,skeleton,goblin,hobgoblin,blob:horse,skeleton:horse`).

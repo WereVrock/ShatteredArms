@@ -43,6 +43,14 @@ function isUnpaced(unit, s) {
 const paceBuf = [];
 const speedBuf = [];
 
+// Cohesion at bridges and gaps: followers walking their own way round to a slot
+// (soldier.waterDetour) and still this far from it are cut off. While more than
+// this share of the block is cut off the anchor waits for them, but never longer
+// than the tick cap, so one hopeless straggler group cannot freeze a unit.
+const CUT_OFF_SLOT_DIST = 3;
+const CUT_OFF_SHARE = 0.08;
+const CUT_OFF_MAX_WAIT_TICKS = 225;
+
 // Waypoint reach radius for the marching anchor.
 const PATH_WAYPOINT_REACH = 1.5;
 // Repath when the goal has moved this far (attack orders chase a moving centre).
@@ -341,6 +349,29 @@ static avgFollowerSlotDist(unit, aliveSoldiers) {
     const current = UnitMarch.avgFollowerSlotDist(unit, aliveSoldiers);
     if (current === null) return false;
     return current > unit._followerSlotDist + 0.005;
+  }
+
+  // True while too much of the block is cut off from its slots (see above).
+  // Also keeps unit.cutOff for FormationSqueeze. Call once per marching tick.
+  static waitingForCutOff(unit, aliveSoldiers) {
+    let cut = 0;
+    let total = 0;
+    for (const s of aliveSoldiers) {
+      if (unit._marchReleased.has(s.id) || isUnpaced(unit, s)) continue;
+      if (s.state !== 'idle' && s.state !== 'marching') continue;
+      total++;
+      if (!s.waterDetour) continue;
+      const dx = s.formationSlot.x - s.pos.x;
+      const dz = s.formationSlot.z - s.pos.z;
+      if (dx * dx + dz * dz > CUT_OFF_SLOT_DIST * CUT_OFF_SLOT_DIST) cut++;
+    }
+    unit.cutOff = cut > Math.max(1, total * CUT_OFF_SHARE);
+    if (!unit.cutOff) {
+      unit._cutOffTicks = 0;
+      return false;
+    }
+    unit._cutOffTicks = (unit._cutOffTicks || 0) + 1;
+    return unit._cutOffTicks <= CUT_OFF_MAX_WAIT_TICKS;
   }
 
   // A soldier releases from block-following once the LIVE anchor-to-target

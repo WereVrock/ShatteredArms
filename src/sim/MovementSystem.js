@@ -8,6 +8,7 @@ import { RouterSteering } from './RouterSteering.js';
 import { Gait } from './Gait.js';
 import { RunSystem } from './RunSystem.js';
 import { SlotSteering } from './SlotSteering.js';
+import { WaterDetour } from './WaterDetour.js';
 import { CrewFireControl } from './CrewFireControl.js';
 
 // Moves soldiers each tick based on their state, and tracks each soldier's
@@ -32,6 +33,7 @@ const FLEE_LOOKAHEAD = 8;
 // Soldiers of a unit ordered to leave the battle (see BattleWithdrawal)
 // walk off faster than a rout.
 const WITHDRAW_SPEED_MULT = 1.6;
+const HOUND_MAX_SETTLE_BONUS = 0.6;
 
 export class MovementSystem {
   constructor(spatialGrid) {
@@ -53,6 +55,8 @@ export class MovementSystem {
     this._routerSteering = new RouterSteering();
     // Per-soldier detours around trees, rocks, walls and water while walking to a slot.
     this._slotSteering = new SlotSteering();
+    // Longer paths round water / lava for soldiers cut off from their target.
+    this._waterDetour = new WaterDetour();
     // Decides which units / soldiers run this tick (see RunSystem).
     this._runSystem = new RunSystem();
     // Dev-only TickProfiler, set by BattleSimulation while ?diag is on.
@@ -201,9 +205,6 @@ export class MovementSystem {
       } else if (soldier.herdWalkSet === true) {
         // A chargob handler working a beast (see ChargobHandlers.walkTo).
         targetPos = soldier.herdWalk;
-      } else if (soldier.herdWalkSet === true) {
-        // A chargob handler working a beast (see ChargobHandlers.walkTo).
-        targetPos = soldier.herdWalk;
       } else if (soldier.state === 'impetuous' && soldier.targetId) {
         const target = byId.get(soldier.targetId);
         if (target && target.isAlive()) targetPos = target.pos;
@@ -231,6 +232,17 @@ export class MovementSystem {
 
       soldier.pushedSinceLastMovement = false;
 
+      // Target across water or lava: walk a personal path round it. Routers,
+      // chargers and the chargob herd steer themselves.
+      let wayRound = null;
+      if (this.terrain !== null &&
+          (this.terrain.hasBlockedCells || this.terrain.obstacles.length > 0) &&
+          soldier.state !== 'routing' && soldier.state !== 'shattered' &&
+          soldier.chargeActive !== true && soldier.herdWalkSet !== true &&
+          soldier.unitTypeDef.chargobBeast !== true) {
+        wayRound = this._waterDetour.steer(soldier, targetPos, this.terrain, this._tick);
+      }
+
       // Walk decision. Non-slot targets (an enemy to chase, a flee
       // point) walk all the way in with a tiny tolerance — the settle
       // ramp only applies when the destination IS the formation slot.
@@ -249,14 +261,16 @@ export class MovementSystem {
         // order clears, the ramp grows per tick until every soldier has
         // stopped — the growth is what removes the residual fidget of
         // a soldier nudged off its attempt target and walking back.
-        const bonus = unit ? (unit._settleToleranceBonus || 0) : 0;
+        let bonus = unit ? (unit._settleToleranceBonus || 0) : 0;
+        // A hound stays on its leash however far the unit's ramp has grown.
+        if (soldier.houndMode === 'leashed') bonus = Math.min(bonus, HOUND_MAX_SETTLE_BONUS);
         const effectiveTolerance = soldier.slotArrivalTolerance + bonus;
 
         // In tolerance → stop. Combined with the ramp, this is what
         // terminates the collision / walk-back loop — the band grows
         // until the whole formation has stopped, at which point the
-        // ramp freezes and the formation holds.
-        if (distToSlot <= effectiveTolerance) {
+        // ramp freezes and the formation holds. Never across water.
+        if (wayRound === null && distToSlot <= effectiveTolerance) {
           soldier.currentSpeed = 0;
           soldier.movedThisTick = false;
           continue;
@@ -283,7 +297,10 @@ export class MovementSystem {
       }
       let walkTarget = targetPos;
       let walkTolerance = tolerance;
-      if (isSlotTarget && this.terrain !== null &&
+      if (wayRound !== null) {
+        walkTarget = wayRound;
+        walkTolerance = 0.01;
+      } else if (isSlotTarget && this.terrain !== null &&
           (this.terrain.obstacles.length > 0 || this.terrain.hasBlockedCells)) {
         const _tD = prof ? performance.now() : 0;
         const detour = this._slotSteering.steer(soldier, targetPos, this.terrain, this._tick);

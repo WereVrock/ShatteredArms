@@ -1,6 +1,7 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobHerdConfig } from '../config/ChargobHerdConfig.js';
 import { unitHasClass, UnitClass, getRangedRange } from '../config/UnitClasses.js';
+import { rand } from './Rng.js';
 
 // Assigns nearest-enemy targets. Soldiers in their post-order disengage grace
 // period are skipped entirely (can't be re-engaged) so a player order to pull
@@ -348,7 +349,7 @@ export class TargetingSystem {
     if (soldier.unitTypeDef.chargobBeast === true) return false;
     const disciplineKey = soldier.unitTypeDef.discipline || 'normal';
     const cfg = CombatConfig.discipline[disciplineKey] || CombatConfig.discipline.normal;
-    return Math.random() < cfg.impetuousChance;
+    return rand() < cfg.impetuousChance;
   }
 
   // Map<unitId, Array<{x, z, targetId}>>: one entry per engaged ally that has

@@ -36,6 +36,7 @@ export class ChargobSystem {
     this._tick = 0;
     this._line = [];
     this._pool = [];
+    this.terrain = null;
   }
 
   update(units, unitsById, soldiersById, combat) {
@@ -159,7 +160,8 @@ export class ChargobSystem {
     }
 
     ChargobPoke.update(unit, line, byId, combat);
-    ChargobHerd.update(unit, line, unitsById, byId, this.spatialGrid, combat, this._units);
+    ChargobHerd.update(unit, line, unitsById, byId, this.spatialGrid, combat, this._units,
+      this.terrain, this._tick);
     unit.chargobHold = !!unit._herd && handlers > 0;
   }
 

@@ -30,6 +30,7 @@
 //      ChargeReadiness-style facing math at the unit level) so cavalry
 //      commitments and the team objective agree with each other instead
 //      of fighting for different targets.
+import { SpecialUnitTactics } from './SpecialUnitTactics.js';
 import { AIConfig } from '../config/AIConfig.js';
 import { EnemyLineAnalysis } from './EnemyLineAnalysis.js';
 import { AIDebugLog } from './AIDebugLog.js';
@@ -126,7 +127,7 @@ static _scoreCandidate(enemyUnit, teamUnits, terrain) {
       terrainMult = 1 + Math.max(-cap, Math.min(cap, adj));
     }
 
-    return strength * terrainMult + engagementPenalty;
+    return strength * terrainMult * SpecialUnitTactics.objectiveMult(enemyUnit) + engagementPenalty;
   }
 
   static _targetsUnit(soldier, unit) {

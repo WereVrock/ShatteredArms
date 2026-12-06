@@ -5,6 +5,7 @@ import { isCavalry } from '../config/UnitClasses.js';
 import { raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
 import { ShieldBlockCalculator } from './ShieldBlockCalculator.js';
+import { UncannyApproach } from './UncannyApproach.js';
 import { SpearWall } from './SpearWall.js';
 import { SpearBrace } from './SpearBrace.js';
 import { SecondRankSupport } from './SecondRankSupport.js';
@@ -12,6 +13,7 @@ import { SpearWallConfig } from '../config/SpearWallConfig.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { ChargobCharge } from './ChargobCharge.js';
 import { TerrainConfig } from '../config/TerrainConfig.js';
+import { rand } from './Rng.js';
 
 // Fraction of a blood guard's combat XP that is additionally credited to
 // the champion they guard. See CombatResolutionSystem._accrueChampionXp.
@@ -313,7 +315,8 @@ _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
     // front then earns the anti-sword penalty; attacking a soldier whose
     // local wall is broken (or who is isolated) is ordinary combat.
     const wallStrength =
-      (frontalVsSpearman && SpearWall.isWallLocal(defender, unitsById)) ? 1 : 0;
+      (frontalVsSpearman && SpearWall.isWallLocal(defender, unitsById))
+        ? UncannyApproach.wallEffectAgainst(attacker) : 0;
 
     // A short spearman attacking the front of a functioning local wall
     // swings slower (CombatConfig.shortSpear.frontalWallAttackSpeedMult).
@@ -403,7 +406,7 @@ const baseSpeedMult = frontalVsSpearman
       if (!attacker.isAlive()) return;
     }
 
-    const hitRoll = Math.random();
+    const hitRoll = rand();
 
     // --- To-hit chance ---------------------------------------------------
     // Base × matchup toHitMod × champion toHitMult (Killer Instinct) ×
@@ -469,7 +472,7 @@ const baseSpeedMult = frontalVsSpearman
       blockChance *= (1 - chargeCfg.blockChancePenaltyWhileCharging);
     }
 
-    const blocked = Math.random() < blockChance;
+    const blocked = rand() < blockChance;
 
     if (blocked) {
       defender.shieldHp -= matchup.shieldDamage;
@@ -688,7 +691,7 @@ const baseSpeedMult = frontalVsSpearman
     // who absorbed the blow.
     if (defender.isChampion && defenderMods?.interposeChance) {
       const bodyguard = this._findInterposeBodyguard(defender, unitsById);
-      if (bodyguard && Math.random() < defenderMods.interposeChance) {
+      if (bodyguard && rand() < defenderMods.interposeChance) {
         this._applyDamageToSoldier(bodyguard, damage, attacker, matchup);
         this._applyRetaliation(attacker, defender);
         if (!bodyguard.isAlive()) this._applyHealOnKill(attacker);
@@ -765,7 +768,7 @@ const baseSpeedMult = frontalVsSpearman
   _resolveSupportStrikes(attacker, defender, unitsById) {
     if (!this._supportBuf) this._supportBuf = [];
     const supporters = SecondRankSupport.collect(defender, attacker, unitsById, this._supportBuf);
-    const chance = SpearWallConfig.supportStrike.chance;
+    const chance = SpearWallConfig.supportStrike.chance * UncannyApproach.wallEffectAgainst(attacker);
 
     for (let i = 0; i < supporters.length; i++) {
       if (!attacker.isAlive()) break;
@@ -774,7 +777,7 @@ const baseSpeedMult = frontalVsSpearman
       if (s.attackCooldownTicks > 0) continue;
 
       s.attackCooldownTicks = this._baseCooldownTicks(s);
-      if (Math.random() >= chance) continue;
+      if (rand() >= chance) continue;
 
       this._resolveAttack(s, attacker, unitsById, true);
       s.fatigue = Math.max(0,
@@ -988,7 +991,7 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
       candidates.push(s);
     }
     if (candidates.length === 0) return null;
-    return candidates[Math.floor(Math.random() * candidates.length)];
+    return candidates[Math.floor(rand() * candidates.length)];
   }
 
   // Pick one other enemy soldier within engagement range of the attacker
@@ -1259,7 +1262,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
           && !defender.isRiderlessMount) {
         const champMods = defender.championRef.combatMods;
         if (champMods?.orphanedMountChance
-            && Math.random() < champMods.orphanedMountChance) {
+            && rand() < champMods.orphanedMountChance) {
           defender.hideMount = true;
           if (!this.pendingMounts) this.pendingMounts = [];
           this.pendingMounts.push({
@@ -1339,7 +1342,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
       ? mods.bloodThrallChampionMarkedChance
       : mods.bloodThrallRetinueMarkedChance;
     const chance = marked ? (markedChance ?? baseChance) : baseChance;
-    if (Math.random() >= chance) return;
+    if (rand() >= chance) return;
 
     if (!this.pendingThralls) this.pendingThralls = [];
     this.pendingThralls.push({

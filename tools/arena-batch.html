@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>arena batch</title></head>
+<body>
+<pre id="out">running</pre>
+<script type="module">
+// Batch page for tools/arena_run.py: plays one task of AI-arena games and POSTs
+// every game to /result. Task = ?spec=<JSON>:
+//   { run, task, name, flags, base, ref, refFlags, scenario, sets, bot }
+// `name` is registered as a tier = AITierConfig[base || 'experimental'] + flags.
+// `ref` (default best_possible) may also get refFlags (registered as ref + '_ref').
+import * as A from '/src/headless/AiArena.js';
+import * as S from '/src/headless/scenarios/aiArenaExperimental.js';
+import { AITierConfig } from '/src/config/AITierConfig.js';
+
+const spec = JSON.parse(new URLSearchParams(location.search).get('spec'));
+const post = body => fetch('/result', { method: 'POST', body: JSON.stringify(body) });
+
+try {
+  const base = AITierConfig[spec.base || 'experimental'];
+  AITierConfig[spec.name] = { ...base, ...(spec.flags || {}) };
+  let ref = spec.ref || 'best_possible';
+  if (spec.refFlags) {
+    AITierConfig[ref + '_ref'] = { ...AITierConfig[ref], ...spec.refFlags };
+    ref = ref + '_ref';
+  }
+  const sc = S.ARENAS[spec.scenario];
+  if (!sc) throw new Error('unknown scenario ' + spec.scenario);
+  let n = 0;
+  for (let s = 0; s < (spec.sets || 1); s++) {
+    for (const side of ['blue', 'red']) {
+      for (const buildOrder of ['blueFirst', 'redFirst']) {
+        if (n++ < (spec.skip || 0)) continue; // restarted task: already sent
+        const g = await A.playGameDetailed(sc, spec.name, side, ref,
+          { buildOrder, bot: spec.bot || undefined, yieldIntervalMs: 1e9 });
+        await post({ run: spec.run, task: spec.task, name: spec.name, sc: spec.scenario, bot: spec.bot || null, opp: spec.opp || 'best',
+          side, buildOrder, verdict: g.verdict, margin: g.margin, metrics: g.metrics });
+      }
+    }
+  }
+  await post({ run: spec.run, task: spec.task, done: true });
+  document.getElementById('out').textContent = 'done';
+} catch (e) {
+  await post({ run: spec.run, task: spec.task, done: true, error: String(e.stack || e) });
+}
+</script>
+</body>
+</html>

@@ -47,11 +47,16 @@ const NAMES = {
   goblinShortSpearman: ['Fizz', 'Brak', 'Yip'],
   eliteGoblinShortSpearman: ['Zagra', 'Krell', 'Vix'],
   hobgoblinSwordsman: ['Drogan', 'Mazga', 'Urok'],
+  hobgoblinWarrior: ['Bolg', 'Ashka', 'Durn'],
+  hobgoblinSpearman: ['Torvak', 'Grisha', 'Muk'],
+  hobgoblinShortSpearman: ['Rukh', 'Vasha', 'Olg'],
+  hobgoblinArcher: ['Zhar', 'Ilga', 'Brun'],
   goblinArcher: ['Twig', 'Pox', 'Needle'],
   eliteGoblinArcher: ['Sirka', 'Nurk', 'Hesk'],
   goblinMegabowman: ['Boomer', 'Gidge', 'Clank'],
   goblinHoundHandler: ['Yazga', 'Leash', 'Muzzle'],
   goblinChargob: ['Goad', 'Hobb', 'Prod'],
+  goblinChargobExp: ['Goad', 'Hobb', 'Prod'],
 };
 
 // Officer definitions { rank, name } of a unit type at an upgrade level, or

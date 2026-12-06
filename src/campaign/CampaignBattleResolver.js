@@ -54,7 +54,7 @@ export const CampaignBattleResolver = {
     }
 
     for (const entry of state.roster) {
-      entry.aliveCount = countAfterOfficerLosses(blueById.get(entry.id), entry.aliveCount);
+      entry.aliveCount = countAfterOfficerLosses(blueById.get(entry.id), entry.aliveCount, entry);
     }
 
     state.roster = CampaignRoster.removeDestroyed(state.roster);

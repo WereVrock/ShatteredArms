@@ -1,0 +1,2 @@
+{ "parallel": 4, "sets": 1, "scenarios": ["mixed", "infantry"],
+  "variants": [ {"name": "base"} ] }

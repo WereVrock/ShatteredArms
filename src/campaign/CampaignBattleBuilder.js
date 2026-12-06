@@ -337,7 +337,8 @@ export function processAISurvivors(aiRoster, simulation) {
     const through = aliveCount + recordedEscaped;
     if (through / entry.maxCount < 0.2) continue;
     // A unit without officers is gone; fallen officers cost a soldier each.
-    const count = countAfterOfficerLosses(unit, through);
+    const tally = { ...entry, officersLost: [...(entry.officersLost || [])] };
+    const count = countAfterOfficerLosses(unit, through, tally);
     if (count <= 0) continue;
 
     survivors.push({
@@ -345,7 +346,8 @@ export function processAISurvivors(aiRoster, simulation) {
       typeId: entry.typeId,
       isUndead: entry.isUndead,
       aliveCount: count,
-      maxCount: entry.maxCount
+      maxCount: entry.maxCount,
+      officersLost: tally.officersLost
     });
   }
 

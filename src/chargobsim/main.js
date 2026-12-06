@@ -38,11 +38,15 @@ $('handlers').step = 3;
 function reset() {
   world.handlerCount = Math.max(3, Number($('handlers').value) || sizeOf(CHARGOB_TYPE));
   world.presetName = $('preset').value;
+  world.experimental = $('experimental').checked;
+  world.catchersOn = $('catchers').checked;
   world.reset();
 }
 
 $('preset').onchange = reset;
 $('handlers').onchange = reset;
+$('experimental').onchange = reset;
+$('catchers').onchange = reset;
 $('reset').onclick = reset;
 $('enemyMode').onchange = () => world.setEnemyMode($('enemyMode').value);
 $('autoCharge').onchange = () => { world.autoCharge = $('autoCharge').checked; };
@@ -127,6 +131,7 @@ function status() {
     `süre ${m.seconds.toFixed(0)}s   faz ${m.phase}${m.combat ? ' (savaş)' : ''}`,
     `goblin ${m.handlers}   beast ${m.beasts}   stray ${m.strays}   getiren ${m.fetchers}   kaçıp charge eden ${m.charging}`,
     `önde: sürü merkezinin önünde ${m.front}, en öndeki beastin de önünde ${m.leading}`,
+    `köpek ${m.hounds}   yakalayan ${m.catching}   kayıp beast: şimdiye dek en çok ${m.strayMax}, toplam ${m.strayTime.toFixed(0)} beast·sn`,
     `dövüşen goblin ${m.engaged}`,
     `ölen goblin ${m.losses.handlers} (önde ölen ${m.losses.handlersFront})`,
     `ölen beast ${m.losses.beasts}   ölen düşman ${m.losses.enemies}`,

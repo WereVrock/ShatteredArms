@@ -12,6 +12,7 @@ import { TerrainCrossingPass } from './TerrainCrossingPass.js';
 import { TerrainHarborPass } from './TerrainHarborPass.js';
 import { TerrainHeat } from './TerrainHeat.js';
 import { TerrainLavaPass } from './TerrainLavaPass.js';
+import { routeAroundWater } from './TerrainRoadRoute.js';
 
 const DEFAULT_REGION = { minX: -130, maxX: 130, minZ: -130, maxZ: 130 };
 
@@ -138,8 +139,29 @@ function paintRoad(terrain, rng, region, chance) {
   // and starts again on the other side.
   const inGap = (x, z) => (terrain.roadGaps || []).some(g => Math.hypot(x - g.x, z - g.z) < g.r);
 
-  for (let z = region.minZ; z <= region.maxZ; z += 1) {
-    const x = x0 + amp * Math.sin(z * freq + phase);
+  const touchesWater = (x, z, r) =>
+    isWaterAt(x, z) ||
+    isWaterAt(x + r, z) || isWaterAt(x - r, z) ||
+    isWaterAt(x, z + r) || isWaterAt(x, z - r);
+
+  // The road first tries to go round water; only what is left gets bridged.
+  const zs = [];
+  for (let z = region.minZ; z <= region.maxZ; z += 1) zs.push(z);
+  const baseX = zs.map(z => x0 + amp * Math.sin(z * freq + phase));
+  // Wider than the bridge probe, so smoothing the detour cannot clip a shore.
+  const clearR = probeR + 2;
+  const diag = clearR * Math.SQRT1_2;
+  const offsets = routeAroundWater(baseX, zs, {
+    isWet: (x, z) => !nearSea(x, z) && (touchesWater(x, z, clearR) ||
+      isWaterAt(x + diag, z + diag) || isWaterAt(x - diag, z + diag) ||
+      isWaterAt(x + diag, z - diag) || isWaterAt(x - diag, z - diag)),
+    inGap,
+    minX: region.minX, maxX: region.maxX
+  });
+
+  for (let i = 0; i < zs.length; i++) {
+    const z = zs[i];
+    const x = baseX[i] + offsets[i];
     if (inGap(x, z)) {
       waypoints.push({ x, z, isBridge: false, skip: true });
       continue;
@@ -153,12 +175,7 @@ function paintRoad(terrain, rng, region, chance) {
       waypoints.push({ x, z, isBridge: false, skip: true });
       continue;
     }
-    const isBridge = !nearSea(x, z) && (
-      isWaterAt(x, z) ||
-      isWaterAt(x + probeR, z) ||
-      isWaterAt(x - probeR, z) ||
-      isWaterAt(x, z + probeR) ||
-      isWaterAt(x, z - probeR));
+    const isBridge = !nearSea(x, z) && touchesWater(x, z, probeR);
     waypoints.push({ x, z, isBridge });
   }
 

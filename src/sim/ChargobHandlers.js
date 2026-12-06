@@ -1,6 +1,7 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobHerdConfig as H } from '../config/ChargobHerdConfig.js';
 import { ChargobBody } from './ChargobBody.js';
+import { rand } from './Rng.js';
 
 // Small helpers of the handler side of the chargob herd. The arc round the
 // herd is ChargobRing; goading is ChargobPoke.
@@ -217,7 +218,7 @@ export const ChargobHandlers = {
     const dz = b.pos.z - h.pos.z;
     if (dx * dx + dz * dz <= reach * reach) {
       combat.events.push({ type: 'attack', attackerId: h.id, defenderId: b.id });
-      h.herdHitCd = c.hitMinTicks + Math.floor(Math.random() * (c.hitMaxTicks - c.hitMinTicks));
+      h.herdHitCd = c.hitMinTicks + Math.floor(rand() * (c.hitMaxTicks - c.hitMinTicks));
     }
   }
 };

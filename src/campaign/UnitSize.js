@@ -78,5 +78,7 @@ export function reinforceAmount(entry) {
 export function reinforce(entry) {
   const amount = reinforceAmount(entry);
   entry.aliveCount += amount;
+  // Back at base size: the empty officer places are filled again.
+  if (entry.aliveCount >= baseSizeOf(entry)) entry.officersLost = [];
   return amount;
 }

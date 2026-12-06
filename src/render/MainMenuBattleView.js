@@ -60,6 +60,7 @@
 import * as THREE from 'three';
 import { buildScenery } from './camp/CampScenery.js';
 import { disposeObject3D } from './camp/CampGeometry.js';
+import { watchContextLoss } from './ContextRecovery.js';
 import { BattleSimulation } from '../sim/BattleSimulation.js';
 import { FormationFactory } from '../sim/FormationFactory.js';
 import { SoldierView } from './SoldierView.js';
@@ -99,6 +100,11 @@ const FADE_OUT_SEC = 1.5;
 // and boosted speed ~2/s, the visible charge is about 1s before impact.
 const HEAVY_START_X = -3.0;
 const LIGHT_START_X = 5.0;
+// Chance that a cycle is a chargob-beast charge instead of horsemen. The
+// beasts stand up to ~13 m ahead of the unit origin (handler block behind
+// them), so the origin sits that far back to leave ~8 m to the enemy.
+const CHARGOB_CHANCE = 0.5;
+const CHARGOB_START_X = -15.5;
 const UNIT_FACING = Math.PI / 2;
 const LIGHT_FACING = -Math.PI / 2;
 const FORMATION_SPACING = 0.7;
@@ -243,6 +249,9 @@ export class MainMenuBattleView {
     this._renderer.shadowMap.enabled = true;
     this._renderer.shadowMap.type = THREE.PCFShadowMap;
     this._renderer.shadowMap.autoUpdate = true;
+    this._unwatchContext = watchContextLoss(this._canvas, {
+      onRestored: () => this._onContextRestored()
+    });
 
     this._fadeOverlay = document.createElement('div');
     this._fadeOverlay.style.cssText = [
@@ -504,8 +513,20 @@ export class MainMenuBattleView {
     // Blank the still image so the browser releases the data URL.
     this._stillImg.src = '';
     this._stillImg = null;
+    this._unwatchContext();
     this._renderer.dispose();
     this.detach();
+  }
+
+  _onContextRestored() {
+    this._fpsSamples.length = 0;
+    this._prevRenderMs = 0;
+    this._fpsWarmupRemaining = FPS_WARMUP_FRAMES;
+    // A still taken while the context was gone is blank: take it again.
+    if (this._stillImg.style.display === 'block') {
+      this._stillImg.removeAttribute('src');
+      this.showStill();
+    }
   }
 
   // --- theme ------------------------------------------------------------
@@ -590,14 +611,19 @@ export class MainMenuBattleView {
   }
 
   _buildSim() {
-    const heavyType = pickHeavyType();
-    const lightType = pickLightType(heavyType);
+    // Half the cycles the charge is made by chargob beasts instead of
+    // horsemen. The handlers stand behind; every beast is sent off at
+    // the enemy (ChargobSystem starts a 'steer' charge for chargePending).
+    const chargobMode = !!(UnitTypes.goblinChargob && UnitTypes.goblinChargobBeast &&
+      Math.random() < CHARGOB_CHANCE);
+    const heavyType = chargobMode ? UnitTypes.goblinChargob : pickHeavyType();
+    const lightType = pickLightType(chargobMode ? UnitTypes.goblinChargobBeast : heavyType);
 
     // Random undead per cycle. Soldier coerces to false for races
     // without supportsUndead (goblins), so skeleton variants only
     // appear on human-race types (horsemen, archer) — which is exactly
     // the intent.
-    const heavyIsUndead = Math.random() < 0.5;
+    const heavyIsUndead = chargobMode ? false : Math.random() < 0.5;
     const lightIsUndead = Math.random() < 0.5;
 
     const heavyCount = fullSizeFor(heavyType);
@@ -607,7 +633,7 @@ export class MainMenuBattleView {
       id: 'menu-heavy',
       teamId: 'blue',
       unitTypeDef: heavyType,
-      originX: HEAVY_START_X,
+      originX: chargobMode ? CHARGOB_START_X : HEAVY_START_X,
       originZ: 0,
       facing: UNIT_FACING,
       count: heavyCount,
@@ -630,7 +656,8 @@ export class MainMenuBattleView {
     // Speed boost. Applied BEFORE the sim starts ticking so every
     // system (movement, charge detection, anchor speed) sees the
     // boosted value from tick 1.
-    for (const unit of [heavyUnit, lightUnit]) {
+    // (Not for chargobs: their charge multiplies effectiveMoveSpeed itself.)
+    for (const unit of (chargobMode ? [lightUnit] : [heavyUnit, lightUnit])) {
       for (const soldier of unit.soldiers) {
         applySpeedBoost(soldier);
       }
@@ -656,16 +683,18 @@ export class MainMenuBattleView {
     // stride. Mounted units have no run-pose leg arrays, so forcing the
     // soldier flag cannot accidentally trigger a run-cycle leg
     // animation on a standing rider.
-    heavyUnit.runEnabled = true;
-    const forceTrue = () => true;
-    const noopSet = () => {};
-    Object.defineProperty(heavyUnit, 'gaitRunning', {
-      get: forceTrue, set: noopSet, configurable: true
-    });
-    for (const soldier of heavyUnit.soldiers) {
-      Object.defineProperty(soldier, 'gaitRunning', {
+    if (!chargobMode) {
+      heavyUnit.runEnabled = true;
+      const forceTrue = () => true;
+      const noopSet = () => {};
+      Object.defineProperty(heavyUnit, 'gaitRunning', {
         get: forceTrue, set: noopSet, configurable: true
       });
+      for (const soldier of heavyUnit.soldiers) {
+        Object.defineProperty(soldier, 'gaitRunning', {
+          get: forceTrue, set: noopSet, configurable: true
+        });
+      }
     }
 
     this._lightUnitId = lightUnit.id;
@@ -674,7 +703,13 @@ export class MainMenuBattleView {
       playerTeamId: 'blue'
     });
 
-    heavyUnit.issueAttackOrder(lightUnit);
+    if (chargobMode) {
+      // No order for the handlers (the herd would walk); each beast is
+      // sent off on its own charge instead.
+      for (const beast of heavyUnit.companions) beast.chargePending = 'steer';
+    } else {
+      heavyUnit.issueAttackOrder(lightUnit);
+    }
 
     // Anchor speed override. Reads actualMoveSpeed — which folds in the
     // speed boost, the run multiplier MovementSystem._applyTerrain
@@ -691,7 +726,7 @@ export class MainMenuBattleView {
     // The fallback (never hit on a fresh charge — every follower is
     // marching) returns the boosted walk speed so the anchor still
     // makes progress if every follower happens to be routing.
-    heavyUnit._computeAnchorSpeed = function (aliveSoldiers) {
+    if (!chargobMode) heavyUnit._computeAnchorSpeed = function (aliveSoldiers) {
       let minSpeed = Infinity;
       for (const s of aliveSoldiers) {
         if (s.state === 'routing' || s.state === 'shattered') continue;
@@ -709,7 +744,7 @@ export class MainMenuBattleView {
     };
 
     for (const unit of [heavyUnit, lightUnit]) {
-      for (const soldier of unit.soldiers) {
+      for (const soldier of [...unit.soldiers, ...unit.companions]) {
         const view = new SoldierView(soldier, this._scene);
         view._maybeUpdateLod = () => {};
         view.flag.visible = false;
