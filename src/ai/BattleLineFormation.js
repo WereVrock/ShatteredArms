@@ -42,6 +42,8 @@ export class BattleLineFormation {
     this._laggardCap = tierCfg.lineForwardCapMode === 'laggard';
     this._capMult = tierCfg.lineForwardCapMult;
     this._oblique = !!tierCfg.obliqueOrder;
+    // obliqueNeedsWidth: no oblique slide when our line is the narrower one (centre it instead).
+    this._obliqueNeedsWidth = !!tierCfg.obliqueNeedsWidth;
   }
 
 computeContexts(teamUnits, enemyUnits) {
@@ -112,6 +114,7 @@ computeContexts(teamUnits, enemyUnits) {
     }
     let s;
     if (2 * halfSpan >= ew + ef) s = Math.min(halfSpan - ef, ew + AIConfig.oblique.maxOverlap - halfSpan);
+    else if (this._obliqueNeedsWidth) return 0;
     else s = ew - halfSpan;
     return W * s;
   }

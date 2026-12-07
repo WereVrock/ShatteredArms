@@ -4,7 +4,10 @@ import { fbm } from './TerrainNoise.js';
 
 // Total relief (valley floor to hilltop) per preset, in world units. The
 // biome field scales it locally (see BiomeField.reliefMultAt).
-const RELIEF = { open: 4, normal: 8, rough: 14 };
+// Lowered (was 4 / 8 / 14): the ground was too rugged for soldiers to cross.
+const RELIEF = { open: 3, normal: 5.5, rough: 9 };
+// Blur passes over the finished hills; they round off the steepest flanks.
+const HILL_SMOOTH_PASSES = 2;
 // Hills fade to flat over this distance at the generated region's border.
 const EDGE_FADE = 40;
 // Lake level as a fraction of the preset relief.
@@ -42,7 +45,8 @@ export const TerrainHeightGenerator = {
   rawHill(x, z, seed) {
     // 0.010 produced one giant ridge across the whole map.
     // 0.030 gives several hills of playable size.
-    const n = fbm(x * 0.030, z * 0.030, seed * 5 + 11);
+    // 0.024: broader hills, so the same height gives gentler slopes.
+    const n = fbm(x * 0.024, z * 0.024, seed * 5 + 11);
     const v = (n - 0.3) / 0.4;
     return v < 0 ? 0 : (v > 1 ? 1 : v);
   },
@@ -68,6 +72,7 @@ export const TerrainHeightGenerator = {
         H.setVertex(ix, iz, this.rawHill(x, z, seed) * relief * f * mult);
       }
     }
+    H.smooth(ix0, ix1, iz0, iz1, HILL_SMOOTH_PASSES);
   },
 
   // Carve the terrain under water. Two passes so no water ever floats:

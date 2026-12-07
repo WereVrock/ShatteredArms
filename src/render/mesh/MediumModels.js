@@ -782,7 +782,7 @@ export function createMediumGoblinSpear() {
   return group;
 }
 
-export function createMediumLance() {
+export function createMediumLance(teamColor = 0xb03030) {
   const group = new THREE.Group();
   group.position.set(0.26, 0.70, 0);
 
@@ -832,8 +832,8 @@ export function createMediumLance() {
     s.closePath();
     return new THREE.ShapeGeometry(s);
   });
-  const pennonMat = cachedMaterial('medium.lancePennonMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0xb03030, side: THREE.DoubleSide }));
+  const pennonMat = cachedMaterial(`medium.lancePennonMat.${teamColor}`, () =>
+    new THREE.MeshLambertMaterial({ color: teamColor, side: THREE.DoubleSide }));
   const pennon = new THREE.Mesh(pennonGeo, pennonMat);
   pennon.position.z = SHAFT_LEN - 0.7;
   group.add(pennon);

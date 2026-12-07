@@ -271,5 +271,21 @@ AITierConfig.experimental = {
   flankThreatHorizonSeconds: 4,
   flankThreatHitRadius: 7,
   // L3 light: a 3rd+ own unit on the same enemy is penalised in LineAssault._pickNearest (spreads the line).
-  frontageSpread: true
+  frontageSpread: true,
+  // Fixes measured in docs/ai-arena-results.md (2026-12-06):
+  archerFireDiscipline: true,   // SkirmisherBehavior: stand and shoot instead of drifting
+  pursuitDiscipline: true,      // FlankerBehavior: stop chasing routers into danger
+  focusFireInReach: true,       // FocusFireCoordinator: focus only what our archers can reach
+  cavOverkillCap: true,         // FlankerBehavior: don't pile every squadron on one target
+  routedLineIsNoLine: true,     // FlankerBehavior: a broken line supports no one
+  // Strategy:
+  obliqueOrder: true,           // TeamAI._obliqueAssignments: pair the lines, spare unit takes the flank
+  officerTargeting: true,       // FocusFireCoordinator: shoot units down to one officer (they shatter)
+  influenceMap: true,           // TeamAI builds worldCtx.influence (src/ai/InfluenceMap.js)
+  cavGuardHeat: true,           // FlankerBehavior guard: densest enemy cav mass first, guard sized by map heat
+  archerSafeSpot: true,
+  archerGuard: true,            // archers hide behind our foot; one cav escorts them; a free foot unit steps in (TeamAI._archerGuardPlan)         // SkirmisherBehavior: with no line to hide behind, archers under threat go to the safest map spot
+  archerRunToCav: false,        // (replaced by archerSafeSpot) archers chased by cav run to our cav
+  cavFlankGuard: true,          // FlankerBehavior: a cav stands guard where enemy cav is off our line end; charges it when it engages or is weaker
+  // Tried, no measurable gain (kept off): reserveTiming, runUnderFire, cavRearCharge, cavCounterCharge.
 };

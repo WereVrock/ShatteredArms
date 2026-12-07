@@ -11,11 +11,14 @@
 //     the shared legs, so the walk-pose bake and the mounted straddle work.
 // All bone parts merge into one mesh; sockets and cavities into a second.
 // Every Y value is an offset from LEG_HIP_Y, like the standard builder.
+// The per-skeleton look (SkeletonLook.js) bends the same parts: skull shape,
+// jaw, a snapped rib, head tilt, stoop, missing teeth and a cranium crack.
 import * as THREE from 'three';
 import { LEG_HIP_Y, THIGH_LENGTH, SHIN_LENGTH, addLegs } from './LegBuilder.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import { flat, loftGeometry } from './BlockyHead.js';
+import { rollSkeletonLook, skeletonKey, SKULL_SCALE, headTilt } from './SkeletonLook.js';
 
 const SKULL_Y   = LEG_HIP_Y + 0.73;
 const SPINE_Z   = -0.03;
@@ -30,13 +33,14 @@ const SKULL_RINGS = [
   [-0.070, 0.78, 0.010]
 ];
 
-function ribLoop(y, rx, rz, tilt) {
+function ribLoop(y, rx, rz, tilt, skip = null) {
   // Open ring in the XZ plane, gap at the front (+Z) for the breastbone.
   const entries = [];
   const N = 10;
   const GAP = 0.42;
   const pt = (t) => [Math.sin(t) * rx, Math.cos(t) * rz];
   for (let i = 0; i < N; i++) {
+    if (skip && skip.includes(i)) continue;
     const t0 = GAP + (i / N) * (Math.PI * 2 - GAP * 2);
     const t1 = GAP + ((i + 1) / N) * (Math.PI * 2 - GAP * 2);
     const a = pt(t0);
@@ -53,32 +57,58 @@ function ribLoop(y, rx, rz, tilt) {
   return entries;
 }
 
-function buildBones() {
+const PELVIS_Y = LEG_HIP_Y;
+const NECK_Y = SKULL_Y - 0.12;
+const HUNCH = [0, 0.13];
+
+function upperMatrix(look) {
+  const m = new THREE.Matrix4().makeTranslation(0, PELVIS_Y, 0);
+  m.multiply(new THREE.Matrix4().makeRotationX(HUNCH[look.hunch]));
+  m.multiply(new THREE.Matrix4().makeTranslation(0, -PELVIS_Y, 0));
+  return m;
+}
+
+// Skull-space part -> body space: shape scale, head tilt about the neck, stoop.
+function headMatrix(look, x, y, z, rx = 0, ry = 0, rz = 0) {
+  const [tx, tz] = headTilt(look);
+  const [sx, sy, sz] = SKULL_SCALE[look.skull];
+  const m = upperMatrix(look);
+  m.multiply(new THREE.Matrix4().makeTranslation(0, NECK_Y, 0));
+  m.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(tx, 0, tz)));
+  m.multiply(new THREE.Matrix4().makeTranslation(0, SKULL_Y - NECK_Y, 0));
+  m.multiply(new THREE.Matrix4().makeScale(sx, sy, sz));
+  m.multiply(partMatrix(x, y, z, rx, ry, rz));
+  return m;
+}
+
+// Rib segments left out for a snapped rib (front half of one side).
+const RIB_BREAK = { 1: [1, 2, 3], [-1]: [6, 7, 8] };
+
+function buildBones(look) {
   const entries = [];
+  const up = upperMatrix(look);
+  const upperEntry = (e) => { e.matrix = up.clone().multiply(e.matrix); return e; };
 
   // --- skull ---------------------------------------------------------------
-  const skullY = SKULL_Y;
-  entries.push({
-    geometry: loftGeometry(SKULL_RINGS, SKULL),
-    matrix: partMatrix(0, skullY, 0)
-  });
+  entries.push({ geometry: loftGeometry(SKULL_RINGS, SKULL), matrix: headMatrix(look, 0, 0, 0) });
   // Jaw: one block hanging below the cranium, tucked under it (its front stays
-  // behind the teeth row, so the chin does not jut out).
-  entries.push({
-    geometry: new THREE.BoxGeometry(0.1, 0.05, 0.095),
-    matrix: partMatrix(0, skullY - 0.106, 0.036)
-  });
+  // behind the teeth row, so the chin does not jut out). Open: dropped and
+  // swung down. Lost: none.
+  if (look.jaw === 0) {
+    entries.push({ geometry: new THREE.BoxGeometry(0.1, 0.05, 0.095), matrix: headMatrix(look, 0, -0.106, 0.036) });
+  } else if (look.jaw === 1) {
+    entries.push({ geometry: new THREE.BoxGeometry(0.1, 0.05, 0.095), matrix: headMatrix(look, 0, -0.138, 0.046, 0.42) });
+  }
   // Upper teeth row: little blocks under the nose cavity, flush with the face.
   for (let i = -2; i <= 2; i++) {
-    entries.push({
-      geometry: new THREE.BoxGeometry(0.014, 0.02, 0.012),
-      matrix: partMatrix(i * 0.0165, skullY - 0.082, 0.106)
-    });
+    if (look.teeth & (1 << (i + 2))) continue;
+    entries.push({ geometry: new THREE.BoxGeometry(0.014, 0.02, 0.012), matrix: headMatrix(look, i * 0.0165, -0.082, 0.106) });
   }
 
+  const body = [];
   // --- neck, spine ---------------------------------------------------------
   for (let i = 0; i < 3; i++) {
-    entries.push({
+    body.push({
       geometry: flat(new THREE.CylinderGeometry(0.022, 0.024, 0.03, 6)),
       matrix: partMatrix(0, LEG_HIP_Y + 0.585 + i * 0.034, SPINE_Z * (0.6 - i * 0.2))
     });
@@ -88,12 +118,12 @@ function buildBones() {
     const y = LEG_HIP_Y + 0.06 + i * 0.044;
     const bulge = Math.sin((i / (V - 1)) * Math.PI) * 0.012;
     const w = 0.027 + 0.004 * Math.sin((i / (V - 1)) * Math.PI);
-    entries.push({
+    body.push({
       geometry: flat(new THREE.CylinderGeometry(w, w + 0.002, 0.034, 6)),
       matrix: partMatrix(0, y, SPINE_Z - bulge)
     });
     // Spinous process sticking out of the back.
-    entries.push({
+    body.push({
       geometry: new THREE.BoxGeometry(0.012, 0.016, 0.022),
       matrix: partMatrix(0, y, SPINE_Z - bulge - 0.036)
     });
@@ -104,34 +134,36 @@ function buildBones() {
   const widths = [0.108, 0.126, 0.138, 0.14, 0.132, 0.118, 0.100];
   for (let i = 0; i < RIBS; i++) {
     const y = LEG_HIP_Y + 0.30 + i * 0.05;
-    entries.push(...ribLoop(y, widths[i], 0.082 + 0.006 * Math.sin((i / (RIBS - 1)) * Math.PI), -i * 0.0015));
+    const skip = look.rib - 1 === i ? RIB_BREAK[look.ribSide] : null;
+    body.push(...ribLoop(y, widths[i], 0.082 + 0.006 * Math.sin((i / (RIBS - 1)) * Math.PI), -i * 0.0015, skip));
   }
   // Breastbone.
-  entries.push({
+  body.push({
     geometry: new THREE.BoxGeometry(0.036, 0.25, 0.024),
     matrix: partMatrix(0, LEG_HIP_Y + 0.46, 0.082)
   });
-  entries.push({
+  body.push({
     geometry: new THREE.BoxGeometry(0.022, 0.05, 0.02),
     matrix: partMatrix(0, LEG_HIP_Y + 0.31, 0.085)
   });
 
   // --- shoulders -----------------------------------------------------------
   for (const s of [-1, 1]) {
-    entries.push({
+    body.push({
       geometry: new THREE.BoxGeometry(0.12, 0.022, 0.03),
       matrix: partMatrix(s * 0.078, LEG_HIP_Y + 0.625, 0.03, 0, 0, s * -0.16)
     });
-    entries.push({
+    body.push({
       geometry: new THREE.BoxGeometry(0.06, 0.05, 0.06),
       matrix: partMatrix(s * 0.152, LEG_HIP_Y + 0.612, 0.0)
     });
     // Shoulder blade.
-    entries.push({
+    body.push({
       geometry: new THREE.BoxGeometry(0.07, 0.085, 0.012),
       matrix: partMatrix(s * 0.062, LEG_HIP_Y + 0.55, -0.095, 0.1, s * 0.15, 0)
     });
   }
+  entries.push(...body.map(upperEntry));
 
   // --- pelvis --------------------------------------------------------------
   entries.push({
@@ -156,25 +188,47 @@ function buildBones() {
   return mergeGeometries(entries);
 }
 
-// Eye sockets, nose cavity and the dark gaps between teeth.
-function buildHollows() {
+// Eye sockets, nose cavity, the dark gaps between teeth (and where teeth are
+// missing) and the cranium crack.
+function buildHollows(look) {
   const entries = [];
   for (const s of [-1, 1]) {
     entries.push({
       geometry: new THREE.BoxGeometry(0.05, 0.05, 0.03),
-      matrix: partMatrix(s * 0.05, SKULL_Y + 0.016, 0.117, 0, 0, s * 0.18)
+      matrix: headMatrix(look, s * 0.05, 0.016, 0.117, 0, 0, s * 0.18)
     });
   }
   // Sunk into the face: only their front faces show (proud of it, they read
   // as black slabs from the side).
   entries.push({
     geometry: new THREE.BoxGeometry(0.03, 0.04, 0.02),
-    matrix: partMatrix(0, SKULL_Y - 0.036, 0.116, 0, 0, Math.PI / 4)
+    matrix: headMatrix(look, 0, -0.036, 0.116, 0, 0, Math.PI / 4)
   });
   entries.push({
     geometry: new THREE.BoxGeometry(0.085, 0.006, 0.014),
-    matrix: partMatrix(0, SKULL_Y - 0.094, 0.109)
+    matrix: headMatrix(look, 0, -0.094, 0.109)
   });
+  for (let i = -2; i <= 2; i++) {
+    if (!(look.teeth & (1 << (i + 2)))) continue;
+    entries.push({
+      geometry: new THREE.BoxGeometry(0.013, 0.019, 0.006),
+      matrix: headMatrix(look, i * 0.0165, -0.082, 0.104)
+    });
+  }
+  if (look.crack) {
+    // A zigzag across the flat crown, back to front.
+    const s = look.ribSide;
+    const pts = [[-0.03 * s, -0.048], [0.004 * s, -0.014], [-0.008 * s, 0.012], [0.026 * s, 0.04]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, z0] = pts[i];
+      const [x1, z1] = pts[i + 1];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      entries.push({
+        geometry: new THREE.BoxGeometry(0.006, 0.004, len + 0.004),
+        matrix: headMatrix(look, (x0 + x1) / 2, 0.1192, (z0 + z1) / 2, 0, Math.atan2(x1 - x0, z1 - z0), 0)
+      });
+    }
+  }
   return mergeGeometries(entries);
 }
 
@@ -218,17 +272,20 @@ function buildSash() {
   return mergeGeometries(entries);
 }
 
-export function createSkeletonBodyT0(color, teamColor) {
+// seed: soldier id (see SkeletonLook.js). Omit for a random look.
+export function createSkeletonBodyT0(color, teamColor, seed) {
   const group = new THREE.Group();
+  const look = rollSkeletonLook(seed);
+  const key = skeletonKey(look);
 
-  const boneColor = new THREE.Color(color).lerp(new THREE.Color(0xe8e0c8), 0.55);
+  const boneColor = new THREE.Color(color).lerp(new THREE.Color(look.bone), 0.55);
   // Per-instance: SoldierView tints this toward black as HP drops.
   const mat = new THREE.MeshLambertMaterial({ color: boneColor });
-  group.add(new THREE.Mesh(cachedGeometry('skeleton.t0.boneGeo', buildBones), mat));
+  group.add(new THREE.Mesh(cachedGeometry(`skeleton.t0.boneGeo.${key}.${look.teeth}`, () => buildBones(look)), mat));
 
   const hollowMat = cachedMaterial('skeleton.socketMat', () =>
     new THREE.MeshLambertMaterial({ color: 0x1a1408 }));
-  const hollows = new THREE.Mesh(cachedGeometry('skeleton.t0.hollowGeo', buildHollows), hollowMat);
+  const hollows = new THREE.Mesh(cachedGeometry(`skeleton.t0.hollowGeo.${key}.${look.teeth}.${look.crack}`, () => buildHollows(look)), hollowMat);
   hollows.userData.noShadow = true;
   group.add(hollows);
 
@@ -241,7 +298,17 @@ export function createSkeletonBodyT0(color, teamColor) {
   const sashGeo = cachedGeometry('skeleton.t0.sashGeo', buildSash);
   const sashMat = cachedMaterial(`skeleton.sashMat.${teamColor}`, () =>
     new THREE.MeshLambertMaterial({ color: teamColor }));
-  group.add(new THREE.Mesh(sashGeo, sashMat));
+  const sash = new THREE.Mesh(sashGeo, sashMat);
+  if (look.hunch) {
+    const lean = new THREE.Group();
+    lean.position.y = PELVIS_Y;
+    lean.rotation.x = HUNCH[look.hunch];
+    sash.position.y = -PELVIS_Y;
+    lean.add(sash);
+    group.add(lean);
+  } else {
+    group.add(sash);
+  }
 
   group.userData.baseMaterial = mat;
   return group;

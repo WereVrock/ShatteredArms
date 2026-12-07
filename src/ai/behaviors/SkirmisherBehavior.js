@@ -43,6 +43,7 @@
 // so the whole formation advances and the far-edge archers come into
 // range.
 import { isCrewUnit } from '../SpecialUnitTactics.js';
+import { arrowExposure } from '../ArrowExposure.js';
 import { AIConfig } from '../../config/AIConfig.js';
 import { CombatConfig } from '../../config/CombatConfig.js';
 import { toSimSpeed } from '../../config/SpeedScale.js';
@@ -499,6 +500,14 @@ export class SkirmisherBehavior {
   _disciplinedOrder(unit, enemyUnits, context, intent, worldCtx) {
     const cfg = AIConfig.archerDiscipline;
     const c = unit.getCenter();
+    // Experimental (archerSafeSpot): the influence map decides when to move
+    // away from enemy cavalry, not a speed gate: cavalry walking up slowly
+    // never trips _findCloseThreat, yet rides the archers down all the same
+    // (also round the end of a standing line).
+    if (worldCtx.tierCfg && worldCtx.tierCfg.archerSafeSpot && worldCtx.influence) {
+      const spot = this._safeSpot(unit, c, worldCtx);
+      if (spot) return spot;
+    }
     const threat = this._findCloseThreat(unit, enemyUnits);
     if (threat) {
       const line = worldCtx.infantryLineAnchor;
@@ -523,6 +532,24 @@ export class SkirmisherBehavior {
         const t = this._nearestSoldierOf(unit, threat);
         const tc = t ? t.pos : threat.getCenter();
         const d = Math.hypot(c.x - tc.x, c.z - tc.z) || 1;
+        // Experimental (archerRunToCav): no line to hide behind, so run to
+        // our nearest free cavalry; the chaser rides into it.
+        if (worldCtx.tierCfg && worldCtx.tierCfg.archerRunToCav && isCavalry(unitTypeOf(threat))) {
+          let cav = null, cd = Infinity;
+          for (const u of worldCtx.teamUnits || []) {
+            const t = unitTypeOf(u);
+            if (!t || !isCavalry(t) || u.isDefeated() || u.getNonRoutingAliveCount() < 4) continue;
+            if (u.getAliveSoldiers().some(s => s.isInMelee())) continue;
+            const uc = u.getCenter(), dd = Math.hypot(uc.x - c.x, uc.z - c.z);
+            if (dd < cd) { cd = dd; cav = u; }
+          }
+          if (cav) {
+            const uc = cav.getCenter();
+            const tx = uc.x - tc.x, tz = uc.z - tc.z, tl = Math.hypot(tx, tz) || 1;
+            const gx = uc.x + tx / tl * 4, gz = uc.z + tz / tl * 4;
+            return { type: 'move', subKind: 'kite', x: gx, z: gz, facing: Math.atan2(tc.x - gx, tc.z - gz) };
+          }
+        }
         return {
           type: 'move', subKind: 'kite',
           x: c.x + (c.x - tc.x) / d * cfg.kiteDist,
@@ -530,6 +557,13 @@ export class SkirmisherBehavior {
           facing: Math.atan2(tc.x - c.x, tc.z - c.z)
         };
       }
+    }
+
+    // Experimental (archerFlankFire): our target's shields face us, so step
+    // round to its side where arrows get through.
+    if (worldCtx.tierCfg && worldCtx.tierCfg.archerFlankFire) {
+      const fl = this._flankFireSpot(unit, c, enemyUnits, worldCtx);
+      if (fl) return fl;
     }
 
     if (this._firingFraction(unit, enemyUnits) >= cfg.holdFireFraction) {
@@ -552,6 +586,78 @@ export class SkirmisherBehavior {
     const gz = az + (c.z - az) / d * desired;
     if (Math.hypot(gx - c.x, gz - c.z) < AIConfig.archerStandoffTolerance) return { type: 'hold' };
     return { type: 'move', subKind: 'standoff', x: gx, z: gz, facing: Math.atan2(ax - c.x, az - c.z) };
+  }
+
+  _flankFireSpot(unit, c, enemyUnits, worldCtx) {
+    const cfg = AIConfig.arrowExposure;
+    let target = unit.aiFocusTargetUnitId ? enemyUnits.find(e => e.id === unit.aiFocusTargetUnitId && !e.isDefeated()) : null;
+    if (!target) {
+      let bd = Infinity;
+      for (const e of enemyUnits) {
+        if (e.isDefeated()) continue;
+        const t = unitTypeOf(e);
+        if (!t || isCavalry(t)) continue;
+        const ec = e.getCenter(), d = Math.hypot(ec.x - c.x, ec.z - c.z);
+        if (d < bd) { bd = d; target = e; }
+      }
+    }
+    if (!target) return null;
+    const cur = arrowExposure(target, c.x, c.z);
+    if (cur >= cfg.flankLowExposure) return null;
+    const tc = target.getCenter();
+    const face = target.formationFacing || 0;
+    const r = Math.max(CombatConfig.rangedMinRange + 2, getRangedRange(unitTypeOf(unit)) - cfg.flankRangeMargin);
+    const map = worldCtx.influence;
+    const icfg = AIConfig.influenceMap;
+    let best = null;
+    for (const deg of cfg.flankAngles) for (const sgn of [-1, 1]) {
+      const a = face + sgn * deg * Math.PI / 180;
+      const x = tc.x + Math.sin(a) * r, z = tc.z + Math.cos(a) * r;
+      if (enemyUnits.some(e => e !== target && !e.isDefeated() && Math.hypot(e.getCenter().x - x, e.getCenter().z - z) < cfg.flankClearance)) continue;
+      if (map && map.safety(x, z, unit.id, icfg.archerFear, icfg.archerFootReach) < cfg.flankMinSafety) continue;
+      const score = arrowExposure(target, x, z) - cfg.flankMoveCost * Math.hypot(x - c.x, z - c.z);
+      if (!best || score > best.score) best = { x, z, score };
+    }
+    if (!best || best.score < cur + cfg.flankGain) return null;
+    if (Math.hypot(best.x - c.x, best.z - c.z) < AIConfig.archerStandoffTolerance) return { type: 'hold' };
+    return { type: 'move', subKind: 'standoff', x: best.x, z: best.z, facing: Math.atan2(tc.x - best.x, tc.z - best.z) };
+  }
+
+  // Influence-map retreat: when enemy cavalry heat on our spot beats our own
+  // support, go to the safest reachable point (never towards the nearest
+  // enemy cavalry). Null = this spot is fine, fall through to normal play.
+  _safeSpot(unit, c, worldCtx) {
+    const im = AIConfig.influenceMap;
+    const map = worldCtx.influence;
+    const cavHeat = map.threat(c.x, c.z, true);
+    if (cavHeat <= 0) return null;
+    const shelter = worldCtx.tierCfg.archerGuard;
+    const reach = shelter ? im.archerFootReach : 1;
+    const here = map.safety(c.x, c.z, unit.id, im.archerFear, reach);
+    if (here >= 0) return null;
+    let near = null, nd = Infinity;
+    for (const e of map.enemy) {
+      if (e.kind !== 'cav') continue;
+      const d = Math.hypot(e.x - c.x, e.z - c.z);
+      if (d < nd) { nd = d; near = e; }
+    }
+    // Experimental (archerGuard): also try the spot just behind each of our
+    // standing foot units, seen from the nearest enemy cav.
+    const extra = [];
+    if (shelter && near) {
+      for (const f of map.own) {
+        if (f.kind !== 'foot') continue;
+        const dx = f.x - near.x, dz = f.z - near.z, d = Math.hypot(dx, dz) || 1;
+        extra.push({ x: f.x + dx / d * im.archerShelterDist, z: f.z + dz / d * im.archerShelterDist });
+      }
+    }
+    const spot = map.safestNear(c.x, c.z, {
+      radii: im.archerRadii, away: near, excludeId: unit.id, moveCost: im.archerMoveCost, fear: im.archerFear,
+      footReach: reach, extra
+    });
+    if (spot.score < here + im.archerMinGain) return null;
+    const fx = near ? near.x : spot.x, fz = near ? near.z : spot.z + 1;
+    return { type: 'move', subKind: 'kite', x: spot.x, z: spot.z, facing: Math.atan2(fx - spot.x, fz - spot.z) };
   }
 
   // Nearest living soldier of `enemyUnit` to `unit`'s center, or null if

@@ -230,6 +230,23 @@ export const AIConfig = {
   // men, or its enemy is down to enemyWaverFrac standing.
   // Experimental obliqueOrder: attack wing (+1 = right, the cavalry side) and
   // the most our line may overhang the enemy's flank there (m).
+  officerTargeting: { minFighting: 6 },
+  // Experimental (tierCfg.influenceMap), src/ai/InfluenceMap.js. Heat per man by kind and
+  // the radius it reaches (cav strike far and fast, foot only near). towardPenalty: score
+  // lost by a candidate point that lies towards the chaser.
+  // Experimental arrowExposure / archerFlankFire (src/ai/ArrowExposure.js).
+  arrowExposure: { keepOfficerPick: 0.2, switchGain: 0.15,
+    flankLowExposure: 0.35, flankGain: 0.25, flankAngles: [75, 100, 130], flankRangeMargin: 4,
+    flankMoveCost: 0.01, flankMinSafety: -2, flankClearance: 8 },
+  influenceMap: { weight: { cav: 1.5, foot: 1.0, arch: 0.4 }, radius: { cav: 26, foot: 10, arch: 8 },
+    towardPenalty: 30, archerRadii: [8, 16, 24], archerMoveCost: 0.3, archerMinGain: 3, archerFear: 1.5,
+    // archerGuard: archers count our foot as cover this many times further, and hide this far behind it;
+    // one cav escorts the archers (charges cav within escortCharge m of them, else stands escortGap m off
+    // them towards the nearest enemy cav); a free foot unit within footGuardRange steps in when unsafe.
+    archerFootReach: 2, archerShelterDist: 5, escortCharge: 12, escortGap: 5, footGuardRange: 25, footGuardThreat: 20 },
+  cavFlankGuard: { inside: 3, range: 30, gap: 5, chargeWhenInMelee: 3, outnumber: 1.3, massFollow: 1.0, massRadius: 12, groupSpacing: 5, minShare: 0.6, heatCover: 0.8 },
+  cavCounterCharge: { range: 30, minInMelee: 3 },
+  cavRearCharge: { behindDist: 2.0, sideClear: 4.0, rearDepth: 3.0, stageStartDist: 40, stageExtra: 3.0, stageCavClear: 14, pinnedPreferDist: 20 },
   oblique: { side: 1, maxOverlap: 6, reserveSkip: 3, flankGap: 1.0, pairStartDist: 10, flankStartDist: 22 },
   reserveTiming: { allyLossTrigger: 0.2, enemyWaverFrac: 0.75, radiusMult: 1.5 },
   cavOverkill: { ratio: 1.5, extraDist: 15 },
@@ -868,6 +885,10 @@ export const AIConfig = {
   // --- Running (see RunDirector, RunConfig) ---
   // Moves shorter than this walk. Mounted units regrouping are the exception.
   runMinGoalDist: 8.0,
+  // Experimental runUnderFire (RunDirector): shortest goal worth running to
+  // inside enemy bow range, and the margin added to the bow's range.
+  runUnderFireMinGoalDist: 2.0,
+  runUnderFireMargin: 2.0,
   // A unit with average fatigue (0..100) below this does not start running:
   // it conserves stamina for the fight. RunSystem separately stops runners at
   // RunConfig.stopFatigue.

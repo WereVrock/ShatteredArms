@@ -43,13 +43,14 @@ export class Projectile {
   // height ABOVE the hilltop rather than bow height above the flat
   // baseline — see the launchY / endY assignments below.
   constructor({ id, teamId, shooterUnitId, shooterSoldierId, weaponType,
-                fromX, fromZ, toX, toZ,
+                fromX, fromZ, toX, toZ, homingId = null,
                 fromGroundY = 0, toGroundY = 0 }) {
     this.id = id;
     this.teamId = teamId;
     this.shooterUnitId = shooterUnitId;
     this.shooterSoldierId = shooterSoldierId;
     this.weaponType = weaponType;
+    this.homingId = homingId;
 
     // Archer body-centre position. Kept for the duration/arcHeight
     // computation (which measures shooter-to-target distance, not
@@ -128,6 +129,11 @@ export class Projectile {
            + this.arcHeight * 4 * t * (1 - t);
 
     return t < 1;
+  }
+
+  retarget(x, z) {
+    this.toX = x;
+    this.toZ = z;
   }
 
   get landed() {

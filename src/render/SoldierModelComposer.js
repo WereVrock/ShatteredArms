@@ -39,6 +39,7 @@ import { mergeGeometries } from './mesh/MeshMerge.js';
 import { cachedGeometry } from './mesh/MeshCache.js';
 import { computeKneelPoseParts, KNEEL_POSE_COUNT } from './KneelPose.js';
 import { layoutMegabowDeploy } from './mesh/MegabowBuilder.js';
+import { RACE_LOOKS, isRaceBodyVariant } from './mesh/RaceBodies.js';
 
 // Walk-cycle constants. MUST match SoldierView.js — the pose geometries
 // are baked at these amplitudes and phase offsets, and the view picks a
@@ -65,7 +66,11 @@ const SWORD_ARM_ANCHORS = {
   goblinElite:   { shoulderX: 0.10, shoulderY: 0.52, shoulderZ: 0.05, handX: 0.14, handY: 0.38, handZ: 0.05 },
   goblinSlave:   { shoulderX: 0.10, shoulderY: 0.52, shoulderZ: 0.05, handX: 0.14, handY: 0.38, handZ: 0.05 },
   hobgoblin:     { shoulderX: 0.16, shoulderY: 0.72, shoulderZ: 0.02, handX: 0.22, handY: 0.55, handZ: 0.02 },
-  goblinWarlord: { shoulderX: 0.13, shoulderY: 0.62, shoulderZ: 0.04, handX: 0.18, handY: 0.47, handZ: 0.04 }
+  goblinWarlord: { shoulderX: 0.13, shoulderY: 0.62, shoulderZ: 0.04, handX: 0.18, handY: 0.47, handZ: 0.04 },
+  // Armless trolls: the club floats just in front of and below the shoulder.
+  troll:         { shoulderX: 0.165, shoulderY: 0.83, shoulderZ: 0.08, handX: 0.25, handY: 0.6, handZ: 0.16 },
+  trollJuvenile: { shoulderX: 0.158, shoulderY: 0.826, shoulderZ: 0.078, handX: 0.24, handY: 0.6, handZ: 0.15 },
+  trollYoungling: { shoulderX: 0.15, shoulderY: 0.82, shoulderZ: 0.075, handX: 0.23, handY: 0.6, handZ: 0.14 }
 };
 
 const BOW_ARM_ANCHORS = {
@@ -194,7 +199,8 @@ function extractLegSide(hip) {
       }
     }
   }
-  return { hip, mesh, knee, shin };
+  // Bent-legged bodies take a shorter stride (see TrollBody.js).
+  return { hip, mesh, knee, shin, gait: hip.userData.gait };
 }
 
 // Bakes one walk-cycle pose into a single merged geometry. `phase` is in
@@ -218,16 +224,17 @@ export function computeLegPoseParts(
   swingRad = WALK_LEG_SWING_RAD,
   kneeSwingRad = KNEE_SWING_RAD
 ) {
+  const gait = leftSide.gait || 1;
   const isRest = phase < 0;
   const p = isRest ? 0 : phase * Math.PI * 2;
-  const swing = isRest ? 0 : Math.sin(p) * swingRad;
+  const swing = isRest ? 0 : Math.sin(p) * swingRad * gait;
   const cosP = isRest ? 0 : Math.cos(p);
   const leftKneeRot = isRest
     ? 0
-    : KNEE_BASE_RAD + kneeSwingRad * Math.max(0, -cosP);
+    : (KNEE_BASE_RAD + kneeSwingRad * Math.max(0, -cosP)) * gait;
   const rightKneeRot = isRest
     ? 0
-    : KNEE_BASE_RAD + kneeSwingRad * Math.max(0, cosP);
+    : (KNEE_BASE_RAD + kneeSwingRad * Math.max(0, cosP)) * gait;
 
   const parts = [];
 
@@ -382,6 +389,7 @@ function attachStaticLegs(body, bodyVariant) {
   if (!rig) {
     const pos = (o) => ({ x: o.position.x, y: o.position.y, z: o.position.z });
     const snap = (side) => ({
+      gait: side.gait,
       hip: { position: pos(side.hip) },
       mesh: { position: pos(side.mesh), geometry: side.mesh.geometry },
       knee: side.knee ? { position: pos(side.knee) } : null,
@@ -467,14 +475,24 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       body = SoldierMeshFactory.createGoblinWarlordBody(color);
     } else if (isHobgoblin) {
       body = SoldierMeshFactory.createHobgoblinBody(color);
+    } else if (isRaceBodyVariant(bodyVariant)) {
+      body = SoldierMeshFactory.createRaceBody(bodyVariant, color, unitTypeDef.helmetType, !!officerRank);
     } else {
       body = SoldierMeshFactory.createBlobBody(color, unitTypeDef.helmetType);
     }
     if (!isRiderless) rider.add(body);
+    // Elf / dwarf / orc size: the whole rider (shield, weapon, insignia too).
+    if (!isRiderless && isRaceBodyVariant(bodyVariant)) rider.scale.setScalar(RACE_LOOKS[bodyVariant].scale);
 
     if (!isRiderless && !isMounted(unitTypeDef)) {
       attachStaticLegs(body, bodyVariant);
     }
+
+    // Broad or slender races carry their weapons further out or in.
+    const reach = isRaceBodyVariant(bodyVariant) ? RACE_LOOKS[bodyVariant].reach : 0;
+    const reachOut = (anchor) => reach
+      ? { ...anchor, shoulderX: anchor.shoulderX + reach, handX: anchor.handX + reach }
+      : anchor;
 
     let horseBase = null;
     if (isMounted(unitTypeDef)) {
@@ -533,11 +551,11 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
         ? SoldierMeshFactory.createSwordScythe()
         : useMegabow
           ? SoldierMeshFactory.createMegabow()
-          : WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, unitTypeDef.clubWeapon === true);
+          : WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, unitTypeDef.clubWeapon === true, color);
       weapon.rotation.order = 'YXZ';
 
-      if (!useBeastScythe && unitTypeDef.weaponType === 'sword') {
-        const anchor = SWORD_ARM_ANCHORS[bodyVariant] || SWORD_ARM_ANCHORS.blob;
+      if (!useBeastScythe && (unitTypeDef.weaponType === 'sword' || unitTypeDef.weaponType === 'giantClub')) {
+        const anchor = reachOut(SWORD_ARM_ANCHORS[bodyVariant] || SWORD_ARM_ANCHORS.blob);
         weapon.position.set(anchor.handX, anchor.handY, anchor.handZ);
         weaponArm = new THREE.Group();
         weaponArm.position.set(anchor.shoulderX, anchor.shoulderY, anchor.shoulderZ);
@@ -559,7 +577,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
           ? CREW_MEGABOW_ANCHOR
           : (crewRole === 'carrier'
             ? CREW_CARRIER_BOW_ANCHOR
-            : (BOW_ARM_ANCHORS[bodyVariant] || BOW_ARM_ANCHORS.blob));
+            : reachOut(BOW_ARM_ANCHORS[bodyVariant] || BOW_ARM_ANCHORS.blob));
         weapon.position.set(anchor.handX, anchor.handY, anchor.handZ);
         weaponArm = new THREE.Group();
         weaponArm.position.set(anchor.shoulderX, anchor.shoulderY, anchor.shoulderZ);
@@ -572,7 +590,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
 
         const quiverAnchor = QUIVER_ANCHORS[bodyVariant] || QUIVER_ANCHORS.blob;
         const quiver = SoldierMeshFactory.createQuiver();
-        quiver.position.set(quiverAnchor.x, quiverAnchor.y, quiverAnchor.z);
+        quiver.position.set(quiverAnchor.x, quiverAnchor.y, quiverAnchor.z - reach * 0.6);
         quiver.rotation.z = quiverAnchor.tiltZ;
         if (usesSmallScaleKit) quiver.scale.setScalar(GOBLIN_WEAPON_SCALE);
         if (crewRole !== 'carrier') body.add(quiver);
@@ -580,6 +598,13 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
         if (usesSmallScaleKit) {
           weapon.scale.setScalar(GOBLIN_WEAPON_SCALE);
           weapon.position.multiplyScalar(GOBLIN_WEAPON_SCALE);
+        }
+        if (reach) weapon.position.x += (weapon.position.x < 0 ? -reach : reach);
+        const grip = RACE_LOOKS[bodyVariant]?.grip;
+        if (grip) {
+          weapon.position.x += weapon.position.x < 0 ? -grip.x : grip.x;
+          weapon.position.y += grip.y;
+          weapon.position.z += grip.z;
         }
         body.add(weapon);
       }

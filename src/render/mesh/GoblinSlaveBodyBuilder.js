@@ -14,7 +14,8 @@
 //
 // STRUCTURE (same as GoblinBodyBuilder, minus the waist wrap, plus the
 // collar):
-//   body-space skin : lower torso + head + nose + 2 ears (merged)
+//   body-space skin : lower torso; the head is the common goblin's
+//                     seeded head (GoblinLook.addGoblinHead, no cloth)
 //   upper-torso skin: inside the slouch pivot, merged with the hunch
 //   loincloth       : GoblinRags.createLoincloth, shorter scale
 //   collar          : dark iron band around the neck (separate mesh)
@@ -27,11 +28,12 @@
 // height, so it reads as a band at the base of the neck.
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
-import { mergeGeometries, partMatrix, poseMatrix } from './MeshMerge.js';
+import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import {
   createRagMaterial,
   createLoincloth
 } from './GoblinRags.js';
+import { rollGoblinLook, goblinSkinColor, addGoblinHead, profileRadiusAt, makeRng } from './GoblinLook.js';
 
 // --- leg proportions -------------------------------------------------------
 // Identical to GoblinBodyBuilder's. A slave is a common goblin, not a
@@ -62,18 +64,6 @@ const GOBLIN_HEAD_RADIUS = 0.13;
 const GOBLIN_HEAD_FORWARD_EXTRA = 0.025;
 const GOBLIN_HEAD_Y = GOBLIN_TOP_Y + GOBLIN_HEAD_RADIUS * 0.60;
 const GOBLIN_HEAD_Z = GOBLIN_TOP_Z + GOBLIN_HEAD_FORWARD_EXTRA;
-
-// --- ears ------------------------------------------------------------------
-
-const GOBLIN_EAR_LENGTH = 0.17;
-function goblinEarDirection(side) {
-  return new THREE.Vector3(side * 0.30, -0.50, -0.80).normalize();
-}
-
-// --- skin tint -------------------------------------------------------------
-
-const GOBLIN_GREEN = 0x6a8a3a;
-const GOBLIN_TINT  = 0.55;
 
 // --- rags ------------------------------------------------------------------
 
@@ -135,16 +125,34 @@ const SLAVE_COLLAR_HEIGHT        = 0.045;
 
 // --- builder ---------------------------------------------------------------
 
-export function createGoblinSlaveBody(color) {
-  const group = new THREE.Group();
+// Per-slave look: the common goblin's skin and head roll (GoblinLook.js, no
+// head cloth), plus what captivity left on the body: hump size and lash
+// scars across the back. APPEND new rolls only.
+const LASH_COLOR = 0x4a2a22;
 
-  const skinColor = new THREE.Color(color).lerp(
-    new THREE.Color(GOBLIN_GREEN), GOBLIN_TINT
-  );
-  const mat = new THREE.MeshLambertMaterial({ color: skinColor });
+function rollSlaveMarks(seed) {
+  const rng = makeRng(seed === undefined || seed === null ? seed : (seed ^ 0x51a7e5) | 0);
+  return {
+    hump: [0.75, 1, 1, 1.3][Math.floor(rng() * 4)],
+    lashes: [0, 1, 2, 3, 3][Math.floor(rng() * 5)],
+    lashTilt: rng() < 0.5 ? 1 : -1
+  };
+}
+
+// seed: soldier id; omit for a random look. blocky: tier 0 faceted head.
+export function createGoblinSlaveBody(color, seed, blocky = false) {
+  const group = new THREE.Group();
+  const look = rollGoblinLook(seed);
+  const marks = rollSlaveMarks(seed);
+
+  // Per-instance: SoldierView tints this toward black as HP drops.
+  const mat = new THREE.MeshLambertMaterial({ color: goblinSkinColor(color, look) });
   const ragMat = createRagMaterial(color);
 
-  addBodySkin(group, mat);
+  // Lower torso first (the instancer's flicker audit uses the first mesh as
+  // the body origin), then the head.
+  addLowerTorso(group, mat);
+  addGoblinHead(group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false, blocky });
 
   // Only the loincloth. Waist wraps (belt + fringe) are exactly the
   // "issued gear" a slave has been stripped of — the cloth that remains
@@ -160,7 +168,8 @@ export function createGoblinSlaveBody(color) {
 
   group.add(createSlaveCollar(color));
 
-  addUpperTorsoAndHunch(group, mat);
+  const pivot = addUpperTorsoAndHunch(group, mat, marks.hump);
+  if (marks.lashes) pivot.add(createLashes(marks));
   addGoblinLegs(group, mat);
 
   group.userData.baseMaterial = mat;
@@ -168,69 +177,45 @@ export function createGoblinSlaveBody(color) {
   return group;
 }
 
-// --- lower torso + head + nose + ears (body-space skin mesh) --------------
+// --- lower torso (body-space skin mesh) -----------------------------------
 
-function addBodySkin(group, mat) {
-  const geo = cachedGeometry('goblinSlave.bodySkinGeo', () => {
-    const entries = [
-      {
-        geometry: new THREE.LatheGeometry(GOBLIN_LOWER_PROFILE, GOBLIN_TORSO_RADIAL_SEGMENTS)
-      }
-    ];
+function addLowerTorso(group, mat) {
+  const geo = cachedGeometry('goblinSlave.lowerSkinGeo', () =>
+    new THREE.LatheGeometry(GOBLIN_LOWER_PROFILE, GOBLIN_TORSO_RADIAL_SEGMENTS));
+  group.add(new THREE.Mesh(geo, mat));
+}
 
-    {
-      const headGeo = new THREE.SphereGeometry(GOBLIN_HEAD_RADIUS, 10, 8);
-      headGeo.scale(1, 0.9, 1);
+// Lash scars: dark slanted welts across the back, below the hump (slouch-
+// pivot-local, lying on the upper torso's surface).
+function createLashes(marks) {
+  const geo = cachedGeometry(`goblinSlave.lashGeo.${marks.lashes}.${marks.lashTilt}`, () => {
+    const entries = [];
+    for (let i = 0; i < marks.lashes; i++) {
+      const y = 0.045 + i * 0.045;
+      const r = profileRadiusAt(GOBLIN_UPPER_PROFILE, y);
       entries.push({
-        geometry: headGeo,
-        matrix: partMatrix(0, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z)
+        geometry: new THREE.BoxGeometry(r * 1.45, 0.01, 0.016),
+        matrix: partMatrix(0, y, -r * 0.95, 0, 0, marks.lashTilt * (0.35 + i * 0.12))
       });
     }
-
-    entries.push({
-      geometry: new THREE.ConeGeometry(0.042, 0.20, 6),
-      matrix: partMatrix(
-        0,
-        GOBLIN_HEAD_Y - 0.015,
-        GOBLIN_HEAD_Z + GOBLIN_HEAD_RADIUS - 0.02,
-        Math.PI / 2 + 0.45, 0, 0
-      )
-    });
-
-    const up = new THREE.Vector3(0, 1, 0);
-    for (const side of [-1, 1]) {
-      const dir = goblinEarDirection(side);
-      const base = new THREE.Vector3(
-        side * (GOBLIN_HEAD_RADIUS - 0.030),
-        GOBLIN_HEAD_Y + 0.020,
-        GOBLIN_HEAD_Z - 0.010
-      );
-
-      const position = base.clone().addScaledVector(dir, GOBLIN_EAR_LENGTH / 2);
-      const quaternion = new THREE.Quaternion().setFromUnitVectors(up, dir);
-      const scale = new THREE.Vector3(0.22, 1, 1);
-
-      entries.push({
-        geometry: new THREE.ConeGeometry(0.035, GOBLIN_EAR_LENGTH, 4),
-        matrix: poseMatrix(position, quaternion, scale)
-      });
-    }
-
     return mergeGeometries(entries);
   });
-
-  group.add(new THREE.Mesh(geo, mat));
+  const mat = cachedMaterial('goblinSlave.lashMat', () =>
+    new THREE.MeshLambertMaterial({ color: LASH_COLOR }));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData.noShadow = true;
+  return mesh;
 }
 
 // --- upper torso + hunch (slouch-pivot-local skin mesh) -------------------
 
-function addUpperTorsoAndHunch(group, mat) {
+function addUpperTorsoAndHunch(group, mat, hump = 1) {
   const pivot = new THREE.Group();
   pivot.position.set(0, GOBLIN_WAIST_Y, 0);
   pivot.rotation.x = GOBLIN_SLOUCH_RAD;
 
-  const geo = cachedGeometry('goblinSlave.upperSkinGeo', () => {
-    const humpGeo = new THREE.SphereGeometry(HUMP_RADIUS, 8, 6);
+  const geo = cachedGeometry(`goblinSlave.upperSkinGeo.${hump}`, () => {
+    const humpGeo = new THREE.SphereGeometry(HUMP_RADIUS * hump, 8, 6);
     humpGeo.scale(1.20, 0.85, 0.95);
 
     return mergeGeometries([
@@ -246,6 +231,7 @@ function addUpperTorsoAndHunch(group, mat) {
   pivot.add(new THREE.Mesh(geo, mat));
 
   group.add(pivot);
+  return pivot;
 }
 
 // --- collar (body-space metal mesh) ---------------------------------------

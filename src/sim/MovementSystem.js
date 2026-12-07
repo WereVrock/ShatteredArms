@@ -359,7 +359,8 @@ export class MovementSystem {
     soldier.currentSpeed = speed;
     soldier.movedThisTick = false;
 
-    const decay = CombatConfig.charge.knockbackDecayPerTick;
+    // A leap keeps its speed so it lands where it was aimed.
+    const decay = soldier.leaping ? 1 : CombatConfig.charge.knockbackDecayPerTick;
     soldier.knockbackVel.x *= decay;
     soldier.knockbackVel.z *= decay;
     soldier.airborneTicksLeft--;

@@ -133,7 +133,15 @@ function crossbowLayer() {
   return megabowLayer({ wood: SIL, metal: SIL, cut: CUT });
 }
 
+function giantClubLayer() {
+  return `
+    <polygon points="31,92 41,92 49,44 23,44" fill="${SIL}"/>
+    <ellipse cx="36" cy="28" rx="21" ry="25" fill="${SIL}"/>
+  `;
+}
+
 const WEAPON_LAYERS = {
+  giantClub: giantClubLayer,
   sword: swordLayer,
   spear: spearLayer,
   bow:   bowLayer,
@@ -193,6 +201,7 @@ const WEAPON_CENTERS = {
   lance: { cx: 36, cy: 47 },
   bow:   { cx: 61, cy: 50 },
   club:  { cx: 36, cy: 51 },
+  giantClub:  { cx: 36, cy: 47 },
   shortSpear: { cx: 36, cy: 53 },
   crossbow:   { cx: 54, cy: 50 }
 };

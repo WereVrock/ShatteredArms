@@ -621,6 +621,11 @@ _showGameplay() {
     );
     this._panel.appendChild(this._musicVolumeRow);
 
+    this._panel.appendChild(this._buildToggleRow('Battle sounds', 'sfxEnabled'));
+    this._panel.appendChild(this._buildSliderRow(
+      'Sound volume', 'sfxVolume', { min: 0, max: 1, step: 0.05 }
+    ));
+
     // Re-sync whenever the Music toggle changes so the volume slider
     // disables / re-enables at once. The store subscription would catch
     // this too, but doing it directly keeps the visual state in lockstep

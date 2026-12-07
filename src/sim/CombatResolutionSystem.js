@@ -3,6 +3,7 @@ import { OfficerStats } from '../config/OfficerConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
 import { isCavalry } from '../config/UnitClasses.js';
 import { raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
+import { holdsOn } from './LastStand.js';
 import { Property } from '../config/Properties.js';
 import { ShieldBlockCalculator } from './ShieldBlockCalculator.js';
 import { UncannyApproach } from './UncannyApproach.js';
@@ -64,7 +65,9 @@ const UNBROKEN_REST_DELAY_SECONDS = 1;
 //
 // Routing soldiers neither attack nor defend — they flee.
 export class CombatResolutionSystem {
-  constructor() {
+  constructor(spatialGrid = null) {
+    this.spatialGrid = spatialGrid;
+    this._areaBuf = [];
     this.events = [];
     // Internal tick counter. Used only to gate tick-based cooldowns
     // (Blood Fury). Not exposed outside this class — the sim's global
@@ -105,6 +108,8 @@ export class CombatResolutionSystem {
       // 'staggered'` check guards against a soldier who was knocked down
       // mid-stagger — their state is 'knockedDown' now, and we must not
       // clobber the knockdown by restoring the old logical state here.
+      if (attacker.lastStandTicks > 0) attacker.lastStandTicks--;
+
       if (attacker.staggerTicksLeft > 0) {
         attacker.staggerTicksLeft--;
         if (attacker.staggerTicksLeft === 0 && attacker.state === 'staggered') {
@@ -120,6 +125,7 @@ export class CombatResolutionSystem {
       }
 
       if (attacker.state === 'routing' || attacker.state === 'shattered') continue;
+      if (attacker.leaping) continue;
 
       // Which soldier is this attacker hitting this tick?
       //
@@ -142,6 +148,8 @@ export class CombatResolutionSystem {
       }
 
       const defender = defenderId ? byId.get(defenderId) : null;
+      // Out of reach while he is in the air.
+      if (defender && defender.leaping && defender.isAlive()) continue;
       if (!defender || !defender.isAlive()) {
         if (isPassingAttack) {
           // Contact ended — target died or was removed. Clear the
@@ -185,6 +193,7 @@ export class CombatResolutionSystem {
 
     this._regenerateIdleFatigue(allSoldiers);
     this._regenerateRestingChampions(allSoldiers, unitsById);
+    this._regenerate(allSoldiers);
   }
 
 _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
@@ -366,6 +375,11 @@ const baseSpeedMult = frontalVsSpearman
     if (!isOpportunistic) {
       this._resolveSupportStrikes(attacker, defender, unitsById);
       if (!attacker.isAlive()) return;
+    }
+
+    if (attacker.unitTypeDef.areaStrike) {
+      this._resolveAreaStrike(attacker, defender, matchup);
+      return;
     }
 
     const chargeCfg = CombatConfig.charge;
@@ -793,6 +807,84 @@ const baseSpeedMult = frontalVsSpearman
     return Math.max(1, Math.round(CombatConfig.baseMeleeCooldownTicks / speed));
   }
 
+  // Area strike (giant club): one to-hit roll, then every enemy within
+  // areaStrike.radius of the target is struck and flung by mass. A shield
+  // saves the HP but not the footing.
+  _resolveAreaStrike(attacker, defender, matchup) {
+    if (rand() > Math.min(1, CombatConfig.baseToHitChance * matchup.toHitMod)) {
+      this.events.push({ type: 'miss', attackerId: attacker.id, defenderId: defender.id });
+      return;
+    }
+    const { mass, radius } = attacker.unitTypeDef.areaStrike;
+    const weaponType = attacker.unitTypeDef.weaponType;
+    const chargeCfg = CombatConfig.charge;
+    const cx = defender.pos.x;
+    const cz = defender.pos.z;
+    // Snapshot first: the strike throws and kills while we go.
+    const victims = [defender];
+    if (this.spatialGrid) {
+      for (const s of this.spatialGrid.queryNearbyInto(this._areaBuf, cx, cz, 1)) {
+        if (s === defender || s.teamId === attacker.teamId || !s.isAlive() || s.leaping) continue;
+        const dx = s.pos.x - cx;
+        const dz = s.pos.z - cz;
+        if (dx * dx + dz * dz <= radius * radius) victims.push(s);
+      }
+    }
+
+    for (const victim of victims) {
+      const ratio = mass / victim.effectiveMass;
+      const blocked = rand() < ShieldBlockCalculator.computeBlockChance(victim, attacker.pos, weaponType);
+
+      if (ratio >= chargeCfg.minMassRatioForKnockback) {
+        this._applyFling(attacker, victim, blocked ? ratio * 0.5 : ratio);
+        victim.state = 'knockedDown';
+        victim.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks;
+        this.events.push({ type: 'knockdown', attackerId: attacker.id, defenderId: victim.id });
+      } else {
+        this._applyNudge(attacker, victim,
+          Math.min(chargeCfg.maxNormalShove, ratio * chargeCfg.normalShovePerMassRatio));
+      }
+
+      if (blocked) {
+        victim.shieldHp -= matchup.shieldDamage;
+        this.events.push({ type: 'block', attackerId: attacker.id, defenderId: victim.id });
+        if (victim.shieldHp <= 0) {
+          victim.shieldHp = 0;
+          victim.hasShield = false;
+          this.events.push({ type: 'shieldBreak', defenderId: victim.id });
+        }
+        continue;
+      }
+
+      let damage = matchup.damage * raceOfSoldier(attacker).damageMultiplier;
+      const incoming = victim.unitTypeDef.incomingDamageMultipliers
+        ?? raceOfSoldier(victim).incomingDamageMultipliers;
+      damage *= incoming[weaponType] ?? 1;
+      if (victim.isUndead) damage *= SkeletonDamageModifiers[weaponType] ?? 1;
+      if (victim.combatMods?.damageTakenFlat) {
+        damage = Math.max(1, damage - victim.combatMods.damageTakenFlat);
+      }
+      this._applyDamageToSoldier(victim, damage, attacker, matchup);
+      if (!victim.isAlive()) this._applyHealOnKill(attacker);
+    }
+  }
+
+  // Throw directly away from the striker, proportional to the mass ratio.
+  _applyFling(attacker, victim, ratio) {
+    const cfg = CombatConfig.charge;
+    const dx = victim.pos.x - attacker.pos.x;
+    const dz = victim.pos.z - attacker.pos.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d <= 0.001) return;
+    let vel = Math.min(cfg.maxKnockbackVelocity, ratio * CombatConfig.areaStrike.velocityPerRatio);
+    if (victim.isUndead) vel *= cfg.skeletonKnockbackMult;
+    victim.knockbackVel.x = (dx / d) * vel;
+    victim.knockbackVel.z = (dz / d) * vel;
+    victim.airborneTicksLeft = cfg.knockbackDurationTicks;
+    victim.airborneTotalTicks = cfg.knockbackDurationTicks;
+    victim.throwPeakHeight = Math.min(cfg.maxThrowHeight, vel * cfg.throwHeightPerVelocity);
+  }
+
 // Charge throw: gives the defender a real velocity that MovementSystem
   // integrates over the next few ticks. Distance scales with attacker
   // momentum and inverse defender mass; skeletons fly further.
@@ -865,7 +957,7 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
     charger.hp -= dmg;
     this.events.push({ type: 'braceCounter', attackerId: spearman.id, defenderId: charger.id });
 
-    if (charger.hp <= 0) {
+    if (charger.hp <= 0 && !holdsOn(charger)) {
       charger.hp = 0;
       charger.state = 'dead';
       charger.targetId = null;
@@ -1047,7 +1139,7 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
     if (attacker === defender) return;
 
     attacker.hp -= mods.retaliationDamage;
-    if (attacker.hp <= 0) {
+    if (attacker.hp <= 0 && !holdsOn(attacker)) {
       attacker.hp = 0;
       attacker.state = 'dead';
       attacker.targetId = null;
@@ -1163,7 +1255,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
       AIDebugLog.combatHit(0, champion.id, target.id, blastDamage,
         Math.max(0, target.hp), target.maxHp);
 
-      if (target.hp <= 0) {
+      if (target.hp <= 0 && !holdsOn(target)) {
         target.hp = 0;
         target.state = 'dead';
         target.targetId = null;
@@ -1240,7 +1332,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
       this.events.push({ type: 'stagger', defenderId: defender.id });
     }
 
-    if (defender.hp <= 0) {
+    if (defender.hp <= 0 && !holdsOn(defender)) {
       // A charging chargob beast keeps charging for a moment after a lethal blow.
       if (defender.chargeActive === true && ChargobCharge.deathThroes(defender)) return;
       // Orphaned Mount: intercept the death of a mounted blood guard
@@ -1430,6 +1522,16 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
           (s.inHeat === true ? TerrainConfig.heat.regenMult : 1);
         s.fatigue = Math.min(CombatConfig.fatigue.max, s.fatigue + regen);
       }
+    }
+  }
+
+  // Property.REGENERATION: a slice of max HP back at a fixed interval.
+  _regenerate(allSoldiers) {
+    for (const s of allSoldiers) {
+      if (!s.isAlive() || s.hp >= s.maxHp || !soldierHasProperty(s, Property.REGENERATION)) continue;
+      const regen = raceOfSoldier(s).regeneration;
+      if (!regen || this._tick % Math.round(regen.seconds * CombatConfig.tickRateHz) !== 0) continue;
+      s.hp = Math.min(s.maxHp, s.hp + s.maxHp * regen.fraction);
     }
   }
 

@@ -144,6 +144,7 @@ export class ScenarioMenu {
 
   hide() {
     this._closeModal();
+    if (this._globalPicker) { this._globalPicker.dispose(); this._globalPicker = null; }
     this.root.classList.add('hidden');
   }
 
@@ -168,6 +169,13 @@ export class ScenarioMenu {
     sub.className = 'menu-subtitle';
     sub.textContent = 'Choose a scenario';
     panel.appendChild(sub);
+
+    // Global AI difficulty (Best / Weakened / Experimental). Used by every
+    // scenario launched without the per-team customization below, via
+    // AITierPreference -> BattleAI.
+    if (this._globalPicker) this._globalPicker.dispose();
+    this._globalPicker = new AITierPicker();
+    panel.appendChild(this._globalPicker.el);
 
     panel.appendChild(this._buildCustomizeRow());
 

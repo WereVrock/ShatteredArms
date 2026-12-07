@@ -38,6 +38,37 @@ import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import { flat, loftGeometry } from './BlockyHead.js';
+import { SKELETON_BONES } from './SkeletonLook.js';
+
+// Per-horse look (seeded, APPEND rolls only): bone shade, one rib gone,
+// tail length and how the head hangs. Geometry stays cached per variant.
+function hash32(n) {
+  n = n >>> 0;
+  n ^= n >>> 16;
+  n = Math.imul(n, 0x7feb352d);
+  n ^= n >>> 15;
+  n = Math.imul(n, 0x846ca68b);
+  n ^= n >>> 16;
+  return n >>> 0;
+}
+
+function rollHorseLook(seed) {
+  let h = ((seed === undefined || seed === null)
+    ? Math.floor(Math.random() * 0x7fffffff)
+    : seed | 0) >>> 0;
+  h = hash32(h ^ 0x0b0e4a5e);
+  const roll = (n) => {
+    h = hash32(h + 0x9e3779b9);
+    return h % n;
+  };
+  return {
+    bone: SKELETON_BONES[roll(SKELETON_BONES.length)],
+    rib: [-1, -1, 1, 2, 3][roll(5)],        // index of the missing rib, -1 none
+    tail: 2 + roll(3),                       // bone segments left in the tail
+    headX: [-0.12, 0, 0, 0.18][roll(4)],     // head raised / hanging
+    headZ: [0, 0, -0.14, 0.14][roll(4)]      // head cocked sideways
+  };
+}
 
 // Palette matched to SkeletonBodyBuilder so rider and mount read as one
 // material family. Both are cached — every skeleton horse shares them.
@@ -97,18 +128,21 @@ const TAIL_SEGMENT_SPAN  = 0.22;
 
 // blocky: tier 0 (close-up) faceted skull with a separate jaw and teeth, and
 // jointed bone legs (see addSkullT0 / addLegsT0).
-export function createSkeletonHorseBase(blocky = false) {
+// seed: soldier id; omit for a random look.
+export function createSkeletonHorseBase(blocky = false, seed) {
   const group = new THREE.Group();
+  const look = rollHorseLook(seed);
 
-  const boneMat = cachedMaterial('skelHorse.boneMat', () =>
-    new THREE.MeshLambertMaterial({ color: BONE_COLOR }));
+  const boneMat = look.bone === BONE_COLOR
+    ? cachedMaterial('skelHorse.boneMat', () => new THREE.MeshLambertMaterial({ color: BONE_COLOR }))
+    : cachedMaterial(`skelHorse.boneMat.${look.bone}`, () => new THREE.MeshLambertMaterial({ color: look.bone }));
   const darkMat = cachedMaterial('skelHorse.darkMat', () =>
     new THREE.MeshLambertMaterial({ color: DARK_COLOR }));
 
   // --- bone body: spine + ribs + pelvis + sockets + withers + scapula ---
   // Everything that hangs directly on the mount group (no nested pivot)
   // and uses the bone material.
-  const boneBodyGeo = cachedGeometry('skelHorse.boneBodyGeo', () => {
+  const boneBodyGeo = cachedGeometry(`skelHorse.boneBodyGeo.${look.rib}`, () => {
     const entries = [];
 
     // Spine: thin bone running the length of the skeleton, high on the
@@ -125,6 +159,7 @@ export function createSkeletonHorseBase(blocky = false) {
     // is the largest; each successive rib behind it is smaller, so the
     // ribcage narrows toward the pelvis the way a real ribcage does.
     for (let i = 0; i < RIB_COUNT; i++) {
+      if (i === look.rib) continue;
       const t = RIB_COUNT === 1 ? 0 : i / (RIB_COUNT - 1);
       const scale = 1 - t * 0.45;
       const z = RIB_FRONT_Z + (RIB_BACK_Z - RIB_FRONT_Z) * t;
@@ -186,9 +221,12 @@ export function createSkeletonHorseBase(blocky = false) {
   // --- head group: bone parts and dark parts merged inside head frame --
   if (blocky) addSkullT0(group, boneMat, darkMat);
   else addSkull(group, boneMat, darkMat);
+  const head = group.children[group.children.length - 1];
+  head.rotation.x += look.headX;
+  head.rotation.z += look.headZ;
 
   // --- tail group: four bone segments merged inside tail frame ---------
-  addTail(group, boneMat);
+  addTail(group, boneMat, look.tail);
 
   // --- legs: four pivots, never merged (they animate) ------------------
   addLegs(group, boneMat, blocky);
@@ -292,14 +330,14 @@ function addSkull(group, boneMat, darkMat) {
 
 // Tail: chain of shrinking bone spheres. Same anchor and droop angle as
 // the flesh mount's tail. Merged into one mesh inside the tail group.
-function addTail(group, mat) {
+function addTail(group, mat, segments = TAIL_SEGMENT_COUNT) {
   const tail = new THREE.Group();
   tail.position.set(0, 0.48, -0.38);
   tail.rotation.x = -2.6;
 
-  const tailGeo = cachedGeometry('skelHorse.tailGeo', () => {
+  const tailGeo = cachedGeometry(`skelHorse.tailGeo.${segments}`, () => {
     const entries = [];
-    for (let i = 0; i < TAIL_SEGMENT_COUNT; i++) {
+    for (let i = 0; i < segments; i++) {
       const t = i / (TAIL_SEGMENT_COUNT - 1);
       const radius = 0.018 - t * 0.010;
       entries.push({

@@ -12,7 +12,8 @@
 // hide. The old bone
 // spikes were removed by request and stay removed.
 //
-// LOD: all four tiers are the same shape at falling resolution.
+// LOD: all tiers are the same shape at falling resolution.
+//   0 close-up (mid ring count cut into flat facets, see Facet.js),
 //   1 detailed, 2 medium, 3 simple (no small parts), 4 ultra (legs baked in).
 //
 // INDIVIDUALITY. A look is rolled from the soldier id (see rollHoundLook): one
@@ -34,6 +35,7 @@ import { scaledMatrix, mountRng, weightedIndex } from './MountParts.js';
 import { densify, ringAt, REAR_APEX, NOSE_APEX, THIGHS, HOUND_SURFACE } from './HoundShape.js';
 import { surfaceAt } from './BeastWarPaint.js';
 import { addHoundKit } from './HoundWarKit.js';
+import { facetModel } from './Facet.js';
 
 const MOUNT_SCALE = 1.4;
 const RIDER_MOUNT_HEIGHT = 0.30;
@@ -68,6 +70,7 @@ export function rollHoundLook(seed) {
 }
 
 const DETAIL = {
+  0: { sub: 2, radial: 12, sw: 10, sh: 6, tube: 8, round: 6, legRound: 6, small: true, eyes: true },
   1: { sub: 3, radial: 18, sw: 10, sh: 8, tube: 12, round: 8, legRound: 7, small: true, eyes: true },
   2: { sub: 2, radial: 11, sw: 7, sh: 5, tube: 7, round: 6, legRound: 5, small: true, eyes: true },
   3: { sub: 1, radial: 8, sw: 6, sh: 4, tube: 5, round: 4, legRound: 4, small: false, eyes: true },
@@ -330,10 +333,15 @@ function buildHound(tier, seed, teamColor) {
     group.userData.horseLegs = horseLegs;
   }
 
-  addHoundKit(group, tier, seed, teamColor);
+  addHoundKit(group, tier === 0 ? 1 : tier, seed, teamColor);
+  if (tier === 0) facetModel(group);
   group.scale.setScalar(MOUNT_SCALE);
   group.userData.riderMountHeight = RIDER_MOUNT_HEIGHT;
   return group;
+}
+
+export function createCloseupHoundBase(seed, teamColor) {
+  return buildHound(0, seed, teamColor);
 }
 
 export function createHoundBase(seed, teamColor) {

@@ -22,6 +22,9 @@ import { CampaignState } from './campaign/CampaignState.js';
 import { CampaignFlow } from './campaign/CampaignFlow.js';
 import { buildCampaignScenario } from './campaign/CampaignBattleBuilder.js';
 import { CampaignSession } from './campaign/CampaignSession.js';
+import { SagaFlow } from './saga/SagaFlow.js';
+import { SagaState } from './saga/SagaState.js';
+import { buildSagaScenario } from './saga/SagaBattle.js';
 import { SnapshotCodec } from './net/SnapshotCodec.js';
 import { CampaignExitDialog } from './ui/CampaignExitDialog.js';
 import { ProfileStore } from './profile/ProfileStore.js';
@@ -75,6 +78,7 @@ import { singleBiomeIdFor } from './sim/BiomeField.js';
 import { TerrainHoverTip } from './ui/TerrainHoverTip.js';
 import { LoadingScreen } from './ui/LoadingScreen.js';
 import { MusicManager } from './audio/MusicManager.js';
+import { SfxManager } from './audio/SfxManager.js';
 
 // Boot flow: build the menu stack, then either resume whatever was running
 // before the last reload, or show the top-level menu.
@@ -235,6 +239,8 @@ let _diagLoopTimings = null;
 // Shape: { state, simulation } — simulation is filled in once the sim
 // is constructed inside startScenario.
 let activeCampaignBattle = null;
+// The experimental Saga's battle (src/saga), or null. Same idea as above.
+let activeSagaBattle = null;
 
 function _recordLoopTimings(preMs, tickMs, postMs) {
   const arr = _diagLoopTimings;
@@ -303,6 +309,25 @@ function abandonCampaignAndExit() {
 //     the score and wipes the slot; Save & Exit preserves the campaign
 //     so the next Campaign click offers Continue.
 function promptCampaignExit() {
+  if (activeSagaBattle) {
+    campaignExitDialog.show({
+      title: 'Leave the saga battle?',
+      subtitle: 'The saga is saved. This battle starts over when you continue.',
+      onSaveExit: () => {
+        const st = activeSagaBattle.state;
+        st.pausedInBattle = true;
+        SagaState.save(st);
+        activeSagaBattle = null;
+        returnToMainMenu();
+      },
+      onAbandon: () => {
+        SagaState.clear();
+        activeSagaBattle = null;
+        returnToMainMenu();
+      }
+    });
+    return;
+  }
   if (!activeCampaignBattle) {
     returnToMainMenu();
     return;
@@ -333,6 +358,7 @@ TouchUi.init();
 // the player's first click anywhere on the page (browser autoplay
 // policy) — after that, category switches are instant.
 MusicManager.init();
+SfxManager.init();
 
 // Fantasy-themed cursor set + the themed tooltip stylesheet. Cursors
 // apply page-wide, so this must run at boot regardless of whether a
@@ -445,6 +471,7 @@ const modelViewer = new ModelViewer();
 const menu = new MainMenu(menuElement, {
   onScenarios: () => scenarioMenu.show(),
   onCampaign: () => campaignFlow.startNewCampaign(),
+  onSaga: () => sagaFlow.enter(),
   onCustomBattle: () => customBattleSetup.show(ActiveCustomBattle.getLastSetup()),
   onSettings: () => settingsPanel.open('main'),
   onHighScores: () => {
@@ -506,6 +533,19 @@ const campaignFlow = new CampaignFlow({
   },
   exitDialog: campaignExitDialog
 });
+
+// The experimental Saga (src/saga). Its battles run through startScenario
+// like the campaign's; a second battle in one page load reloads first.
+const sagaFlow = new SagaFlow({
+  mainMenu: menu,
+  menuElement,
+  onStartBattle: (state) => {
+    if (battleBuilt) window.location.reload();
+    else launchSagaBattle(state);
+  }
+});
+
+window.sagaFlow = sagaFlow; // console / test access
 
 // A finished campaign battle stays built behind the reward / game-over
 // screens. Going from there to the main menu must reload, or the next battle
@@ -820,6 +860,24 @@ function launchCampaignBattle(state) {
   startScenario(scenario, (sim) => {
     activeCampaignBattle = null;
     campaignFlow.handleBattleEnded(state, sim);
+  });
+}
+
+function launchSagaBattle(state) {
+  ActiveScenario.clear();
+  const b = state.battle;
+  const front = b.frontIds.map(id => state.roster.find(e => e.id === id)).filter(Boolean);
+  if (b.slaves) front.push(b.slaves);
+  const scenario = buildSagaScenario(state, {
+    id: 'battle', title: b.title, front, enemy: b.enemy, biome: b.biome, ruinType: b.ruinType
+  });
+  const panel = menuElement.querySelector('.main-menu-panel');
+  if (panel) panel.remove();
+  menuElement.classList.add('hidden');
+  activeSagaBattle = { state };
+  startScenario(scenario, (sim) => {
+    activeSagaBattle = null;
+    sagaFlow.handleBattleEnded(state, sim);
   });
 }
 
@@ -2060,6 +2118,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       // diffs exactly once per tick — not once per render frame. The
       // arrays are shared read-only with the renderer; no consumer
       // mutates them.
+      SfxManager.playEvents(meleeEvents, rangedEvents);
       hudView.notifySimTick(meleeEvents, rangedEvents);
 
       if (mpHost) mpHost.afterTick();
@@ -2213,6 +2272,7 @@ function startMultiplayerBattle(info) {
 
 // --- Boot -----------------------------------------------------------------
 
+const sagaSave = SagaState.load();
 const campaign = CampaignState.load();
 // True when the player chose "Save & Exit" from a campaign battle. In
 // that case boot must NOT auto-launch the battle — it must show the
@@ -2221,7 +2281,9 @@ const campaign = CampaignState.load();
 // battle (launchCampaignBattle / CampaignFlow.onEnterBattle).
 const campaignPaused = CampaignSession.isPaused();
 
-if (campaign && !campaignPaused) {
+if (sagaSave && sagaSave.phase === 'battle' && sagaSave.battle && !sagaSave.pausedInBattle) {
+  launchSagaBattle(sagaSave);
+} else if (campaign && !campaignPaused) {
   if (campaign.phase === 'battle') {
     launchCampaignBattle(campaign);
   } else {

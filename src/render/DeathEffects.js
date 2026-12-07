@@ -8,6 +8,7 @@ import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
 import { LodTier } from './LodConfig.js';
+import { getTeamColor } from './TeamColors.js';
 import { GraphicsMode } from './GraphicsMode.js';
 import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
 
@@ -34,7 +35,7 @@ class PlantedWeapon {
     const type = soldier.unitTypeDef;
     const variant = soldier.bodyVariant;
     SoldierMeshFactory.setTier(tier);
-    const weapon = WeaponViewFactory.createForWeaponType(type.weaponType, variant, false);
+    const weapon = WeaponViewFactory.createForWeaponType(type.weaponType, variant, false, getTeamColor(soldier.teamId));
     SoldierMeshFactory.setTier(LodTier.DETAILED);
     if (variant === 'goblin' || variant === 'goblinElite') {
       weapon.scale.setScalar(GOBLIN_WEAPON_SCALE);

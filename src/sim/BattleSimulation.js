@@ -17,6 +17,7 @@ import { RoutingExtractionSystem } from './RoutingExtractionSystem.js';
 import { BloodThrallSystem } from './BloodThrallSystem.js';
 import { OrphanedMountSystem } from './OrphanedMountSystem.js';
 import { SpearWallSystem } from './SpearWallSystem.js';
+import { LeapSystem } from './LeapSystem.js';
 import { HoundSystem } from './HoundSystem.js';
 import { ChargobSystem } from './ChargobSystem.js';
 import { CombatConfig } from '../config/CombatConfig.js';
@@ -47,7 +48,7 @@ export class BattleSimulation {
     this.deltaSeconds = 1 / CombatConfig.tickRateHz;
     this.threatFacingSystem = new ThreatFacingSystem();
     this.facingSystem = new FacingSystem(this.deltaSeconds, this.spatialGrid);
-    this.combatResolutionSystem = new CombatResolutionSystem();
+    this.combatResolutionSystem = new CombatResolutionSystem(this.spatialGrid);
     // Arrows are sim-authoritative: ProjectileSystem advances each
     // in-flight arrow and resolves collisions (including cross-unit
     // friendly fire) against every living soldier in range.
@@ -83,6 +84,7 @@ export class BattleSimulation {
     // (only while terrain exists); read through SpearWall.js by movement,
     // formation layout, combat and the cavalry AI.
     this.spearWallSystem = new SpearWallSystem();
+    this.leapSystem = new LeapSystem(this.spatialGrid);
     // Goblin hounds (unit.companions). Runs before TargetingSystem.
     this.houndSystem = new HoundSystem(this.spatialGrid);
     // Chargob beasts (unit.companions of chargob units). Runs before TargetingSystem.
@@ -241,6 +243,8 @@ getAllSoldiers() {
     this.houndSystem.update(this.units, this.unitsById, soldiersById);
     this.chargobSystem.update(this.units, this.unitsById, soldiersById, this.combatResolutionSystem);
     this.targetingSystem.update(allSoldiers, this.unitsById);
+    // Before movement, which integrates the jump this same tick.
+    this.leapSystem.update(allSoldiers, this.unitsById, this.terrain, this.deltaSeconds);
     if (prof) prof.mark('targeting');
     this.movementSystem.profile = prof;
     this.movementSystem.update(allSoldiers, this.unitsById, this.deltaSeconds);

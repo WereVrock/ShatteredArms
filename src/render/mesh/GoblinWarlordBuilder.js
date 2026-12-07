@@ -49,7 +49,9 @@
 // drops. The armor materials are cached (see GoblinWarlordArmor) — they
 // are shared across every Warlord in the session.
 import * as THREE from 'three';
-import { cachedGeometry } from './MeshCache.js';
+import { cachedGeometry, cachedMaterial } from './MeshCache.js';
+import { flat, goblinBlockyHeadEntries, goblinEyesGeometry } from './BlockyHead.js';
+import { facetModel } from './Facet.js';
 import { mergeGeometries, partMatrix, poseMatrix } from './MeshMerge.js';
 import {
   getWarlordMetalMaterial,
@@ -187,7 +189,9 @@ const WARLORD_CAPE_BOTTOM_RADIUS = 0.185;
 
 // --- builder ---------------------------------------------------------------
 
-export function createGoblinWarlordBody(teamColor) {
+// blocky: tier 0 (close-up). The faceted goblin head with a brow ridge, a
+// four-sided nose and red eyes, and every part (armour, cloth) flat-shaded.
+export function createGoblinWarlordBody(teamColor, blocky = false) {
   const group = new THREE.Group();
 
   // Per-instance: SoldierView tints this toward black as HP drops.
@@ -204,8 +208,8 @@ export function createGoblinWarlordBody(teamColor) {
   const capeMat = getWarlordCapeMaterial(teamColor);
   const tabardMat = getWarlordTabardMaterial(teamColor);
 
-  // Body-space skin: lower torso + head + nose + two ears.
-  addBodySkin(group, skinMat);
+  // Body-space skin: lower torso + head + nose.
+  addBodySkin(group, skinMat, blocky);
 
   // Body-space metal: belt.
   group.add(createWarlordBelt(metalMat, {
@@ -247,14 +251,31 @@ export function createGoblinWarlordBody(teamColor) {
 
   addWarlordLegs(group, skinMat);
 
+  if (blocky) {
+    facetModel(group);
+    const eyeMat = cachedMaterial('goblinWarlord.eyeMat.blocky', () =>
+      new THREE.MeshLambertMaterial({ color: 0xc8402a, emissive: 0x3a0800 }));
+    const eyes = new THREE.Mesh(cachedGeometry('goblinWarlord.eyesGeo.blocky', () => {
+      const g = goblinEyesGeometry();
+      g.scale(WARLORD_BLOCKY_SCALE, WARLORD_BLOCKY_SCALE * 0.81, WARLORD_BLOCKY_SCALE);
+      g.translate(0, WARLORD_HEAD_Y, WARLORD_HEAD_Z);
+      return g;
+    }), eyeMat);
+    eyes.userData.noShadow = true;
+    group.add(eyes);
+  }
+
   group.userData.baseMaterial = skinMat;
   return group;
 }
 
 // --- lower torso + head + nose + ears (body-space skin mesh) ---------------
 
-function addBodySkin(group, mat) {
-  const geo = cachedGeometry('goblinWarlord.bodySkinGeo', () => {
+// Tier 0 head: the goblin faceted head, grown to the Warlord's head size.
+const WARLORD_BLOCKY_SCALE = 1.06;
+
+function addBodySkin(group, mat, blocky = false) {
+  const geo = cachedGeometry(blocky ? 'goblinWarlord.bodySkinGeo.blocky' : 'goblinWarlord.bodySkinGeo', () => {
     const entries = [
       {
         geometry: new THREE.LatheGeometry(
@@ -262,6 +283,20 @@ function addBodySkin(group, mat) {
         )
       }
     ];
+    if (blocky) {
+      const S = WARLORD_BLOCKY_SCALE;
+      const head = new THREE.Matrix4().makeTranslation(0, WARLORD_HEAD_Y, WARLORD_HEAD_Z)
+        .multiply(new THREE.Matrix4().makeScale(S, S, S));
+      for (const e of goblinBlockyHeadEntries(0.74, true)) {
+        entries.push({ geometry: e.geometry, matrix: e.matrix ? head.clone().multiply(e.matrix) : head });
+      }
+      // Short, blunt four-sided nose.
+      entries.push({
+        geometry: flat(new THREE.ConeGeometry(0.034, 0.13, 4)),
+        matrix: partMatrix(0, WARLORD_HEAD_Y - 0.03, WARLORD_HEAD_Z + 0.15, Math.PI / 2 + 0.42, 0, 0)
+      });
+      return mergeGeometries(entries);
+    }
 
     // Head: sphere, squashed slightly on Y.
     {

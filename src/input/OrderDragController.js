@@ -4,6 +4,8 @@ import { CombatConfig } from '../config/CombatConfig.js';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { setAttackCursor } from '../ui/MedievalTheme.js';
+import { Gait } from '../sim/Gait.js';
+import { CrewPairing } from '../sim/CrewPairing.js';
 
 const LINE_GAP_BETWEEN_UNITS = 1.0;
 
@@ -860,7 +862,17 @@ _updateGhostPreview(selectedUnits) {
     return total || 3;
   }
 
+  // A right double-click is a run order: the units that can run switch Run on
+  // (the command bar's Run button shows it), crew units keep their own switch.
+  _runIfDoubleClick(units) {
+    if (!this._isDoubleClick) return;
+    for (const u of units) {
+      if (!CrewPairing.isCrewUnit(u) && Gait.unitCanRun(u)) u.setRunEnabled(true);
+    }
+  }
+
   _issueGroupOrder(selectedUnits, x, z, facing, totalWidthUnits, directMarch = false) {
+    this._runIfDoubleClick(selectedUnits);
     const explicitFacing = facing !== undefined && facing !== null;
     // byPlayer: the unit itself decides if its discipline forces a direct march.
     const opts = { directMarch: directMarch, forceFacing: explicitFacing, byPlayer: true };
@@ -920,6 +932,7 @@ _updateGhostPreview(selectedUnits) {
   }
 
   _issueAttackOrder(selectedUnits, enemyUnit) {
+    this._runIfDoubleClick(selectedUnits);
     let issued = false;
     for (const unit of selectedUnits) {
       if (unit.id === enemyUnit.id) continue;

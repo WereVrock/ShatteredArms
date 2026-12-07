@@ -6,6 +6,8 @@ import { numberScenarios } from './helpers.js';
 
 // Core archetype sanity / baseline
 import eliteGoblinsVsHumans from './eliteGoblinsVsHumans.js';
+import newRacesVsHumans from './newRacesVsHumans.js';
+import trollsVsHumans from './trollsVsHumans.js';
 import { bridgeCrossing, wallGapCrossing } from './bridgeCrossing.js';
 import sanity from './sanity.js';
 import baseline from './baseline.js';
@@ -114,6 +116,8 @@ export const SCENARIOS = [
   houndsAcrossWater,
 
   eliteGoblinsVsHumans,
+  newRacesVsHumans,
+  trollsVsHumans,
   bridgeCrossing,
   wallGapCrossing
 ];

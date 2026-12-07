@@ -76,6 +76,7 @@ export function createMediumHumanBody(color, helmetType, seed) {
     const beard = new THREE.Mesh(facialHairGeometry(look.facialHair), hairMat);
     beard.position.y = HEAD_Y;
     beard.userData.noShadow = true;
+    beard.userData.facialHair = true;
     group.add(beard);
   }
 

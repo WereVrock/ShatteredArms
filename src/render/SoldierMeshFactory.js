@@ -15,8 +15,9 @@
 //                (mesh/BlockyHead.js), mesh/SkeletonBodyT0.js (bone legs too),
 //                mesh/SwordBuilderT0.js, horse head + bridle
 //                (mesh/HorseHeadT0.js), skeleton horse skull and legs
-//                (SkeletonHorseBuilder). Families without a tier-0 builder
-//                fall back to tier 1.
+//                (SkeletonHorseBuilder), faceted trolls (TrollBody), faceted
+//                hound / chargob / tuskbeast (mesh/Facet.js). Families without
+//                a tier-0 builder fall back to tier 1.
 //   1 Detailed - the original *Builder.js files.
 //   2 Medium   - mesh/MediumModels.js (humans: mesh/MediumHumanBody.js).
 //   3 Simple   - mesh/SimpleModels.js (humans: mesh/LowHumanBodies.js).
@@ -34,6 +35,7 @@
 import { createBlobBody } from './mesh/BlobBodyBuilder.js';
 import { createMediumHumanBody } from './mesh/MediumHumanBody.js';
 import { createSimpleHumanBody, createUltraHumanBody } from './mesh/LowHumanBodies.js';
+import { createRaceBody } from './mesh/RaceBodies.js';
 import { createGoblinBody } from './mesh/GoblinBodyBuilder.js';
 import { createGoblinEliteBody } from './mesh/GoblinEliteBodyBuilder.js';
 import { createGoblinSlaveBody } from './mesh/GoblinSlaveBodyBuilder.js';
@@ -53,24 +55,27 @@ import { createMegabow } from './mesh/MegabowBuilder.js';
 import { createMegabowHarness } from './mesh/MegabowHarnessBuilder.js';
 import { createLance } from './mesh/LanceBuilder.js';
 import { createSword, createCrudeSword } from './mesh/SwordBuilder.js';
-import { createSwordT0 } from './mesh/SwordBuilderT0.js';
+import { createSwordT0, createRectSwordT0 } from './mesh/SwordBuilderT0.js';
 import { createSkeletonBodyT0 } from './mesh/SkeletonBodyT0.js';
-import { createClub } from './mesh/ClubBuilder.js';
+import { rollSkeletonLook } from './mesh/SkeletonLook.js';
+import { createClub, createGiantClub } from './mesh/ClubBuilder.js';
 import { createHorseBase } from './mesh/HorseBuilder.js';
 import { createSkeletonHorseBase } from './mesh/SkeletonHorseBuilder.js';
-import { createBeastMount } from './mesh/BeastMountBuilder.js';
+import { createBeastMount, createCloseupBeastMount } from './mesh/BeastMountBuilder.js';
 import {
   createMediumBeastMount,
   createSimpleBeastMount,
   createUltraSimpleBeastMount
 } from './mesh/BeastLodModels.js';
 import {
+  createCloseupHoundBase,
   createHoundBase,
   createMediumHoundBase,
   createSimpleHoundBase,
   createUltraSimpleHoundBase
 } from './mesh/HoundBuilder.js';
 import {
+  createCloseupChargobBeast,
   createChargobBeast,
   createMediumChargobBeast,
   createSimpleChargobBeast,
@@ -183,19 +188,37 @@ export const SoldierMeshFactory = {
   setSeed(seed) { _currentSeed = (seed === undefined) ? null : seed; },
 
   createBlobBody: (color, helmetType) => _pickBlob(color, helmetType, seedArg()),
+  // Elf / dwarf / orc: the human body reshaped for the race (see RaceBodies.js).
+  createRaceBody: (race, color, helmetType, officer) =>
+    createRaceBody(race, color, helmetType, seedArg(), _currentTier, officer),
   createGoblinBody: (color) => _pickGoblin(color, seedArg()),
   // The elite has one builder for every tier; far tiers just skip the small
   // gear (see GoblinEliteBodyBuilder).
   createGoblinEliteBody: (color) => createGoblinEliteBody(color, seedArg(), _currentTier),
   // Goblin slave: unique silhouette (collar, loincloth-only) with no
   // simplified variants. Falls through to detailed at every tier.
-  createGoblinSlaveBody: pick(createGoblinSlaveBody, createGoblinSlaveBody, createGoblinSlaveBody, createGoblinSlaveBody),
-  createSkeletonBody: pick(createSkeletonBody, createMediumSkeletonBody, createSimpleSkeletonBody, createUltraSimpleSkeletonBody, createSkeletonBodyT0),
+  // The seed picks skin, head, hump and scars; tier 0 has the faceted head.
+  createGoblinSlaveBody: (color) => createGoblinSlaveBody(color, seedArg(), _currentTier === 0),
+  // The seed picks the bones (shade, skull, jaw, ribs, tilt: SkeletonLook.js).
+  // Tiers 2-3 keep only the bone shade; tier 4 shares one material.
+  createSkeletonBody: (() => {
+    const pickSkeleton = pick(createSkeletonBody, createMediumSkeletonBody, createSimpleSkeletonBody,
+      createUltraSimpleSkeletonBody, createSkeletonBodyT0);
+    return (color, teamColor) => {
+      const body = pickSkeleton(color, teamColor, seedArg());
+      if (_currentTier === 2 || _currentTier === 3) {
+        const bone = rollSkeletonLook(seedArg()).bone;
+        const c = body.userData.baseMaterial.color.set(color);
+        c.lerp(c.clone().setHex(bone), 0.55);
+      }
+      return body;
+    };
+  })(),
   // The seed picks the individual's skin, steel, cloth shade and helmet fitting.
   createHobgoblinBody: (color) => _pickHobgoblin(color, seedArg()),
-  // The Goblin Warlord is a unique character; the detailed-tier armored body
-  // is the only representation.
-  createGoblinWarlordBody: pick(createGoblinWarlordBody, createGoblinWarlordBody, createGoblinWarlordBody, createGoblinWarlordBody),
+  // The Goblin Warlord is a unique character: one body for tiers 1-4, and a
+  // faceted close-up look at tier 0.
+  createGoblinWarlordBody: (color) => createGoblinWarlordBody(color, _currentTier === 0),
   createShield: pick(createShield, createMediumShield, createSimpleShield, createUltraSimpleShield),
   createGoblinShield: pick(createGoblinShield, createMediumGoblinShield, createSimpleGoblinShield, createUltraSimpleShield),
   // Hobgoblin and Warlord shields have only the detailed-tier builder.
@@ -215,8 +238,13 @@ export const SoldierMeshFactory = {
   createMegabowHarness: pick(createMegabowHarness, createMegabowHarness, createMegabowHarness, createMegabowHarness),
   createLance: pick(createLance, createMediumLance, createSimpleLance, createUltraSimpleLance),
   createSword: pick(createSword, createMediumSword, createSimpleSword, createUltraSimpleSword, createSwordT0),
+  // Tier 0 only: rectangular-bladed sword; other tiers fall back to the normal ones.
+  createRectSword: (small = false) => _currentTier === 0
+    ? createRectSwordT0(small ? 0.55 : 1)
+    : (small ? SoldierMeshFactory.createCrudeSword() : SoldierMeshFactory.createSword()),
   // Club: single-tier weapon, one merged mesh, already minimal.
   createClub: pick(createClub, createClub, createClub, createClub),
+  createGiantClub: pick(createGiantClub, createGiantClub, createGiantClub, createGiantClub),
   createCrudeSword: pick(createCrudeSword, createMediumCrudeSword, createSimpleCrudeSword, createUltraSimpleCrudeSword),
   // The seed picks the individual's coat, markings and mane (see HorseBuilder).
   createHorseBase: (() => {
@@ -224,23 +252,30 @@ export const SoldierMeshFactory = {
       (seed) => createHorseBase(seed, true));
     return () => pickHorse(seedArg());
   })(),
-  createSkeletonHorseBase: pick(createSkeletonHorseBase, createMediumSkeletonHorseBase, createSimpleSkeletonHorseBase, createUltraSimpleSkeletonHorseBase,
-    () => createSkeletonHorseBase(true)),
+  // The seed picks bone shade, a missing rib, tail and head pose (tiers 0-1).
+  createSkeletonHorseBase: (() => {
+    const pickSkelHorse = pick((seed) => createSkeletonHorseBase(false, seed), createMediumSkeletonHorseBase,
+      createSimpleSkeletonHorseBase, createUltraSimpleSkeletonHorseBase, (seed) => createSkeletonHorseBase(true, seed));
+    return () => pickSkelHorse(seedArg());
+  })(),
   // Temporary placeholder. Only the detailed-tier builder exists.
   // The seed picks the individual's skin and features (see BeastMountBuilder).
   createBeastMount: (() => {
-    const pickBeast = pick(createBeastMount, createMediumBeastMount, createSimpleBeastMount, createUltraSimpleBeastMount);
+    const pickBeast = pick(createBeastMount, createMediumBeastMount, createSimpleBeastMount, createUltraSimpleBeastMount,
+      createCloseupBeastMount);
     return () => pickBeast(seedArg());
   })(),
   // Goblin war hound. Takes the team colour for its collar, armour and paint.
   // The seed picks the individual's coat, marks and eye colour (see HoundBuilder).
   createHoundBase: (() => {
-    const pickHound = pick(createHoundBase, createMediumHoundBase, createSimpleHoundBase, createUltraSimpleHoundBase);
+    const pickHound = pick(createHoundBase, createMediumHoundBase, createSimpleHoundBase, createUltraSimpleHoundBase,
+      createCloseupHoundBase);
     return (color) => pickHound(seedArg(), color);
   })(),
   // Chargob beast (riderless). Takes the team colour for its girth bands.
   createChargobBeast: (() => {
-    const pickBeast = pick(createChargobBeast, createMediumChargobBeast, createSimpleChargobBeast, createUltraSimpleChargobBeast);
+    const pickBeast = pick(createChargobBeast, createMediumChargobBeast, createSimpleChargobBeast, createUltraSimpleChargobBeast,
+      createCloseupChargobBeast);
     // The seed picks the individual's look (see ChargobBeastBuilder).
     return (color) => pickBeast(color, seedArg());
   })(),

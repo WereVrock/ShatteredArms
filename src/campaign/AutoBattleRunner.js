@@ -105,6 +105,11 @@ export async function runAutoBattle(state, options = {}) {
       sim.combatResolutionSystem.drainEvents();
       sim.projectileSystem.drainEvents();
 
+      if (options.shouldStop && options.shouldStop(sim)) {
+        over = true;
+        break;
+      }
+
       if (sim.isBattleOver()) {
         over = true;
         break;
@@ -123,7 +128,7 @@ export async function runAutoBattle(state, options = {}) {
 
     const reachedCap = !over;
     let stalemate = null;
-    if (reachedCap) {
+    if (reachedCap && !options.noStalemate) {
       const result = BattleStalemate.resolve(sim, startPower, ticks);
       if (result.resolved) {
         stalemate = result;
@@ -131,7 +136,7 @@ export async function runAutoBattle(state, options = {}) {
       }
     }
 
-    if (over) sim.forceExtractRunners();
+    if (over || options.noStalemate) sim.forceExtractRunners();
     return { simulation: sim, ticks, timedOut: reachedCap, stalemate, aborted: false };
   } finally {
     AIDebugLog.enabled = prevLogEnabled;

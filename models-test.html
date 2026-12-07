@@ -21,7 +21,7 @@
 <body>
 <div id="bar">
   <b>MODEL TEST</b>
-  <span>?tiers=1,0 &amp; rows=blob,skeleton,goblin,goblinElite,hobgoblin,blob:horse,skeleton:horse &amp; helm=nasalHelm &amp; weapon=sword</span>
+  <span>rows: riderlessBeast:hound / :chargob / :beast for beasts &middot; ?n=4 &amp; spacing=1 &amp; tiers=1,0 &amp; rows=blob,skeleton,goblin,goblinElite,hobgoblin,blob:horse,skeleton:horse &amp; helm=nasalHelm &amp; weapon=sword</span>
   <button id="front">front</button><button id="side">side</button><button id="top">top</button>
   <button id="head">head close-up</button>
 </div>
@@ -42,7 +42,8 @@ const helmArg = q.get('helm');
 const weapon = q.get('weapon') || 'sword';
 const shield = q.get('shield') === '1';
 const seed0 = Number(q.get('seed') || 7);
-const SPACING = 1.0;
+const SPACING = Number(q.get('spacing') || 1.0);
+const PER = Number(q.get('n') || 4);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x7d96ad);
@@ -55,6 +56,9 @@ document.body.appendChild(renderer.domElement);
 scene.add(new THREE.HemisphereLight(0xdde8f5, 0x5a5440, 1.0));
 const sun = new THREE.DirectionalLight(0xfff2d8, 1.6);
 sun.position.set(-3, 6, 4);
+const backFill = new THREE.DirectionalLight(0xffffff, 0.6);
+backFill.position.set(5, 4, -4);
+scene.add(backFill);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 0.5, far: 30 });
@@ -85,25 +89,25 @@ for (const r of rows) {
   if (r === 'blob' && !helmArg) {
     HELMS.forEach((h, i) => subjects.push({ variant: 'blob', helm: h, seed: seed0 + i * 3 }));
   } else if (r === 'blob') {
-    for (let i = 0; i < 4; i++) subjects.push({ variant: 'blob', helm: helmArg === 'none' ? null : helmArg, seed: seed0 + i * 5 });
+    for (let i = 0; i < PER; i++) subjects.push({ variant: 'blob', helm: helmArg === 'none' ? null : helmArg, seed: seed0 + i * 5 });
   } else {
     const [variant, mod] = r.split(':');
-    for (let i = 0; i < 4; i++) subjects.push({ variant, mounted: mod === 'horse', helm: null, seed: seed0 + i * 5 });
+    for (let i = 0; i < PER; i++) subjects.push({ variant, mounted: !!mod, mountType: mod && mod !== 'horse' ? mod : undefined, helm: helmArg && helmArg !== 'none' ? helmArg : null, seed: seed0 + i * 5 });
   }
 }
 
 // Layout: subjects along X, tiers along -Z.
-const perRow = Math.max(...rows.map((r) => (r === 'blob' && !helmArg ? HELMS.length : 4)));
+const perRow = Math.max(...rows.map((r) => (r === 'blob' && !helmArg ? HELMS.length : PER)));
 let idx = 0;
 let rowIndex = 0;
 for (const r of rows) {
-  const n = r === 'blob' && !helmArg ? HELMS.length : 4;
+  const n = r === 'blob' && !helmArg ? HELMS.length : PER;
   for (let i = 0; i < n; i++) {
     const s = subjects[idx++];
     tiers.forEach((tier, ti) => {
       const def = {
         weaponType: weapon, hasShield: shield, shieldSide: 'left',
-        helmetType: s.helm, unitClasses: [], mounted: !!s.mounted
+        helmetType: s.helm, unitClasses: [], mounted: !!s.mounted, mountType: s.mountType
       };
       SoldierMeshFactory.setTier(tier);
       SoldierMeshFactory.setSeed(s.seed);
@@ -158,6 +162,14 @@ const view = {
     const s = spots[i];
     go([s.x + Math.sin(yaw) * dist, 1.0, s.z + Math.cos(yaw) * dist], [s.x, 0.62, s.z]);
   },
+  // Orbit one subject: distance, yaw (0 = front), target height. tier: show only that tier.
+  at(i, dist = 3, yaw = 0.5, ty = 0.7, tier) {
+    spots.forEach((p) => { p.model.group.visible = tier === undefined || p.tier === tier; });
+    const s = spots[i];
+    go([s.x + Math.sin(yaw) * dist, ty + 0.5, s.z + Math.cos(yaw) * dist], [s.x, ty, s.z]);
+    return `${s.variant} tier ${s.tier}`;
+  },
+  weapons(on = false) { spots.forEach((p) => { if (p.model.weapon) p.model.weapon.visible = on; }); },
   shot() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png').length; }
 };
 window.view = view;

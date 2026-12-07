@@ -18,6 +18,7 @@ import { getRangedRange } from '../config/UnitClasses.js';
 import { WeightedSelect } from './WeightedSelect.js';
 import { unitTypeOf } from './behaviorUtils.js';
 import { ArrowLanes } from './ArrowLanes.js';
+import { arrowExposure } from './ArrowExposure.js';
 
 export class FocusFireCoordinator {
   // archerUnits: this team's ranged units (not defeated).
@@ -57,7 +58,14 @@ export class FocusFireCoordinator {
     }
 
     let target = null;
-    if (objectiveUnit && !objectiveUnit.isDefeated()) {
+    // Experimental (officerTargeting): see _pickOfficerTarget; beats the
+    // shared objective too, since breaking a whole unit is worth more.
+    if (tierCfg?.officerTargeting) {
+      let pool = enemyUnits.filter(e => !e.isDefeated() && archerUnits.some(a => !a.isDefeated() && this._reachFraction(a, e) >= 0.5));
+      if (terrain) pool = pool.filter(e => this._hasFireLane(archerUnits, e, terrain));
+      target = this._pickOfficerTarget(pool, archerUnits);
+    }
+    if (!target && objectiveUnit && !objectiveUnit.isDefeated()) {
       const ec = objectiveUnit.getCenter();
       // Per-archer range: reachability is "can THIS archer unit reach
       // the target", not "is the target within an arbitrary 25-unit
@@ -76,10 +84,16 @@ export class FocusFireCoordinator {
       }
     }
 
+    const officerPick = !!target && !!tierCfg?.officerTargeting && target !== objectiveUnit;
     if (!target) {
       target = this._pickFocusTarget(archerUnits, enemyUnits, postureProfile, tierCfg, terrain);
     }
     if (!target) return;
+    // Experimental (arrowExposure): shields facing the archers stop ~98% of
+    // arrows. Switch to the reachable unit whose men are most exposed from
+    // where our archers stand, unless the pick is a shatter shot that still
+    // gets through.
+    if (tierCfg?.arrowExposure) target = this._exposureTarget(archerUnits, enemyUnits, target, officerPick, terrain);
 
     for (const archerUnit of archerUnits) {
       if (archerUnit.isDefeated()) continue;
@@ -111,6 +125,28 @@ export class FocusFireCoordinator {
         archerUnit.aiFocusTargetUnitId = target.id;
       }
     }
+  }
+
+  static _exposureTarget(archerUnits, enemyUnits, target, officerPick, terrain) {
+    const cfg = AIConfig.arrowExposure;
+    let x = 0, z = 0, n = 0;
+    for (const a of archerUnits) {
+      if (a.isDefeated()) continue;
+      const c = a.getCenter(); x += c.x; z += c.z; n++;
+    }
+    if (!n) return target;
+    x /= n; z /= n;
+    const cur = arrowExposure(target, x, z);
+    if (officerPick && cur >= cfg.keepOfficerPick) return target;
+    let best = target, bestExp = cur;
+    for (const e of enemyUnits) {
+      if (e === target || e.isDefeated()) continue;
+      if (!archerUnits.some(a => !a.isDefeated() && this._reachFraction(a, e) >= 0.5)) continue;
+      if (terrain && !this._hasFireLane(archerUnits, e, terrain)) continue;
+      const ex = arrowExposure(e, x, z);
+      if (ex > bestExp) { best = e; bestExp = ex; }
+    }
+    return bestExp >= cur + cfg.switchGain ? best : target;
   }
 
   // Fraction of this archer unit's living soldiers with a living soldier of
@@ -194,6 +230,11 @@ export class FocusFireCoordinator {
     // focusFirePreferNearest.
     if (tierCfg?.focusFirePreferNearest) {
       return this._nearestToArcherCentroid(pool, archerUnits);
+    }
+
+    if (tierCfg?.officerTargeting) {
+      const t = this._pickOfficerTarget(pool, archerUnits);
+      if (t) return t;
     }
 
     // Tier 1: already-wounded units (below focusFireLowHpFraction avg HP) —
@@ -304,6 +345,24 @@ export class FocusFireCoordinator {
       qualityFloorFraction: 0.7,
       temperature: 0.5
     });
+  }
+
+  // A unit whose officers are all dead shatters, and arrows land anywhere in
+  // the unit, so a unit down to ONE living officer breaks after about as
+  // many hits as killing one man takes, whatever its size: the best target
+  // on the field. Unshielded first, then nearest. Null when none.
+  static _pickOfficerTarget(pool, archerUnits) {
+    const fragile = pool.filter(u => this._livingOfficers(u) === 1
+      && u.getNonRoutingAliveCount() >= AIConfig.officerTargeting.minFighting);
+    if (fragile.length === 0) return null;
+    const open = this._unshieldedOf(fragile);
+    return this._nearestToArcherCentroid(open.length > 0 ? open : fragile, archerUnits);
+  }
+
+  static _livingOfficers(unit) {
+    let n = 0;
+    for (const s of unit.officers || []) if (s.isAlive() && !s.isRiderlessMount) n++;
+    return n;
   }
 
   static _avgHpFraction(unit) {

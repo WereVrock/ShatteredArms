@@ -247,6 +247,88 @@ export const Races = {
     }
   },
 
+  // Elf, dwarf and orc: Custom Battle / multiplayer races (never in the
+  // campaign; their unit types carry campaign*Available: false). They have
+  // their own army race entry (UnitFamilies.ARMY_RACES) and their own body
+  // look (render/mesh/RaceBodies.js, bodyVariant === race id). Mostly plain
+  // numbers: the identity is in the stats (orcs also have LAST_STAND). None
+  // has SELFISH_ROUT: their units rout and rally as one body.
+  //
+  // Elf: quick, very steady and frail; tires slowly. Unit size as hobgoblins.
+  elf: {
+    id: 'elf',
+    displayName: 'Elf',
+    supportsUndead: false,
+    damageMultiplier: 1.0,
+    moveSpeedMultiplier: 1.12,
+    hpMultiplier: 0.7,
+    maxMoraleMultiplier: 1.3,
+    fatigueDrainMultiplier: 0.75,
+    unitSizeMultiplier: 0.9,
+    incomingDamageMultipliers: {},
+    properties: []
+  },
+
+  // Dwarf: short, slow and very hard to kill. Mail and plate turn arrows
+  // aside and blunt blades and spears; the army fields fewer soldiers.
+  dwarf: {
+    id: 'dwarf',
+    displayName: 'Dwarf',
+    supportsUndead: false,
+    damageMultiplier: 1.05,
+    moveSpeedMultiplier: 0.85,
+    hpMultiplier: 1.3,
+    maxMoraleMultiplier: 1.3,
+    fatigueDrainMultiplier: 0.9,
+    unitSizeMultiplier: 0.8,
+    incomingDamageMultipliers: {
+      bow: 0.7,
+      crossbow: 0.8,
+      sword: 0.9,
+      spear: 0.9,
+      shortSpear: 0.9
+    },
+    properties: []
+  },
+
+  // Orc: huge, strong and brittle in spirit. Hits very hard and soaks a lot,
+  // but runs slowly (runSpeedMult on the types), tires fast and breaks sooner
+  // than a human line. Few bodies per unit.
+  orc: {
+    id: 'orc',
+    displayName: 'Orc',
+    supportsUndead: false,
+    damageMultiplier: 1.3,
+    moveSpeedMultiplier: 0.9,
+    hpMultiplier: 1.65,
+    maxMoraleMultiplier: 0.8,
+    fatigueDrainMultiplier: 1.3,
+    unitSizeMultiplier: 0.8,
+    incomingDamageMultipliers: {},
+    properties: [Property.LAST_STAND],
+    // Scoring only (UnitPower): orc armies beat humans worth far more points
+    // than the stats alone suggest. Measured in mixed army battles.
+    powerScale: 1.6
+  },
+
+  // Troll: huge, very hard to kill, and wounds close by themselves
+  // (REGENERATION: 5% of max HP every 2 s). Adults, juveniles and younglings
+  // differ by baseHp on the types.
+  troll: {
+    id: 'troll',
+    displayName: 'Troll',
+    supportsUndead: false,
+    damageMultiplier: 1.0,
+    moveSpeedMultiplier: 0.95,
+    hpMultiplier: 1.8,
+    maxMoraleMultiplier: 1.1,
+    fatigueDrainMultiplier: 0.8,
+    unitSizeMultiplier: 1.0,
+    incomingDamageMultipliers: {},
+    properties: [Property.REGENERATION],
+    regeneration: { fraction: 0.05, seconds: 2 }
+  },
+
   // Blank champion race. All multipliers 1.0, no properties. A soldier
   // with this race takes no race-derived modifiers. Actual champion
   // stats live on the per-champion race record below (or on per-soldier

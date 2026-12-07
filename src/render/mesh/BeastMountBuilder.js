@@ -31,6 +31,7 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, partMatrix } from './MeshMerge.js';
+import { facetModel } from './Facet.js';
 import { colored, scaledMatrix, shadedPart, addTaper, mountRng, weightedIndex } from './MountParts.js';
 
 const MOUNT_SCALE = 1.4;
@@ -264,4 +265,9 @@ export function createBeastMount(seed) {
   group.userData.riderShinBackRad     = 0.55;  // shin backward pitch (X), rad
 
   return group;
+}
+
+// Tier 0 (close-up): the same beast cut into flat facets (Facet.js).
+export function createCloseupBeastMount(seed) {
+  return facetModel(createBeastMount(seed));
 }

@@ -30,6 +30,7 @@
 //   'arrowLanded'  — arrow reached its target point without a hit.
 //                    Currently a no-op in the renderer; emitted for
 //                    future impact-dust / audio work.
+import { holdsOn } from './LastStand.js';
 import { Projectile } from './Projectile.js';
 import { OfficerStats } from '../config/OfficerConfig.js';
 import {
@@ -123,6 +124,25 @@ export class ProjectileSystem {
     // place would race that read.
     const surviving = [];
     for (const proj of this.projectiles) {
+      // Perfect aim: the arrow follows its man, passes everyone else and
+      // strikes when it arrives.
+      if (proj.homingId !== null) {
+        const mark = byId.get(proj.homingId);
+        if (mark && mark.isAlive()) proj.retarget(mark.pos.x, mark.pos.z);
+        if (proj.advance(deltaSeconds)) {
+          surviving.push(proj);
+        } else if (mark && mark.isAlive()) {
+          this._resolveHit(proj, mark, byId);
+        } else {
+          this.events.push({
+            type: 'arrowLanded',
+            fromPos: { x: proj.prevX, z: proj.prevZ },
+            toPos: { x: proj.x, z: proj.z }
+          });
+        }
+        continue;
+      }
+
       const stillFlying = proj.advance(deltaSeconds);
 
       const hitSoldier = this._findCollision(proj, allSoldiers);
@@ -309,9 +329,11 @@ _resolveHit(proj, defender, byId) {
     // for melee, with the arrow's incoming horizontal direction (its
     // previous tick position) as the attack-from vector.
     const attackFrom = { x: proj.prevX, z: proj.prevZ };
-    const blockChance = ShieldBlockCalculator.computeBlockChance(
+    let blockChance = ShieldBlockCalculator.computeBlockChance(
       defender, attackFrom, proj.weaponType
     );
+    const pierce = shooter ? shooter.unitTypeDef.rangedShieldPierce : 0;
+    if (pierce > 0) blockChance *= 1 - pierce;
     const blocked = rand() < blockChance;
 
     if (blocked) {
@@ -382,7 +404,7 @@ _resolveHit(proj, defender, byId) {
     AIDebugLog.combatHit(0, proj.shooterSoldierId, defender.id, damage,
       Math.max(0, defender.hp), defender.maxHp);
 
-    if (defender.hp <= 0) {
+    if (defender.hp <= 0 && !holdsOn(defender)) {
       defender.hp = 0;
       defender.state = 'dead';
       defender.targetId = null;

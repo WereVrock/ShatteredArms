@@ -17,12 +17,14 @@ import './MedievalTheme.js';
 import { brandMarkSvg } from './BrandMark.js';
 import { createMenuCard, createMenuButton } from './MenuCard.js';
 import { MusicManager } from '../audio/MusicManager.js';
+import { showCredits } from './CreditsView.js';
 
 export class MainMenu {
-  constructor(rootElement, { onScenarios, onCampaign, onCustomBattle, onSettings, onMultiplayer, onHighScores, onModelView }) {
+  constructor(rootElement, { onScenarios, onCampaign, onSaga, onCustomBattle, onSettings, onMultiplayer, onHighScores, onModelView }) {
     this.root = rootElement;
     this.onScenarios = onScenarios;
     this.onCampaign = onCampaign;
+    this.onSaga = onSaga || null;
     this.onCustomBattle = onCustomBattle || null;
     this.onSettings = onSettings || null;
     this.onMultiplayer = onMultiplayer || null;
@@ -147,11 +149,39 @@ export class MainMenu {
       list.appendChild(card);
     };
 
+    // BETA section: temporary tools, to be removed.
+    if (this.onModelView) {
+      const head = document.createElement('div');
+      head.textContent = 'BETA';
+      this._forceStyle(head, {
+        'margin': '8px 0 0',
+        'padding': '0 2px',
+        'font-size': '13px',
+        'font-weight': 'bold',
+        'letter-spacing': '0.2em',
+        'color': '#d8b878',
+        'border-bottom': '1px solid rgba(176,136,72,0.5)',
+        'text-shadow': '0 1px 2px rgba(0,0,0,0.8)'
+      });
+      list.appendChild(head);
+      pushCard({
+        name: 'Model View',
+        description: 'Pick any unit and animation and look at the model.',
+        onClick: () => this.onModelView()
+      });
+    }
     pushCard({
       name: 'Campaign',
       description: 'Fight a series of battles. Your army carries over between battles.',
       onClick: () => this.onCampaign()
     });
+    if (this.onSaga) {
+      pushCard({
+        name: 'Saga (Experimental)',
+        description: 'The Unburied: a story campaign. Branching road, choices, deadlines, a necromancer behind you.',
+        onClick: () => this.onSaga()
+      });
+    }
     pushCard({
       name: 'Scenarios',
       description: 'Play a single battle from the built-in scenarios.',
@@ -178,27 +208,6 @@ export class MainMenu {
         onClick: () => this.onHighScores()
       });
     }
-    // BETA section: temporary tools, to be removed.
-    if (this.onModelView) {
-      const head = document.createElement('div');
-      head.textContent = 'BETA';
-      this._forceStyle(head, {
-        'margin': '8px 0 0',
-        'padding': '0 2px',
-        'font-size': '13px',
-        'font-weight': 'bold',
-        'letter-spacing': '0.2em',
-        'color': '#d8b878',
-        'border-bottom': '1px solid rgba(176,136,72,0.5)',
-        'text-shadow': '0 1px 2px rgba(0,0,0,0.8)'
-      });
-      list.appendChild(head);
-      pushCard({
-        name: 'Model View',
-        description: 'Pick any unit and animation and look at the model.',
-        onClick: () => this.onModelView()
-      });
-    }
     panel.appendChild(list);
 
     if (this.onSettings) {
@@ -214,6 +223,19 @@ export class MainMenu {
       });
       panel.appendChild(settingsBtn);
     }
+
+    const creditsBtn = createMenuButton({
+      label: 'Credits',
+      className: 'menu-back',
+      onClick: () => showCredits()
+    });
+    this._forceStyle(creditsBtn, {
+      'width': '100%',
+      'box-sizing': 'border-box',
+      'flex': '0 0 auto',
+      'margin-top': '8px'
+    });
+    panel.appendChild(creditsBtn);
 
     this.root.appendChild(panel);
   }

@@ -20,13 +20,29 @@ const VAMPLATE_COLOR = 0x8a6a3a;
 const TIP_COLOR      = 0xaaaaaa;
 const PENNON_COLOR   = 0xb03030;
 
-export function createLance() {
+// The pennon is its own mesh so it can carry the team colour (default: red).
+export function createLance(teamColor = PENNON_COLOR) {
   const geo = cachedGeometry('lance.mergedGeo', buildMergedLance);
   const mat = cachedMaterial('lance.mergedMat', () =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0.26, 0.70, 0);
-  return mesh;
+  const group = new THREE.Group();
+  group.position.set(0.26, 0.70, 0);
+  group.add(new THREE.Mesh(geo, mat));
+
+  const pennonGeo = cachedGeometry('lance.pennonGeo', () => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.lineTo(0, -0.20);
+    shape.lineTo(-0.28, -0.06);
+    shape.closePath();
+    return new THREE.ShapeGeometry(shape);
+  });
+  const pennonMat = cachedMaterial(`lance.pennonMat.${teamColor}`, () =>
+    new THREE.MeshLambertMaterial({ color: teamColor, side: THREE.DoubleSide }));
+  const pennon = new THREE.Mesh(pennonGeo, pennonMat);
+  pennon.position.z = SHAFT_LEN - 0.7;
+  group.add(pennon);
+  return group;
 }
 
 function buildMergedLance() {
@@ -70,19 +86,6 @@ function buildMergedLance() {
     entries.push({
       geometry: paint(g, TIP_COLOR),
       matrix: partMatrix(0, 0, SHAFT_LEN - 0.5 + 0.38 / 2 - 0.03)
-    });
-  }
-
-  // Pennon: flat triangular cloth.
-  {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.lineTo(0, -0.20);
-    shape.lineTo(-0.28, -0.06);
-    shape.closePath();
-    entries.push({
-      geometry: paint(new THREE.ShapeGeometry(shape), PENNON_COLOR),
-      matrix: partMatrix(0, 0, SHAFT_LEN - 0.7)
     });
   }
 

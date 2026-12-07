@@ -28,6 +28,7 @@ function r3(v) {
   return Math.round(v * 1000) / 1000;
 }
 
+import { CombatConfig } from '../config/CombatConfig.js';
 export class SnapshotCodec {
   static encode(units, tick) {
     return JSON.stringify({
@@ -63,6 +64,7 @@ export class SnapshotCodec {
           sw: s.spearWallIntegrity < 1 ? r3(s.spearWallIntegrity) : undefined,
           sb: s.spearWallBroken ? 1 : undefined,
           ab: s.airborneTicksLeft,
+          lp: s.leaping ? 1 : undefined,
           ac: s.attackCooldownTicks,
           bd: s.bowDrawMaxTicks || undefined,
           pn: s.panic > 0 ? r3(s.panic) : undefined,
@@ -138,6 +140,11 @@ static decode(json, unitsById) {
         soldier.spearWallTarget = soldier.spearWallIntegrity;
         soldier.spearWallBroken = sd.sb === 1;
         soldier.airborneTicksLeft = sd.ab;
+        soldier.leaping = sd.lp === 1;
+        if (soldier.leaping) {
+          soldier.airborneTotalTicks = CombatConfig.leap.durationTicks;
+          soldier.throwPeakHeight = CombatConfig.leap.peakHeight;
+        }
         soldier.attackCooldownTicks = sd.ac;
         if (sd.bd) soldier.bowDrawMaxTicks = sd.bd;
         soldier.panic = sd.pn ?? 0;

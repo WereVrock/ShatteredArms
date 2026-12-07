@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Scenery Test</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; overflow: hidden; background: #7d96ad; font-family: system-ui, sans-serif; }
+  #bar { position: fixed; top: 6px; left: 6px; z-index: 2; display: flex; gap: 4px; flex-wrap: wrap; }
+  #bar button { font-size: 12px; padding: 3px 8px; }
+  #info { position: fixed; bottom: 6px; left: 6px; color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; }
+</style>
+</head>
+<body>
+<!--
+  Every battlefield obstacle kind (TerrainObstacleView) on a sloped test ground,
+  to check variety and clipping (floating on slopes, crowns off trunks, overlap).
+  ?slope=0.35  ground steepness (rise/run)   ?kinds=tree,rock,...  rows to show
+  ?flat=1      flat ground                    ?biome=woodland       biome tint
+  Console: view(x, z, dist, yaw, pitch) aims the camera.
+-->
+<div id="bar"></div>
+<div id="info"></div>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js';
+import { ObstacleKind, TerrainConfig } from './src/config/TerrainConfig.js';
+import { BiomeList } from './src/config/BiomeConfig.js';
+import { RuinModels } from './src/config/RuinConfig.js';
+import { BiomeSceneryModels } from './src/config/BiomeSceneryConfig.js';
+
+const q = new URLSearchParams(location.search);
+const SLOPE = q.get('flat') === '1' ? 0 : Number(q.get('slope') || 0.35);
+const biomeId = q.get('biome') || 'woodland';
+const biomeIndex = Math.max(0, BiomeList.findIndex((b) => b.id === biomeId));
+const kinds = (q.get('kinds') || 'tree,rock,ridge,bush,cactus,palm,column,wall,log,ruin,scenery').split(',');
+
+// Ground: a tilted plane with a gentle wobble, so slopes run every way.
+const heightAt = (x, z) => x * SLOPE * 0.6 + z * SLOPE * 0.8 +
+  Math.sin(x * 0.21) * Math.cos(z * 0.17) * SLOPE * 4;
+
+const SPAN = 120, CELL = 1;
+const terrain = {
+  obstacles: [],
+  biomeGrid: null,
+  bounds: { minX: -SPAN / 2, minZ: -SPAN / 2 },
+  cols: SPAN / CELL, rows: SPAN / CELL,
+  heightAt,
+  cellIndexAt(x, z) {
+    const ix = Math.floor((x + SPAN / 2) / CELL), iz = Math.floor((z + SPAN / 2) / CELL);
+    if (ix < 0 || iz < 0 || ix >= this.cols || iz >= this.rows) return -1;
+    return iz * this.cols + ix;
+  }
+};
+terrain.biomeGrid = new Uint8Array(terrain.cols * terrain.rows).fill(biomeIndex);
+
+const rows = [];
+let rowZ = -50;
+const row = (label, items) => {
+  rows.push({ label, z: rowZ });
+  items.forEach((make, i) => {
+    const o = make(-50 + i * 4.2, rowZ);
+    if (o) terrain.obstacles.push(o);
+  });
+  rowZ += 8;
+};
+const seq = (n, fn) => Array.from({ length: n }, (_, i) => (x, z) => fn(x, z, i));
+
+if (kinds.includes('tree')) {
+  for (const variant of ['standard', 'round', 'pine', 'dead']) {
+    row('tree ' + variant, seq(20, (x, z, i) => ({
+      kind: ObstacleKind.TREE, x, z, variant, scale: 0.8 + (i % 5) * 0.12, r: 0.32, rot: 0
+    })));
+  }
+}
+if (kinds.includes('rock')) {
+  row('rock', seq(20, (x, z, i) => ({
+    kind: ObstacleKind.ROCK, x: x + (i % 2) * 0.7, z, r: 0.7 + (i % 6) * 0.38, rot: i * 1.7, scale: 1
+  })));
+}
+if (kinds.includes('ridge')) {
+  row('ridge rock', seq(20, (x, z, i) => ({
+    kind: ObstacleKind.ROCK, x, z, r: 1.2 + (i % 4) * 0.4, rot: i * 2.1, ridge: true, scale: 1
+  })));
+}
+if (kinds.includes('bush')) {
+  row('bush', seq(20, (x, z, i) => ({
+    kind: ObstacleKind.BUSH, x, z, scale: 0.8 + (i % 4) * 0.2, r: 0.55, rot: 0
+  })));
+}
+if (kinds.includes('cactus')) {
+  row('cactus', seq(20, (x, z, i) => ({
+    kind: ObstacleKind.CACTUS, x, z, scale: 0.8 + (i % 4) * 0.15, r: 0.3, rot: 0
+  })));
+}
+if (kinds.includes('palm')) {
+  row('palm', seq(20, (x, z, i) => ({
+    kind: ObstacleKind.PALM, x, z, scale: 0.8 + (i % 4) * 0.15, r: 0.22, rot: 0
+  })));
+}
+if (kinds.includes('column')) {
+  row('column', seq(20, (x, z, i) => ({
+    kind: ObstacleKind.COLUMN, x, z, r: 0.5, height: 1.5 + (i % 5) * 0.6, scale: 1, rot: 0
+  })));
+}
+if (kinds.includes('wall')) {
+  row('wall', seq(10, (x, z, i) => {
+    const a = i * 0.6;
+    const L = 4 + (i % 3) * 3;
+    return { kind: ObstacleKind.WALL, x1: x * 2 + 50, z1: z, x2: x * 2 + 50 + Math.cos(a) * L,
+      z2: z + Math.sin(a) * L * 0.4, height: 1.2, thickness: 0.6 };
+  }));
+}
+if (kinds.includes('log')) {
+  row('log', seq(14, (x, z, i) => {
+    const a = i * 0.9;
+    const L = 3 + (i % 3) * 1.5;
+    return { kind: ObstacleKind.WALL, logStyle: true, x1: x * 1.4 + 20, z1: z,
+      x2: x * 1.4 + 20 + Math.cos(a) * L, z2: z + Math.sin(a) * L, height: 0.35, thickness: 0.5 };
+  }));
+}
+if (kinds.includes('ruin')) {
+  const ids = Object.keys(RuinModels);
+  for (let pass = 0; pass < 2; pass++) {
+    row('ruin', ids.map((modelId, i) => (x, z) => ({
+      kind: ObstacleKind.RUIN, x: x * 1.25 + 12, z: z + pass * 0.37, modelId,
+      r: RuinModels[modelId].collision, height: RuinModels[modelId].height, rot: i * 0.7 + pass, scale: 1
+    })));
+  }
+}
+if (kinds.includes('scenery')) {
+  const ids = Object.keys(BiomeSceneryModels);
+  for (let pass = 0; pass < 2; pass++) {
+    row('scenery', ids.map((modelId, i) => (x, z) => ({
+      kind: ObstacleKind.SCENERY, x: x * 2 + 50, z: z + 4 + pass * 6, modelId,
+      r: BiomeSceneryModels[modelId].collision, height: BiomeSceneryModels[modelId].height,
+      rot: i * 0.9 + pass * 1.3, scale: 1
+    })));
+    rowZ += 8;
+  }
+}
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9db4c8);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 600);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xdde8f5, 0x5a5440, 1.1));
+const sun = new THREE.DirectionalLight(0xfff2d8, 1.5);
+sun.position.set(-40, 70, 30);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 300 });
+scene.add(sun);
+
+const groundGeo = new THREE.PlaneGeometry(SPAN, SPAN + 80, 240, 400).rotateX(-Math.PI / 2);
+groundGeo.translate(0, 0, 40);
+const gp = groundGeo.attributes.position;
+for (let i = 0; i < gp.count; i++) gp.setY(i, heightAt(gp.getX(i), gp.getZ(i)));
+groundGeo.computeVertexNormals();
+const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x6f8a4c }));
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ?viewModule=./path/to/TerrainObstacleView.js compares another version.
+const { TerrainObstacleView } = await import(q.get('viewModule') || './src/render/TerrainObstacleView.js');
+const obstacleView = new TerrainObstacleView(scene, terrain);
+window.obstacleView = obstacleView;
+window.terrain = terrain;
+
+const controls = new OrbitControls(camera, renderer.domElement);
+const view = window.view = (x, z, dist = 14, yaw = 0.6, pitch = 0.35) => {
+  const y = heightAt(x, z) + 1.5;
+  controls.target.set(x, y, z);
+  camera.position.set(x + Math.sin(yaw) * Math.cos(pitch) * dist, y + Math.sin(pitch) * dist,
+    z + Math.cos(yaw) * Math.cos(pitch) * dist);
+  controls.update();
+};
+const bar = document.getElementById('bar');
+for (const r of rows) {
+  const b = document.createElement('button');
+  b.textContent = r.label;
+  b.onclick = () => view(-30, r.z, 22, 0.5, 0.3);
+  bar.appendChild(b);
+}
+view(-30, rows[0] ? rows[0].z : 0, 26, 0.5, 0.35);
+document.getElementById('info').textContent =
+  `slope ${SLOPE}  biome ${biomeId}  obstacles ${terrain.obstacles.length}`;
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+// audit(): per mesh kind, how many instances have a foot vertex hanging
+// above the ground (> 3 cm) and the worst gap. Crowns and log details skipped.
+window.audit = () => {
+  const out = {};
+  const m = new THREE.Matrix4();
+  for (const mesh of obstacleView._meshes) {
+    if (/crown|pine|round|log-/.test(mesh.name)) continue;
+    const p = mesh.geometry.attributes.position;
+    let minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < p.count; i++) { minY = Math.min(minY, p.getY(i)); maxY = Math.max(maxY, p.getY(i)); }
+    const band = minY + Math.min(0.08, (maxY - minY) * 0.04);
+    const idx = [];
+    for (let i = 0; i < p.count; i++) if (p.getY(i) <= band) idx.push(i);
+    const rec = out[mesh.name] || (out[mesh.name] = { n: 0, floating: 0, worst: 0 });
+    for (let k = 0; k < mesh.count; k++) {
+      mesh.getMatrixAt(k, m);
+      const e = m.elements;
+      let worst = -Infinity;
+      for (const i of idx) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        const wx = e[0] * x + e[4] * y + e[8] * z + e[12];
+        const wy = e[1] * x + e[5] * y + e[9] * z + e[13];
+        const wz = e[2] * x + e[6] * y + e[10] * z + e[14];
+        worst = Math.max(worst, wy - heightAt(wx, wz));
+      }
+      rec.n++;
+      if (worst > 0.03) rec.floating++;
+      rec.worst = Math.max(rec.worst, +worst.toFixed(3));
+    }
+  }
+  return out;
+};
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+window.renderOnce = () => renderer.render(scene, camera);
+</script>
+</body>
+</html>

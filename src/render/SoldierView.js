@@ -256,7 +256,8 @@ export class SoldierView {
     // below a human's, so the flag height has to match.
     const flagY = (soldier.bodyVariant === 'goblin'
       || soldier.bodyVariant === 'goblinSlave'
-      || soldier.bodyVariant === 'goblinElite') ? 0.85 : 1.15;
+      || soldier.bodyVariant === 'goblinElite') ? 0.85
+      : (soldier.bodyVariant === 'troll' ? 2.6 : 1.15);
     this.flag = SoldierMeshFactory.createWhiteFlag();
     this.flag.position.set(-0.18, flagY, -0.1);
     this.flag.visible = false;
@@ -284,7 +285,8 @@ export class SoldierView {
     // on the first frame.
     const hasWeapon = !!this.weapon;
     this._isBow = hasWeapon && !beastMounted && def.weaponType === 'bow';
-    this._isSword = hasWeapon && !beastMounted && def.weaponType === 'sword';
+    this._isSword = hasWeapon && !beastMounted
+      && (def.weaponType === 'sword' || def.weaponType === 'giantClub');
     this._isLance = hasWeapon && !beastMounted && def.weaponType === 'lance';
     this._isShortSpear = hasWeapon && !beastMounted && def.weaponType === 'shortSpear';
     // A crew-served megabow's CARRIER carries the weapon and animates
@@ -713,7 +715,8 @@ triggerAttackAnim() {
       let rotX = -Math.PI / 2 * this.deathProgress;
       if (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0) {
         const t = 1 - s.airborneTicksLeft / s.airborneTotalTicks;
-        rotX += Math.PI * 2 * t;
+        // A thrown man tumbles; a leaper stays on his feet.
+        if (!s.leaping) rotX += Math.PI * 2 * t;
       }
       this.group.rotation.x = rotX;
       this.group.rotation.z =

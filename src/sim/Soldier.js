@@ -153,6 +153,13 @@ export class Soldier {
     this.airborneTicksLeft = 0;
     this.airborneTotalTicks = 0;
     this.throwPeakHeight = 0;
+    // Leap attack (LeapSystem): in the air by his own jump, not thrown.
+    this.leaping = false;
+    this.leapCooldownTicks = 0;
+    this.leapStrikeTicks = 0;
+    // Orc Last Stand (see LastStand.js).
+    this.lastStandTicks = 0;
+    this.lastStandUsed = false;
 
     // Race morale ceiling. maxMorale is a new per-soldier field the race
     // can lower (goblins do); starting morale equals it, so a fresh unit

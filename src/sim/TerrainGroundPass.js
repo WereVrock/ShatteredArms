@@ -71,10 +71,10 @@ export const TerrainGroundPass = {
         const valley = elevationOn
           ? (0.5 - TerrainHeightGenerator.rawHill(x, z, seed)) * 0.22
           : 0;
-        f.wet = fbm(px * 0.048, pz * 0.048, seed * 3 + 137) + valley;
-        f.forest = fbm(px * 0.072, pz * 0.072, seed * 3 + 587);
-        f.rocky = fbm(px * 0.092, pz * 0.092, seed * 3 + 1291);
-        f.dry = fbm(px * 0.062, pz * 0.062, seed * 3 + 2711);
+        f.wet = fbm(px * 0.026, pz * 0.026, seed * 3 + 137) + valley;
+        f.forest = fbm(px * 0.038, pz * 0.038, seed * 3 + 587);
+        f.rocky = fbm(px * 0.048, pz * 0.048, seed * 3 + 1291);
+        f.dry = fbm(px * 0.034, pz * 0.034, seed * 3 + 2711);
 
         const idx = iz * cols + ix;
         const biome = BiomeList[biomeGrid[idx]];
@@ -82,7 +82,59 @@ export const TerrainGroundPass = {
       }
     }
 
+    this._dropSmallPatches(terrain, ix0, ix1, iz0, iz1);
+
     return biomeGrid;
+  },
+
+  // Removes patches too small to be a choice. A mud puddle you simply walk
+  // round is noise; a big bog you either cross (slow) or go round is a
+  // decision. Each patch under its minimum takes the commonest type around it.
+  _dropSmallPatches(terrain, ix0, ix1, iz0, iz1) {
+    const cols = terrain.cols;
+    const types = terrain.types;
+    const MIN_CELLS = {
+      [TerrainType.MUD]: 260,
+      [TerrainType.SAND]: 160,
+      [TerrainType.ROCKY]: 120,
+      [TerrainType.FOREST_FLOOR]: 120
+    };
+    const seen = new Uint8Array(types.length);
+    const stack = [];
+    for (let iz = iz0; iz <= iz1; iz++) {
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const start = iz * cols + ix;
+        const t = types[start];
+        const min = MIN_CELLS[t];
+        if (!min || seen[start]) continue;
+        const cells = [];
+        const around = new Map();
+        stack.length = 0;
+        stack.push(start);
+        seen[start] = 1;
+        while (stack.length) {
+          const i = stack.pop();
+          cells.push(i);
+          const x = i % cols, z = (i / cols) | 0;
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = x + dx, nz = z + dz;
+            if (nx < ix0 || nx > ix1 || nz < iz0 || nz > iz1) continue;
+            const j = nz * cols + nx;
+            if (types[j] === t) {
+              if (!seen[j]) { seen[j] = 1; stack.push(j); }
+            } else if (types[j] !== TerrainType.SHALLOW_WATER && types[j] !== TerrainType.DEEP_WATER) {
+              around.set(types[j], (around.get(types[j]) || 0) + 1);
+            }
+          }
+        }
+        if (cells.length >= min) continue;
+        let best = TerrainType.GRASS, bestN = 0;
+        for (const [type, n] of around) {
+          if (n > bestN) { best = type; bestN = n; }
+        }
+        for (const i of cells) types[i] = best;
+      }
+    }
   },
 
   // One smoothing pass over the biome grid. A cell that is a minority in

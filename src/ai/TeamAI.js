@@ -41,6 +41,7 @@ import { getTierConfig, DEFAULT_AI_TIER } from '../config/AITierConfig.js';
 import { isCavalry as isCavalryClass, isCavalryForAI as isCavalryForAIClass, isRanged as isRangedClass, isSwordsmen as isSwordsmenClass, getRangedRange } from '../config/UnitClasses.js';
 import { PlanScheduler } from './PlanScheduler.js';
 import { ThreatMap } from './ThreatMap.js';
+import { InfluenceMap } from './InfluenceMap.js';
 import { UnitBehaviorRegistry } from './UnitBehaviorRegistry.js';
 import { UnitIntentRegistry } from './UnitIntent.js';
 import { BattleAssessment } from './BattleAssessment.js';
@@ -948,6 +949,10 @@ tick() {
     // Experimental: cavalry overkill cap reads the other squadrons' commits.
     if (this.tierCfg.cavOverkillCap) worldCtx.intents = this.intents;
 
+    // Experimental: shared heat map of both armies (src/ai/InfluenceMap.js).
+    if (this.tierCfg.influenceMap) worldCtx.influence = new InfluenceMap().build(this.teamUnits, enemyUnits);
+    if (this.tierCfg.archerGuard && worldCtx.influence) this._archerGuardPlan(worldCtx);
+
     // Experimental (design L3, light): how many of our units already target each
     // enemy, so LineAssault._pickNearest can spread the line along the front.
     if (this.tierCfg.frontageSpread) {
@@ -1228,7 +1233,9 @@ tick() {
       let order = null;
 
       if (!isCavalry && !isRanged) {
-        order = this._archerInterceptOverride(unit, worldCtx);
+        const fg = worldCtx.archerFootGuard && worldCtx.archerFootGuard.get(unit.id);
+        if (fg) { intent.targetUnitId = null; order = fg; }
+        else order = this._archerInterceptOverride(unit, worldCtx);
       }
 
       if (!order && reinforcementDispatches.has(unit.id)) {
@@ -1540,13 +1547,26 @@ tick() {
       return t && !isCavalryClass(t) && !isRangedClass(t);
     });
     if (foes.length === 0) return out;
-    // Their front: within reserveSkip of their most forward line unit (most
-    // forward = nearest to us = smallest depth along our forward axis).
-    const front = Math.min(...foes.map(dep));
-    foes = foes.filter(e => dep(e) <= front + AIConfig.oblique.reserveSkip);
+    // Their front: within reserveSkip of their most forward line unit,
+    // depth measured along THEIR mean facing (our own axis tilts as our
+    // cavalry moves and would read a line unit as a reserve).
+    let fx = 0, fz = 0;
+    for (const e of foes) { fx += Math.sin(e.formationFacing || 0); fz += Math.cos(e.formationFacing || 0); }
+    const fl = Math.hypot(fx, fz);
+    const edep = fl > 0.3
+      ? e => { const c = e.getCenter(); return -(c.x * fx + c.z * fz) / fl; }
+      : dep;
+    // A reserve stands behind another of their line units (a laggard
+    // beside the line is still line).
+    const skip = AIConfig.oblique.reserveSkip;
+    foes = foes.filter(e => !foes.some(f => f !== e && edep(f) < edep(e) - skip
+      && Math.abs(lat(f) - lat(e)) < (f.currentWidthUnits || 3) / 2 + 1));
     ours.sort((a, b) => lat(a) - lat(b));   // far end first, attack end last
     foes.sort((a, b) => lat(a) - lat(b));
     const extra = ours.length - foes.length;
+    // obliqueNeedsWidth: a narrower line keeps the normal rules (pairing it off leaves
+    // their spare units free to roll up our refused end).
+    if (extra < 0 && this.tierCfg.obliqueNeedsWidth) return out;
     // Once a unit is close enough to act on its assignment it keeps it (the
     // enemy shuffling its line at contact must not swap every pairing).
     if (!this._planLock) this._planLock = new Map();
@@ -1710,6 +1730,60 @@ tick() {
   // free (not in melee, not cavalry, not already intercepting something
   // else) line/reserve unit and send it to intercept the threat's path,
   // rather than leaving the archers to outrun it alone.
+  // Experimental (archerGuard). Seen in replays: every cav and foot unit goes
+  // to the line fight and the archers are left alone; once the line breaks,
+  // enemy cav ride them down. Rules, read off the influence map:
+  //  - while the archers' spot is unsafe, one of our cav is their escort, not a
+  //    line guard; FlankerBehavior moves it (worldCtx.archerEscort);
+  //  - when the most threatened archer unit's spot is unsafe and enemy cav is
+  //    near, the nearest free foot unit steps between them
+  //    (worldCtx.archerFootGuard: unit id -> move order).
+  _archerGuardPlan(worldCtx) {
+    const im = AIConfig.influenceMap, map = worldCtx.influence;
+    worldCtx.archerEscort = null;
+    worldCtx.archerFootGuard = new Map();
+    const standing = u => !u.isDefeated() && u.getNonRoutingAliveCount() >= 4;
+    const inMelee = u => u.getAliveSoldiers().some(s => s.isInMelee());
+    const archers = this.teamUnits.filter(u => { const t = unitTypeOf(u); return t && isRangedClass(t) && standing(u); });
+    const enemyCav = map.enemy.filter(e => e.kind === 'cav');
+    if (!archers.length || !enemyCav.length) { this._archerEscortId = null; return; }
+    let archer = null, worst = Infinity;
+    for (const a of archers) {
+      const c = a.getCenter(), sft = map.safety(c.x, c.z, a.id, im.archerFear, im.archerFootReach);
+      if (sft < worst) { worst = sft; archer = a; }
+    }
+    const ac = archer.getCenter();
+    let near = null, nd = Infinity;
+    for (const e of enemyCav) { const d = Math.hypot(e.x - ac.x, e.z - ac.z); if (d < nd) { nd = d; near = e; } }
+    // Escort only while the archers' spot is unsafe (our foot nearby counts as
+    // cover): a permanent escort cost the line fight one cav for nothing.
+    if (worst >= 0) { this._archerEscortId = null; return; }
+    const ownCav = this.teamUnits.filter(u => { const t = unitTypeOf(u); return t && isCavalryClass(t) && standing(u); });
+    let escort = ownCav.find(u => u.id === this._archerEscortId) || null;
+    if (!escort) {
+      let bd = Infinity;
+      for (const u of ownCav) {
+        if (inMelee(u)) continue;
+        const c = u.getCenter(), d = Math.hypot(c.x - ac.x, c.z - ac.z);
+        if (d < bd) { bd = d; escort = u; }
+      }
+    }
+    this._archerEscortId = escort ? escort.id : null;
+    if (escort) worldCtx.archerEscort = { unitId: escort.id, archer, enemyId: near.id, ex: near.x, ez: near.z, dist: nd };
+    if (nd > im.footGuardThreat) return;
+    let guard = null, gd = im.footGuardRange;
+    for (const u of this.teamUnits) {
+      const t = unitTypeOf(u);
+      if (!t || isCavalryClass(t) || isRangedClass(t) || !standing(u) || inMelee(u)) continue;
+      const c = u.getCenter(), d = Math.hypot(c.x - ac.x, c.z - ac.z);
+      if (d < gd) { gd = d; guard = u; }
+    }
+    if (!guard) return;
+    const dx = near.x - ac.x, dz = near.z - ac.z, d = Math.hypot(dx, dz) || 1;
+    const gx = ac.x + dx / d * 4, gz = ac.z + dz / d * 4;
+    worldCtx.archerFootGuard.set(guard.id, { x: gx, z: gz, facing: Math.atan2(dx, dz) });
+  }
+
   _archerInterceptOverride(unit, worldCtx) {
     let closestThreatenedArcher = null;
     let closestDist = Infinity;

@@ -63,15 +63,17 @@ const BUILDERS = {
 // { geometry, material } — a plain THREE.Mesh's .geometry and .material,
 // ready for InstancedMesh. Returns null for unknown modelId.
 //
-// The CampContext RNG is seeded to 0 so geometry is byte-identical on
-// every call — a hideTent's random tent-colour palette is fixed once per
-// session per modelId. Per-instance variety comes from the InstancedMesh
-// Y-rotation and shade tint, not from a re-rolled build.
-export function buildSceneryGeometry(modelId) {
+// The CampContext RNG is seeded with `variant`, so each (modelId, variant)
+// is byte-identical on every call. Props that roll their looks (hide-tent
+// palette, bone pile, gravestone kind, dead tree, basalt) differ between
+// variants; the renderer picks one per placed instance from its position.
+export const SCENERY_VARIANTS = 3;
+
+export function buildSceneryGeometry(modelId, variant = 0) {
   const build = BUILDERS[modelId];
   if (!build) return null;
 
-  const ctx = new Kit.CampContext(0);
+  const ctx = new Kit.CampContext(variant);
   const L = ctx.local(0, 0, 0, 1);
   build(L);
 

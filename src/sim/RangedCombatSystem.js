@@ -303,8 +303,24 @@ export class RangedCombatSystem {
 
     const r = rand() * accuracy;
     const theta = rand() * Math.PI * 2;
-    const toX = targetCenter.x + Math.cos(theta) * r;
-    const toZ = targetCenter.z + Math.sin(theta) * r;
+    let toX = targetCenter.x + Math.cos(theta) * r;
+    let toZ = targetCenter.z + Math.sin(theta) * r;
+
+    // Perfect aim picks one man of the target unit: the most hurt of a few
+    // random ones. Spread evenly, a unit would take many arrows and lose
+    // nobody; all on the weakest, a whole volley would go into one body.
+    let homingId = null;
+    if (attacker.unitTypeDef.rangedPerfectAim) {
+      const living = targetUnit.soldiers.filter(s => s.isAlive());
+      let mark = living.length ? living[Math.floor(rand() * living.length)] : defender;
+      for (let i = 1; i < 4 && living.length; i++) {
+        const other = living[Math.floor(rand() * living.length)];
+        if (other.hp < mark.hp) mark = other;
+      }
+      homingId = mark.id;
+      toX = mark.pos.x;
+      toZ = mark.pos.z;
+    }
 
     this.projectileSystem.spawn({
       teamId: attacker.teamId,
@@ -315,7 +331,8 @@ export class RangedCombatSystem {
       fromX: holder.pos.x,
       fromZ: holder.pos.z,
       toX,
-      toZ
+      toZ,
+      homingId
     });
   }
 

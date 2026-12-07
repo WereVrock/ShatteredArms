@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Battle viewer (AI arena)</title>
+<style>
+  body { margin: 0; font: 13px system-ui, sans-serif; background: #1b1d21; color: #ddd; display: flex; height: 100vh; }
+  #left { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #bar { padding: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: #24272c; }
+  #bar select, #bar button { background: #33373e; color: #ddd; border: 1px solid #555; padding: 3px 6px; }
+  #stage { flex: 1; position: relative; }
+  canvas#field { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #scrub { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: #24272c; }
+  #scrub input { flex: 1; }
+  @media (max-width: 1000px) { body { flex-direction: column; height: auto; } #stage { height: 70vh; flex: none; } #side { width: 100% !important; } }
+  #side { width: 330px; background: #202328; overflow: auto; padding: 8px; box-sizing: border-box; }
+  canvas#chart { width: 100%; height: 140px; background: #191b1f; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+  td { padding: 2px 4px; border-bottom: 1px solid #333; white-space: nowrap; }
+  .blue { color: #6fa8ff; } .red { color: #ff7a6b; }
+  .muted { color: #888; }
+  #status { color: #fc6; }
+</style>
+</head>
+<body>
+<div id="left">
+  <div id="bar">
+    Arena <select id="sc"><option>infantry</option><option>mixed</option><option>archers</option><option>cavalry</option></select>
+    Blue <select id="blueAi"></select>
+    Red <select id="redAi"></select>
+    Build order <select id="bo"><option>blueFirst</option><option>redFirst</option></select>
+    <button id="run">Run battle</button>
+    <span id="status"></span>
+  </div>
+  <div id="stage"><canvas id="field"></canvas></div>
+  <div id="scrub">
+    <button id="play">Play</button>
+    <select id="speed"><option value="1">1x</option><option value="2" selected>2x</option><option value="4">4x</option></select>
+    <input id="t" type="range" min="0" max="0" value="0">
+    <span id="tl">t=0</span>
+  </div>
+</div>
+<div id="side">
+  <div><b>Strength over time</b> <span class="muted">(fighting men, not fleeing)</span></div>
+  <canvas id="chart" width="620" height="280"></canvas>
+  <div class="muted" style="margin-top:6px">
+    Dots = soldiers (faded = fleeing). Box label = unit, men fighting / alive.<br>
+    Arrow = the unit's current AI target. Dashed gold arrow = oblique-plan
+    target; "F" = sent round the enemy flank. Officers: units marked
+    &#9733;1 have one living officer left (one more officer death shatters them).
+  </div>
+  <table id="units"></table>
+</div>
+<script type="module">
+// Top-down replay of one AI-arena battle (src/headless scenarios, real sim and AI).
+// Runs the game in this tab, records every 10 ticks, then lets you scrub.
+import * as A from '/src/headless/AiArena.js';
+import * as S from '/src/headless/scenarios/aiArenaExperimental.js';
+import { AITierConfig } from '/src/config/AITierConfig.js';
+import { BOT_NAMES } from '/src/headless/PlayerBots.js';
+
+// experimental = best_possible + the measured fixes + the strategy flags.
+// exp_no_strategy turns the two strategy flags off, to compare.
+AITierConfig.exp_no_strategy = { ...AITierConfig.experimental, obliqueOrder: false, officerTargeting: false };
+AITierConfig.exp_rear = { ...AITierConfig.experimental, cavRearCharge: true, cavCounterCharge: true };
+AITierConfig.exp_next = { ...AITierConfig.experimental };
+const AIS = ['experimental', 'exp_next', 'exp_rear', 'exp_no_strategy', 'best_possible'];
+const BOTS = BOT_NAMES.map(b => 'bot:' + b);
+
+const $ = id => document.getElementById(id);
+for (const [sel, def] of [[$('blueAi'), 'experimental'], [$('redAi'), 'best_possible']]) {
+  for (const n of [...AIS, ...BOTS]) sel.add(new Option(n, n, false, n === def));
+}
+const q = new URLSearchParams(location.search);
+for (const k of ['sc', 'blueAi', 'redAi', 'bo']) if (q.get(k)) $(k).value = q.get(k);
+
+let frames = [], unitsMeta = new Map(), result = null;
+window.__frames = () => frames;
+// Zoom for screenshots: centre (cx, cz) in metres, scale in px per metre.
+window.__setView = (cx, cz, scale) => { view.cx = cx; view.cz = cz; view.scale = scale; draw(); };
+const short = id => id.replace(/^(red|blue)-/, '').replace('spearman', 'spear').replace('horsemen', 'horse');
+
+function snapshot(sim, tick) {
+  const f = { tick, s: [], u: [], stance: {} };
+  const plans = new Map(), targets = new Map();
+  for (const ta of (sim.battleAI ? sim.battleAI.teamAIs : [])) {
+    f.stance[ta.teamId] = (ta._stance || '?') + (ta.assessment && ta.assessment.posture === 'retreat' ? ' (retreat)' : '');
+    if (ta._attackPlan) for (const [id, p] of ta._attackPlan) plans.set(id, { t: p.target.id, f: p.flank });
+    for (const u of ta.teamUnits) {
+      const it = ta.intents._byUnitId && ta.intents._byUnitId.get(u.id);
+      if (it && it.targetUnitId) targets.set(u.id, it.targetUnitId);
+    }
+  }
+  for (const u of sim.units) {
+    if (!unitsMeta.has(u.id)) unitsMeta.set(u.id, { team: u.teamId, start: u.getAliveSoldiers().length });
+    const alive = u.getAliveSoldiers();
+    for (const s of alive) f.s.push(s.pos.x, s.pos.z, u.teamId === 'blue' ? 1 : 0, s.isRouting ? 1 : 0);
+    if (alive.length === 0) continue;
+    const c = u.getCenter();
+    f.u.push({ id: u.id, team: u.teamId, x: c.x, z: c.z, fac: u.formationFacing || 0,
+      alive: alive.length, fight: u.getNonRoutingAliveCount(),
+      off: (u.officers || []).filter(o => o.isAlive() && !o.isRiderlessMount).length, tgt: targets.get(u.id) || null, plan: plans.get(u.id) || null });
+  }
+  frames.push(f);
+}
+
+$('run').onclick = async () => {
+  frames = []; unitsMeta = new Map(); result = null;
+  $('status').textContent = 'running...';
+  const sc = S.ARENAS[$('sc').value];
+  const blue = $('blueAi').value, red = $('redAi').value;
+  // The arena plays "candidate" vs "reference"; a bot can only be the opponent.
+  let cand = blue, candTeam = 'blue', ref = red;
+  if (blue.startsWith('bot:') && !red.startsWith('bot:')) { cand = red; candTeam = 'red'; ref = blue; }
+  if (cand.startsWith('bot:')) { $('status').textContent = 'one side must be an AI tier'; return; }
+  const opts = { buildOrder: $('bo').value, yieldIntervalMs: 100 };
+  if (ref.startsWith('bot:')) opts.bot = ref.slice(4);
+  const run = { ...sc, onTick(ctx) {
+    if (ctx.tick % 10 === 0) snapshot(ctx.sim, ctx.tick);
+    if (ctx.tick % 300 === 0) $('status').textContent = 'running... t=' + ctx.tick;
+    if (sc.onTick) sc.onTick(ctx);
+  } };
+  try {
+    const g = await A.playGameDetailed(run, cand, candTeam, opts.bot ? 'best_possible' : ref, opts);
+    result = { ...g, candTeam };
+    const winner = g.verdict === 'draw' ? 'draw' : ((g.verdict === 'win') === (candTeam === 'blue') ? 'BLUE wins' : 'RED wins');
+    $('status').textContent = `${winner}  (margin ${g.margin.toFixed(2)} for ${candTeam}), ${frames.length * 10} ticks`;
+  } catch (e) { $('status').textContent = 'error: ' + e.message; console.error(e); }
+  $('t').max = Math.max(0, frames.length - 1); $('t').value = 0;
+  fitView(); drawChart(); draw();
+};
+
+// ---- drawing ----
+let view = { cx: 0, cz: 0, scale: 10 };
+function fitView() {
+  let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
+  // Fighting men only: fleeing soldiers run far off and would shrink the battle.
+  for (const f of frames) for (let i = 0; i < f.s.length; i += 4) {
+    if (f.s[i + 3]) continue;
+    minX = Math.min(minX, f.s[i]); maxX = Math.max(maxX, f.s[i]);
+    minZ = Math.min(minZ, f.s[i + 1]); maxZ = Math.max(maxZ, f.s[i + 1]);
+  }
+  const cv = $('field');
+  view.cx = (minX + maxX) / 2; view.cz = (minZ + maxZ) / 2;
+  view.scale = Math.min(cv.clientWidth / (maxX - minX + 10), cv.clientHeight / (maxZ - minZ + 10));
+}
+// World +Z (red's side at start) is drawn at the top.
+const P = (x, z) => { const cv = $('field'); return [cv.width / 2 + (x - view.cx) * view.scale * devicePixelRatio,
+  cv.height / 2 - (z - view.cz) * view.scale * devicePixelRatio]; };
+
+function arrow(ctx, a, b, color, dashed) {
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2 * devicePixelRatio;
+  ctx.setLineDash(dashed ? [6 * devicePixelRatio, 5 * devicePixelRatio] : []);
+  ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); ctx.setLineDash([]);
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), h = 9 * devicePixelRatio;
+  ctx.beginPath(); ctx.moveTo(...b);
+  ctx.lineTo(b[0] - h * Math.cos(ang - 0.4), b[1] - h * Math.sin(ang - 0.4));
+  ctx.lineTo(b[0] - h * Math.cos(ang + 0.4), b[1] - h * Math.sin(ang + 0.4)); ctx.fill();
+}
+
+function draw() {
+  const cv = $('field');
+  cv.width = cv.clientWidth * devicePixelRatio; cv.height = cv.clientHeight * devicePixelRatio;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#2a3a2a'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const f = frames[+$('t').value];
+  if (!f) return;
+  $('tl').textContent = `t=${f.tick} (${(f.tick / 30).toFixed(0)} s)`;
+  // grid every 10 m
+  ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 1;
+  for (let g = -100; g <= 100; g += 10) {
+    let a = P(g, -100), b = P(g, 100); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
+    a = P(-100, g); b = P(100, g); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
+  }
+  const r = Math.max(1.5, 0.28 * view.scale) * devicePixelRatio;
+  for (let i = 0; i < f.s.length; i += 4) {
+    const [px, pz] = P(f.s[i], f.s[i + 1]);
+    const blue = f.s[i + 2] === 1, rout = f.s[i + 3] === 1;
+    ctx.fillStyle = blue ? (rout ? 'rgba(111,168,255,0.3)' : '#6fa8ff') : (rout ? 'rgba(255,122,107,0.3)' : '#ff7a6b');
+    ctx.beginPath(); ctx.arc(px, pz, r, 0, 7); ctx.fill();
+  }
+  const byId = new Map(f.u.map(u => [u.id, u]));
+  for (const u of f.u) {
+    const a = P(u.x, u.z);
+    if (u.plan && byId.get(u.plan.t)) arrow(ctx, a, P(byId.get(u.plan.t).x, byId.get(u.plan.t).z), 'rgba(255,200,60,0.8)', true);
+    else if (u.tgt && byId.get(u.tgt)) {
+      const t = byId.get(u.tgt);
+      arrow(ctx, a, P(t.x, t.z), u.team === 'blue' ? 'rgba(150,190,255,0.55)' : 'rgba(255,160,150,0.55)', false);
+    }
+  }
+  ctx.font = `${11 * devicePixelRatio}px system-ui`; ctx.textAlign = 'center';
+  for (const u of f.u) {
+    const [px, pz] = P(u.x, u.z);
+    const label = `${short(u.id)} ${u.fight}/${u.alive} ★${u.off}${u.plan && u.plan.f ? ' F' : ''}`;
+    const w = ctx.measureText(label).width + 6 * devicePixelRatio;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(px - w / 2, pz - 22 * devicePixelRatio, w, 15 * devicePixelRatio);
+    ctx.fillStyle = u.team === 'blue' ? '#9cc3ff' : '#ffa69b';
+    ctx.fillText(label, px, pz - 11 * devicePixelRatio);
+  }
+  // unit table
+  const rows = f.u.slice().sort((a, b) => a.team.localeCompare(b.team) || a.id.localeCompare(b.id)).map(u =>
+    `<tr class="${u.team}"><td>${short(u.id)}</td><td>${u.fight}/${unitsMeta.get(u.id).start}</td>` +
+    `<td class="muted">${u.plan ? 'plan&rarr;' + short(u.plan.t) + (u.plan.f ? ' (flank)' : '') : (u.tgt ? '&rarr;' + short(u.tgt) : '')}</td></tr>`);
+  const st = Object.entries(f.stance).map(([t, v]) => `<tr class="${t}"><td>${t} stance</td><td colspan="2">${v}</td></tr>`);
+  $('units').innerHTML = st.join('') + rows.join('');
+  drawChart(f.tick);
+}
+
+function drawChart(atTick) {
+  const cv = $('chart'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!frames.length) return;
+  const sums = frames.map(f => { const o = { blue: 0, red: 0 }; for (const u of f.u) o[u.team] += u.fight; return o; });
+  const max = Math.max(1, ...sums.map(s => Math.max(s.blue, s.red)));
+  const X = i => 6 + i / Math.max(1, frames.length - 1) * (cv.width - 12), Y = v => cv.height - 8 - v / max * (cv.height - 20);
+  for (const [team, col] of [['blue', '#6fa8ff'], ['red', '#ff7a6b']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath();
+    sums.forEach((s, i) => i ? ctx.lineTo(X(i), Y(s[team])) : ctx.moveTo(X(i), Y(s[team]))); ctx.stroke();
+  }
+  if (atTick !== undefined) { const i = +$('t').value; ctx.strokeStyle = '#fc6'; ctx.beginPath(); ctx.moveTo(X(i), 0); ctx.lineTo(X(i), cv.height); ctx.stroke(); }
+}
+
+$('t').oninput = draw;
+// Wheel = zoom at the cursor, drag = pan.
+$('field').addEventListener('wheel', e => {
+  e.preventDefault();
+  const k = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+  const cv = $('field'), rect = cv.getBoundingClientRect();
+  const mx = e.clientX - rect.left - rect.width / 2, my = e.clientY - rect.top - rect.height / 2;
+  view.cx += mx / view.scale * (1 - 1 / k); view.cz -= my / view.scale * (1 - 1 / k);
+  view.scale *= k; draw();
+}, { passive: false });
+let drag = null;
+$('field').onmousedown = e => { drag = { x: e.clientX, y: e.clientY }; };
+window.onmouseup = () => { drag = null; };
+window.onmousemove = e => {
+  if (!drag) return;
+  view.cx -= (e.clientX - drag.x) / view.scale; view.cz += (e.clientY - drag.y) / view.scale;
+  drag = { x: e.clientX, y: e.clientY }; draw();
+};
+window.onresize = () => { if (frames.length) { fitView(); draw(); } };
+let timer = null;
+$('play').onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; $('play').textContent = 'Play'; return; }
+  $('play').textContent = 'Pause';
+  timer = setInterval(() => {
+    const t = $('t'); const n = +t.value + (+$('speed').value);
+    if (n >= frames.length) { clearInterval(timer); timer = null; $('play').textContent = 'Play'; return; }
+    t.value = n; draw();
+  }, 33 * 3);
+};
+if (q.get('autorun')) $('run').click();
+</script>
+</body>
+</html>

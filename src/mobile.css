@@ -99,6 +99,55 @@ html.touch-ui .fs-toggle {
   z-index: 25 !important;
 }
 
+/* Horizontal / vertical switch, beside the fullscreen button. */
+.touch-orient {
+  position: fixed;
+  top: 46px;
+  left: 44px;
+  z-index: 25;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #cdd6e2;
+  background: rgba(20, 30, 45, 0.78);
+  border: 1px solid #3a4a5e;
+  border-radius: 4px;
+}
+
+/* The menu covers z 25: there it sits on top, beside the version badge. */
+html.touch-ui:has(#mainMenu:not(.hidden)) .touch-orient {
+  top: auto;
+  bottom: 8px;
+  left: 178px;
+  z-index: 2000;
+}
+
+@media (orientation: portrait) and (max-width: 700px) {
+  /* No room beside the badge on a narrow screen: above it instead. */
+  html.touch-ui:has(#mainMenu:not(.hidden)) .touch-orient { bottom: 44px; left: 8px; }
+}
+
+.touch-orient-notice {
+  display: none;
+  position: fixed;
+  top: 40%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2001;
+  width: max-content;
+  max-width: 90vw;
+  padding: 8px 14px;
+  color: #f0e8d0;
+  background: rgba(20, 30, 45, 0.92);
+  border-radius: 4px;
+  font: 13px system-ui, sans-serif;
+  pointer-events: none;
+}
+.touch-orient-notice.show { display: block; }
+
 .touch-toolbar {
   position: fixed;
   top: 8px;
@@ -133,10 +182,11 @@ html.touch-ui .fs-toggle {
   /* Second row: the top bar already fills a narrow screen. */
   .touch-toolbar { top: 46px; }
   html.touch-ui .fs-toggle { top: 84px; }
+  .touch-orient { top: 84px; }
   html.touch-ui .power-balance { top: 140px !important; }
   html.touch-ui #pauseIndicator { top: 130px; }
 
-  html.touch-ui #mainMenu.hidden ~ .touch-rotate-hint {
+  html.touch-ui:not(.touch-vertical) #mainMenu.hidden ~ .touch-rotate-hint {
     display: block;
     position: fixed;
     top: 190px;

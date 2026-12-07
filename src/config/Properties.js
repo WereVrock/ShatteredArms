@@ -115,6 +115,12 @@
 //     The soldier breaks, rallies and shatters on its own morale. Without
 //     it (the default, e.g. humans) a unit routs and rallies as one body:
 //     see MoraleSystem._resolveGroupRouts and MoraleConfig.groupRout.
+//   LAST_STAND — sim/LastStand.js.
+//     Orcs: the first killing blow outside a rout leaves them on 1 HP and
+//     untouchable for a second.
+//   REGENERATION — CombatResolutionSystem._regenerate (and UnitPower).
+//     Trolls: heals race.regeneration.fraction of max HP every
+//     race.regeneration.seconds.
 export const Property = {
   // Special case: UNDEAD is a per-SOLDIER trait rather than a per-RACE
   // one. A race record has no UNDEAD flag — being undead is a property
@@ -142,6 +148,8 @@ export const Property = {
   WORTHLESS: 'worthless',
   FAST_TIRING: 'fastTiring',
   SELFISH_ROUT: 'selfishRout',
+  LAST_STAND: 'lastStand',
+  REGENERATION: 'regeneration',
   // Per unit like UNDEAD: skeleton swordsmen (sim/UncannyApproach.js).
   UNCANNY_APPROACH: 'uncannyApproach'
 };

@@ -34,14 +34,38 @@ function octagon(hx, hz, c, dz) {
 // opts: { hx, hz, c, scale, from, to, caps }. from..to (inclusive) picks an
 // open chain of octagon corners (e.g. 2..5 = the back of the head); omit both
 // for the closed ring.
+// Cuts every corner of a closed polygon at 1/4 and 3/4 of its edges (Chaikin).
+// Stays inside the input, so helmet fit is unchanged; the flat faces keep their
+// planes, only the corners become round.
+const ROUND_PASSES = 2;
+const ROUND_F = 2 ** ROUND_PASSES;
+function roundCorners(p) {
+  for (let pass = 0; pass < ROUND_PASSES; pass++) {
+    const out = [];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i];
+      const b = p[(i + 1) % p.length];
+      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+    p = out;
+  }
+  return p;
+}
+
 export function loftGeometry(rings, opts) {
-  const { hx, hz, c, scale = 1, from = 0, to = 7, caps = true } = opts;
-  const open = !(from === 0 && to === 7);
+  const { hx, hz, c, scale = 1, caps = true } = opts;
+  const open = !((opts.from ?? 0) === 0 && (opts.to ?? 7) === 7);
+  // from / to still name octagon corners; map them onto the rounded outline
+  // (an open chain of corners a..b covers the edges a..b-1).
+  const from = open ? opts.from * ROUND_F : 0;
+  const to = open ? opts.to * ROUND_F - (ROUND_F - 1) : 0;
   const pts = rings.map(([y, k, dz = 0, ax = 1, az = 1]) => ({
     y,
     dz,
-    p: octagon(hx * k * ax * scale, hz * k * az * scale, c * k * Math.min(ax, az) * scale, dz)
+    p: roundCorners(octagon(hx * k * ax * scale, hz * k * az * scale, c * k * Math.min(ax, az) * scale, dz))
   }));
+  const N = pts[0].p.length;
 
   const pos = [];
   const tri = (a, b, cc, hint) => {
@@ -54,12 +78,12 @@ export function loftGeometry(rings, opts) {
     pos.push(...a, ...b, ...cc);
   };
 
-  const last = open ? to : 8;
+  const last = open ? to : N;
   for (let r = 0; r < pts.length - 1; r++) {
     const A = pts[r];
     const B = pts[r + 1];
     for (let i = from; i < last; i++) {
-      const j = open ? i + 1 : (i + 1) % 8;
+      const j = open ? i + 1 : (i + 1) % N;
       const a0 = [A.p[i][0], A.y, A.p[i][1]];
       const a1 = [A.p[j][0], A.y, A.p[j][1]];
       const b0 = [B.p[i][0], B.y, B.p[i][1]];
@@ -74,7 +98,7 @@ export function loftGeometry(rings, opts) {
     const capRing = (ring, dirY) => {
       const centre = [0, ring.y, ring.dz];
       for (let i = from; i < last; i++) {
-        const j = open ? i + 1 : (i + 1) % 8;
+        const j = open ? i + 1 : (i + 1) % N;
         tri(centre, [ring.p[i][0], ring.y, ring.p[i][1]],
           [ring.p[j][0], ring.y, ring.p[j][1]], [0, dirY, 0]);
       }
@@ -88,8 +112,35 @@ export function loftGeometry(rings, opts) {
 
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.computeVertexNormals();
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(smoothNormals(pos), 3));
   return g;
+}
+
+// Normals averaged over every triangle that meets at a vertex position, so the
+// bevels and ring steps blend instead of showing as hard facets. The silhouette
+// stays squarish; only the shading is softened.
+function smoothNormals(pos) {
+  const sums = new Map();
+  const key = (i) => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`;
+  for (let t = 0; t < pos.length; t += 9) {
+    const ax = pos[t], ay = pos[t + 1], az = pos[t + 2];
+    const abx = pos[t + 3] - ax, aby = pos[t + 4] - ay, abz = pos[t + 5] - az;
+    const acx = pos[t + 6] - ax, acy = pos[t + 7] - ay, acz = pos[t + 8] - az;
+    // Un-normalised cross product: larger triangles weigh more.
+    const n = [aby * acz - abz * acy, abz * acx - abx * acz, abx * acy - aby * acx];
+    for (let v = 0; v < 3; v++) {
+      const k = key(t + v * 3);
+      const s = sums.get(k);
+      if (s) { s[0] += n[0]; s[1] += n[1]; s[2] += n[2]; } else sums.set(k, [...n]);
+    }
+  }
+  const out = new Array(pos.length);
+  for (let i = 0; i < pos.length; i += 3) {
+    const s = sums.get(key(i));
+    const len = Math.hypot(s[0], s[1], s[2]) || 1;
+    out[i] = s[0] / len; out[i + 1] = s[1] / len; out[i + 2] = s[2] / len;
+  }
+  return out;
 }
 
 // Facets for primitives (cones, cylinders): drop the index so every triangle

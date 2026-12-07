@@ -318,7 +318,8 @@ export const CombatConfig = {
     outerArcDeg: 90,
     outerArcBlockChance: 0.20,
     weaponTypeBlockMult: {
-      bow: 1.4
+      bow: 1.4,
+      giantClub: 0.5
     }
   },
 
@@ -535,6 +536,24 @@ export const CombatConfig = {
     }
   },
 
+  // Leap attack (unit types with leapAttack, see sim/LeapSystem.js).
+  leap: {
+    // An enemy this close can be leapt at (world units).
+    triggerRadius: 4.5,
+    // Closer than this only a spearman is worth jumping over.
+    minDistance: 1.3,
+    // How far past that enemy the leaper lands: behind the front rank.
+    overshoot: 1.3,
+    durationTicks: 9,
+    peakHeight: 1.7,
+    cooldownTicks: 180,
+    // After landing a spear wall has no effect on his strikes for this long.
+    strikeTicks: 45,
+    // He lands striking: enemies this close reel for this long.
+    landRadius: 0.8,
+    landStaggerTicks: 9
+  },
+
   charge: {
     speedThreshold: 1.8,
     minMassRatioForKnockback: 1.5,
@@ -578,6 +597,13 @@ export const CombatConfig = {
     knockbackDecayPerTick: 0.75,
     throwHeightPerVelocity: 0.15,
     maxThrowHeight: 3.0
+  },
+
+  // Area strike (unitTypeDef.areaStrike = { mass, radius }): victims are
+  // flung at velocityPerRatio * (strike mass / victim mass). Below
+  // charge.minMassRatioForKnockback they are only pushed back.
+  areaStrike: {
+    velocityPerRatio: 1.6
   },
 
   // --- Passing attacks ---
@@ -1226,6 +1252,15 @@ export const WeaponMatchup = {
     shieldDamage: 9,
     staggerThreshold: 20,
     powerMultiplier: 0.855
+  },
+  // Adult troll. One swing hits an area (unitTypeDef.areaStrike) and flings
+  // by mass; damage is per victim. See CombatResolutionSystem._resolveAreaStrike.
+  giantClub: {
+    toHitMod: 1.2,
+    damage: 24,
+    shieldDamage: 25,
+    staggerThreshold: 20,
+    powerMultiplier: 1.00
   }
 };
 
@@ -1235,7 +1270,8 @@ export const SkeletonDamageModifiers = {
   spear: 0.7,
   shortSpear: 0.7,
   crossbow: 0.6,
-  lance: 1.0
+  lance: 1.0,
+  giantClub: 1.5
 };
 
 export const DefenderCategoryDamageModifiers = {

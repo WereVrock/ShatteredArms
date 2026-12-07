@@ -63,6 +63,42 @@ export class FlankerBehavior {
       ? (worldCtx.postureChargeLeniency || 0)
       : 0;
 
+    // Experimental (archerGuard): this cav is the archers' escort.
+    const esc = worldCtx.archerEscort;
+    if (esc && esc.unitId === unit.id && intent.phase !== 'regrouping' &&
+        !unit.getAliveSoldiers().some(s => s.isInMelee())) {
+      const order = this._escortArchersOrder(unit, enemyUnits, intent, worldCtx, esc);
+      if (order) return order;
+    }
+
+    if (worldCtx.tierCfg && worldCtx.tierCfg.cavFlankGuard && intent.phase !== 'regrouping' &&
+        !unit.getAliveSoldiers().some(s => s.isInMelee())) {
+      const guard = this._flankGuardOrder(unit, enemyUnits, intent, worldCtx, context);
+      if (guard) return guard;
+      // A guard's charge on enemy cav sticks until that cav is gone, routs
+      // or rides out of reach (the normal commit checks kept stalling it).
+      if (intent.phase === 'committed' && intent.guardChargeId && intent.targetUnitId === intent.guardChargeId) {
+        const e = enemyUnits.find(x => x.id === intent.guardChargeId);
+        if (e && !e.isDefeated() && !this._isRoutingUnit(e) &&
+            centerTowardUnit(unit, e).dist < AIConfig.cavFlankGuard.range * 1.5) {
+          return this._approachOrCharge(unit, e, intent, worldCtx);
+        }
+        intent.guardChargeId = null;
+      }
+    }
+
+    if (worldCtx.tierCfg && worldCtx.tierCfg.cavCounterCharge && intent.phase !== 'regrouping') {
+      const counter = this._counterChargeTarget(unit, enemyUnits, intent);
+      if (counter) {
+        const { dist } = centerTowardUnit(unit, counter);
+        if (intent.phase !== 'committed' || intent.targetUnitId !== counter.id) {
+          AIDebugLog.chargeCommit(worldCtx.currentTick, unit.id, counter.id, dist);
+          intent.commitTo(counter.id, worldCtx.currentTick, 0, dist);
+        }
+        return this._approachOrCharge(unit, counter, intent, worldCtx);
+      }
+    }
+
     switch (intent.phase) {
       case 'committed':
         return this._decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context);
@@ -72,6 +108,213 @@ export class FlankerBehavior {
       default:
         return this._decideSeeking(unit, enemyUnits, context, intent, worldCtx, group, objectiveUnit, leniency);
     }
+  }
+
+  // Experimental (cavFlankGuard). Seen in replays: both sides park their
+  // cavalry on one wing, so the other end of our line is open, an enemy
+  // cav unit waits off it, and when the lines meet two enemy cav hit that
+  // end unit's flank and it shatters (one officer) in ~40 ticks. Rule: an
+  // enemy cav unit at or beyond the end of our line is a flank threat; the
+  // nearest of our free cav (greedy, by id) stands between it and our end
+  // unit, and charges it the moment it goes into melee with our foot.
+  // Enemy cav behind its own line is no threat, so other cav stays free.
+  _flankGuardOrder(unit, enemyUnits, intent, worldCtx, context) {
+    if (!context || !worldCtx.teamAnchor) return null;
+    const cfg = AIConfig.cavFlankGuard;
+    const r = context.right, a = worldCtx.teamAnchor;
+    const lat = p => (p.x - a.x) * r.x + (p.z - a.z) * r.z;
+    const fw = context.forward;
+    const fwd = p => (p.x - a.x) * fw.x + (p.z - a.z) * fw.z;
+    const ours = (worldCtx.teamUnits || []).filter(u => !u.isDefeated() && !this._isRoutingUnit(u));
+    const foot = ours.filter(u => { const t = unitTypeOf(u); return t && !isCavalry(t) && !isRanged(t); });
+    const guarded = ours.filter(u => { const t = unitTypeOf(u); return t && !isCavalry(t); });
+    if (!guarded.length) return null;
+    const lineFront = foot.length ? Math.max(...foot.map(f => fwd(f.getCenter()))) : -Infinity;
+    const escortId = worldCtx.archerEscort ? worldCtx.archerEscort.unitId : null;
+    const freeCav = ours.filter(u => { const t = unitTypeOf(u); return t && isCavalry(t) && u.id !== escortId &&
+      !u.getAliveSoldiers().some(s => s.isInMelee()); }).sort((p, q) => (p.id < q.id ? -1 : 1));
+    const threats = [];
+    for (const e of enemyUnits) {
+      if (e.isDefeated() || this._isRoutingUnit(e)) continue;
+      const t = unitTypeOf(e);
+      if (!t || !isCavalry(t)) continue;
+      const ec = e.getCenter(), el = lat(ec);
+      const sgn = el >= 0 ? 1 : -1;
+      // Our nearest guarded unit (foot or archers).
+      let near = null, nearD = Infinity;
+      for (const g of guarded) { const gc = g.getCenter(); const d = Math.hypot(ec.x - gc.x, ec.z - gc.z); if (d < nearD) { nearD = d; near = g; } }
+      if (nearD > cfg.range) continue;
+      // Enemy cav straight in front of our line, behind its own, is no
+      // flank threat: only cav off our line's end or past our front counts.
+      if (foot.length) {
+        let endL = -Infinity, end = null;
+        for (const f of foot) { const l = lat(f.getCenter()) * sgn; if (l > endL) { endL = l; end = f; } }
+        const half = Math.max(end.currentWidthUnits || 3, 1) / 2;
+        const offEnd = el * sgn >= endL + half - cfg.inside;
+        const pastFront = fwd(ec) < lineFront - cfg.inside;
+        if (!offEnd && !pastFront) continue;
+      }
+      threats.push({ e, end: near });
+    }
+    if (!threats.length) return null;
+    threats.sort((p, q) => (p.e.id < q.e.id ? -1 : 1));
+    const taken = new Set();
+    // Experimental (cavGuardHeat): the influence map sizes the guard. The
+    // densest enemy cav mass is served first and gets our nearest free cav
+    // until their strength meets the cav heat there; a second enemy in the
+    // same mass gets no guard of its own, so our cav stand together.
+    const map = worldCtx.tierCfg.cavGuardHeat && worldCtx.influence;
+    if (map) {
+      const w = AIConfig.influenceMap.weight.cav;
+      for (const th of threats) { const ec = th.e.getCenter(); th.heat = map.threat(ec.x, ec.z, true); }
+      threats.sort((p, q) => q.heat - p.heat || (p.e.id < q.e.id ? -1 : 1));
+      const covered = [];
+      for (const th of threats) {
+        th.group = [];
+        const ec = th.e.getCenter();
+        const host = covered.find(o => { const oc = o.e.getCenter(); return Math.hypot(oc.x - ec.x, oc.z - ec.z) < cfg.massRadius; });
+        if (host) continue;
+        let mine = 0;
+        while (mine < th.heat * cfg.heatCover) {
+          let best = null, bestD = Infinity;
+          for (const c of freeCav) {
+            if (taken.has(c.id)) continue;
+            const d = centerTowardUnit(c, th.e).dist;
+            if (d < bestD) { bestD = d; best = c; }
+          }
+          if (!best) break;
+          taken.add(best.id);
+          th.group.push(best);
+          mine += best.getNonRoutingAliveCount() * w;
+        }
+        if (th.group.length) covered.push(th);
+      }
+    }
+    for (const th of map ? [] : threats) {
+      th.group = [];
+      let best = null, bestD = Infinity;
+      for (const c of freeCav) {
+        if (taken.has(c.id)) continue;
+        const d = centerTowardUnit(c, th.e).dist;
+        if (d < bestD) { bestD = d; best = c; }
+      }
+      if (!best) break;
+      taken.add(best.id);
+      th.group.push(best);
+    }
+    // Rule 6: spare free cav join the nearest threat's guard, so the guard
+    // is never left alone against a massed enemy wing.
+    for (const c of freeCav) {
+      if (taken.has(c.id)) continue;
+      let best = null, bestD = cfg.range * 1.5;
+      for (const th of threats) { if (!th.group || !th.group.length) continue; const d = centerTowardUnit(c, th.e).dist; if (d < bestD) { bestD = d; best = th; } }
+      if (best) { taken.add(c.id); best.group.push(c); }
+    }
+    for (const th of threats) {
+      if (!th.group || !th.group.includes(unit)) continue;
+      const slotIdx = th.group.indexOf(unit);
+      const e = th.e;
+      const fighting = e.getAliveSoldiers().filter(s => s.isInMelee() && !s.isRouting).length;
+      // Enemy strength: the threat plus enemy cav massed round it.
+      const ec0 = e.getCenter();
+      let theirs = enemyUnits.reduce((acc, u) => {
+        const t = unitTypeOf(u); if (!t || !isCavalry(t) || u.isDefeated() || this._isRoutingUnit(u)) return acc;
+        const c = u.getCenter(); return Math.hypot(c.x - ec0.x, c.z - ec0.z) < cfg.massRadius ? acc + u.getNonRoutingAliveCount() : acc;
+      }, 0) || e.getNonRoutingAliveCount();
+      let mine = th.group.reduce((acc, u) => acc + u.getNonRoutingAliveCount(), 0);
+      if (map) mine *= AIConfig.influenceMap.weight.cav;
+      if (map) {
+        theirs = th.heat;
+        // Our cav already fighting in that mass counts too: otherwise the
+        // second guard waits outside while its partner is ground down.
+        for (const u of ours) {
+          if (th.group.includes(u)) continue;
+          const t = unitTypeOf(u);
+          if (!t || !isCavalry(t) || !u.getAliveSoldiers().some(s => s.isInMelee())) continue;
+          const c = u.getCenter();
+          if (Math.hypot(c.x - ec0.x, c.z - ec0.z) < cfg.massRadius) mine += u.getNonRoutingAliveCount() * AIConfig.influenceMap.weight.cav;
+        }
+      }
+      // Rule 8: helping a fight is fine, but not alone into a mass (needs minShare of their strength).
+      if ((fighting >= cfg.chargeWhenInMelee && mine >= theirs * cfg.minShare) || mine >= theirs * cfg.outnumber) {
+        const { dist } = centerTowardUnit(unit, e);
+        if (intent.phase !== 'committed' || intent.targetUnitId !== e.id) {
+          intent.commitTo(e.id, worldCtx.currentTick, 0, dist);
+        }
+        intent.guardChargeId = e.id;
+        return this._approachOrCharge(unit, e, intent, worldCtx);
+      }
+      const ec = e.getCenter(), endC = th.end.getCenter();
+      const dx = ec.x - endC.x, dz = ec.z - endC.z, d = Math.hypot(dx, dz) || 1;
+      const half = Math.max(th.end.currentWidthUnits || 3, 1) / 2;
+      // Group members stand side by side along the line's forward axis.
+      const k = Math.min(half + cfg.gap, d * 0.5);
+      const off = (slotIdx % 2 ? -1 : 1) * Math.ceil(slotIdx / 2) * cfg.groupSpacing;
+      const gx = endC.x + dx / d * k + fw.x * off, gz = endC.z + dz / d * k + fw.z * off;
+      if (intent.phase === 'committed') intent.releaseToSeeking(worldCtx.currentTick);
+      return { x: gx, z: gz, facing: Math.atan2(dx, dz) };
+    }
+    return null;
+  }
+
+  // Escort duty: charge enemy cav that comes within escortCharge of the
+  // archers (and keep at it while it stays near them), else stand escortGap
+  // off the archers on the side of the nearest enemy cav.
+  _escortArchersOrder(unit, enemyUnits, intent, worldCtx, esc) {
+    const im = AIConfig.influenceMap;
+    const ac = esc.archer.getCenter();
+    const nearArcher = e => { const c = e.getCenter(); return Math.hypot(c.x - ac.x, c.z - ac.z); };
+    let target = null;
+    if (intent.guardChargeId) {
+      const e = enemyUnits.find(x => x.id === intent.guardChargeId);
+      if (e && !e.isDefeated() && !this._isRoutingUnit(e) && nearArcher(e) < im.escortCharge * 1.5) target = e;
+      else intent.guardChargeId = null;
+    }
+    if (!target) {
+      const e = enemyUnits.find(x => x.id === esc.enemyId);
+      if (e && !e.isDefeated() && !this._isRoutingUnit(e) && nearArcher(e) < im.escortCharge) target = e;
+    }
+    if (target) {
+      const { dist } = centerTowardUnit(unit, target);
+      if (intent.phase !== 'committed' || intent.targetUnitId !== target.id) intent.commitTo(target.id, worldCtx.currentTick, 0, dist);
+      intent.guardChargeId = target.id;
+      return this._approachOrCharge(unit, target, intent, worldCtx);
+    }
+    const dx = esc.ex - ac.x, dz = esc.ez - ac.z, d = Math.hypot(dx, dz) || 1;
+    if (intent.phase === 'committed') intent.releaseToSeeking(worldCtx.currentTick);
+    return { x: ac.x + dx / d * im.escortGap, z: ac.z + dz / d * im.escortGap, facing: Math.atan2(dx, dz) };
+  }
+
+  // Experimental (cavCounterCharge): enemy cavalry stuck in melee is
+  // pinned and slow, and is usually tearing into our infantry. Hit it
+  // before anything else. Only from outside melee, within reach.
+  _counterChargeTarget(unit, enemyUnits, intent) {
+    if (unit.getAliveSoldiers().some(s => s.isInMelee())) return null;
+    const range = AIConfig.cavCounterCharge.range;
+    let best = null, bestD = range;
+    for (const e of enemyUnits) {
+      if (e.isDefeated() || this._isRoutingUnit(e)) continue;
+      const t = unitTypeOf(e);
+      if (!t || !isCavalry(t)) continue;
+      const fighting = e.getAliveSoldiers().filter(s => s.isInMelee() && !s.isRouting).length;
+      if (fighting < AIConfig.cavCounterCharge.minInMelee) continue;
+      const { dist } = centerTowardUnit(unit, e);
+      if (dist < bestD) { bestD = dist; best = e; }
+    }
+    return best;
+  }
+
+  _nearestPinnedFoot(unit, pool) {
+    let best = null, bestD = AIConfig.cavRearCharge.pinnedPreferDist;
+    for (const e of pool) {
+      if (e.isDefeated() || this._isRoutingUnit(e)) continue;
+      const t = unitTypeOf(e);
+      if (!t || isCavalry(t) || isRanged(t)) continue;
+      if (!e.getAliveSoldiers().some(s => s.isInMelee())) continue;
+      const { dist } = centerTowardUnit(unit, e);
+      if (dist < bestD) { bestD = dist; best = e; }
+    }
+    return best;
   }
 
   _decideSeeking(unit, enemyUnits, context, intent, worldCtx, group, objectiveUnit, leniency) {
@@ -131,6 +374,14 @@ export class FlankerBehavior {
       candidate = objectiveUnit;
     } else {
       candidate = this._pickFlankTarget(unit, pool, group, null, worldCtx);
+    }
+
+    // Experimental (cavRearCharge): a pinned enemy foot unit close by is
+    // the hammer's anvil; take it over softer targets further off.
+    if (worldCtx.tierCfg && worldCtx.tierCfg.cavRearCharge && !massCharge &&
+        !(candidate && this._isRoutingUnit(candidate))) {
+      const pinned = this._nearestPinnedFoot(unit, pool);
+      if (pinned) candidate = pinned;
     }
 
     // Experimental: don't pile every squadron onto one target.
@@ -1010,8 +1261,48 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
     if (dist <= 0.0001) return null;
 
     const tgtCenter = target.getCenter();
+    if (worldCtx && worldCtx.tierCfg && worldCtx.tierCfg.cavRearCharge) {
+      const way = this._rearWaypoint(unit, target);
+      if (way) {
+        intent.setGoal(way.x, way.z);
+        return way;
+      }
+    }
     intent.setGoal(tgtCenter.x, tgtCenter.z);
     return { x: tgtCenter.x, z: tgtCenter.z, facing };
+  }
+
+  // Experimental (cavRearCharge): a pinned infantry target is hit from
+  // behind, where its officers stand (mid back row; all officers dead =
+  // the unit shatters) and where hits count x1.5. Returns a waypoint round
+  // the target's nearer flank to its rear, or null once the cavalry is
+  // behind it (then the normal charge at the centre goes in from the rear).
+  _rearWaypoint(unit, target) {
+    const type = unitTypeOf(target);
+    if (!type || isRanged(type) || isCavalry(type)) return null;
+    if (!target.getAliveSoldiers().some(s => s.isInMelee())) return null;
+    const f = target.formationFacing || 0;
+    const fx = Math.sin(f), fz = Math.cos(f);       // target's front
+    const sx = fz, sz = -fx;                          // its side axis
+    const tc = target.getCenter(), c = unit.getCenter();
+    const relF = (c.x - tc.x) * fx + (c.z - tc.z) * fz;
+    const relS = (c.x - tc.x) * sx + (c.z - tc.z) * sz;
+    const cfg = AIConfig.cavRearCharge;
+    if (relF <= -cfg.behindDist) return null;        // behind it: charge
+    const half = Math.max(target.currentWidthUnits || 3, 1) / 2;
+    const sgn = relS >= 0 ? 1 : -1;
+    const sideOut = half + cfg.sideClear;
+    let wx, wz;
+    if (Math.abs(relS) < sideOut - 1 || relF > 0) {
+      // In front or level: out to the flank, a little behind the target.
+      wx = tc.x + sx * sgn * sideOut - fx * cfg.behindDist;
+      wz = tc.z + sz * sgn * sideOut - fz * cfg.behindDist;
+    } else {
+      // Beside it already: on to the rear.
+      wx = tc.x - fx * (cfg.behindDist + cfg.rearDepth);
+      wz = tc.z - fz * (cfg.behindDist + cfg.rearDepth);
+    }
+    return { x: wx, z: wz, facing: Math.atan2(tc.x - wx, tc.z - wz) };
   }
 
   // Begin regroup AND return the retreat order in the same cycle. Returning
@@ -1488,7 +1779,14 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
 // Go to (or stay at) the flank slot. Always returns an order, never null,
   // so the cav can't coast on a stale order.
   _waitAtPosition(unit, context, worldCtx) {
-    const slot = this._flankSlotPoint(context, worldCtx);
+    if (worldCtx && worldCtx.tierCfg && worldCtx.tierCfg.cavRearCharge) {
+      const stage = this._flankStaging(unit, context, worldCtx);
+      if (stage) return stage;
+    }
+    let slot = this._flankSlotPoint(context, worldCtx);
+    if (slot && worldCtx && worldCtx.tierCfg && worldCtx.tierCfg.cavFlankGuard) {
+      slot = this._towardEnemyCavMass(slot, context, worldCtx, unit) || slot;
+    }
     const c = unit.getCenter();
     if (slot) {
       const dx = slot.x - c.x;
@@ -1498,6 +1796,70 @@ _decideCommitted(unit, enemyUnits, intent, worldCtx, leniency, context) {
       }
     }
     return { x: c.x, z: c.z, facing: context ? context.lineFacing : unit.formationFacing };
+  }
+
+  // Experimental (cavRearCharge): instead of idling behind our own line,
+  // wait just outside the enemy's open flank on this cav's side, level with
+  // the enemy's back row. When the lines meet, the end unit is pinned and
+  // the rear charge is a few strides away. Null (normal slot) while the
+  // enemy line is still far off, or when enemy cavalry is near that spot.
+  _flankStaging(unit, context, worldCtx) {
+    if (!context || !worldCtx || !worldCtx.teamAnchor) return null;
+    const cfg = AIConfig.cavRearCharge;
+    const r = context.right, fw = context.forward;
+    // The flank this cav is already nearer to (all cav deploy on one slot
+    // side, so the slot's side would send every squadron to the same flank).
+    const uc = unit.getCenter(), a0 = worldCtx.teamAnchor;
+    const myLat = (uc.x - a0.x) * r.x + (uc.z - a0.z) * r.z;
+    const side = Math.abs(myLat) > 1 ? Math.sign(myLat) : (context.lateralOffset >= 0 ? 1 : -1);
+    const enemies = (worldCtx.enemyUnits || []).filter(e => !e.isDefeated() && !this._isRoutingUnit(e));
+    const foot = enemies.filter(e => { const t = unitTypeOf(e); return t && !isCavalry(t); });
+    if (!foot.length) return null;
+    const a = worldCtx.teamAnchor;
+    let end = null, endLat = -Infinity, nearFwd = Infinity;
+    for (const e of foot) {
+      const c = e.getCenter();
+      const lat = ((c.x - a.x) * r.x + (c.z - a.z) * r.z) * side;
+      const fwd = (c.x - a.x) * fw.x + (c.z - a.z) * fw.z;
+      if (fwd < nearFwd) nearFwd = fwd;
+      if (lat > endLat) { endLat = lat; end = e; }
+    }
+    if (nearFwd > cfg.stageStartDist) return null;
+    const ec = end.getCenter();
+    const half = Math.max(end.currentWidthUnits || 3, 1) / 2;
+    const out = half + cfg.sideClear + cfg.stageExtra;
+    const x = ec.x + r.x * side * out;
+    const z = ec.z + r.z * side * out;
+    for (const e of enemies) {
+      const t = unitTypeOf(e);
+      if (!t || !isCavalry(t)) continue;
+      const c = e.getCenter();
+      if (Math.hypot(c.x - x, c.z - z) < cfg.stageCavClear) return null;
+    }
+    return { x, z, facing: Math.atan2(ec.x - x, ec.z - z) };
+  }
+
+  // Experimental (cavFlankGuard, rule 4). Seen in replays: the enemy draws
+  // its cav in toward one wing or the centre while ours idles spread wide
+  // (one squadron out at the far edge), so at contact their cav meets ours
+  // piecemeal. Idle cav shadows the enemy's: both sides' cav sorted by
+  // lateral position and paired by rank; this unit waits behind our line
+  // at its partner's lateral.
+  _towardEnemyCavMass(slot, context, worldCtx, unit) {
+    const a = worldCtx.teamAnchor, r = context.right;
+    const lat = u => { const c = u.getCenter(); return (c.x - a.x) * r.x + (c.z - a.z) * r.z; };
+    const cavOf = list => (list || []).filter(u => {
+      if (u.isDefeated() || this._isRoutingUnit(u)) return false;
+      const t = unitTypeOf(u); return t && isCavalry(t);
+    });
+    const theirs = cavOf(worldCtx.enemyUnits).map(lat).sort((p, q) => p - q);
+    const ours = cavOf(worldCtx.teamUnits).sort((p, q) => lat(p) - lat(q));
+    const rank = ours.indexOf(unit);
+    if (!theirs.length || rank < 0) return null;
+    const idx = ours.length > 1 ? Math.round(rank * (theirs.length - 1) / (ours.length - 1)) : Math.floor((theirs.length - 1) / 2);
+    const want = theirs[Math.min(theirs.length - 1, idx)] * AIConfig.cavFlankGuard.massFollow;
+    const slotLat = (slot.x - a.x) * r.x + (slot.z - a.z) * r.z;
+    return { x: slot.x + r.x * (want - slotLat), z: slot.z + r.z * (want - slotLat) };
   }
 
   // The unit's flank slot in world space:

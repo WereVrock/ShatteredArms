@@ -56,6 +56,35 @@ export function createClub() {
   return mesh;
 }
 
+// Adult troll's giant club: a young tree trunk with a knotted, studded head.
+// Authored at soldier scale like every weapon; the troll's rider scale (x2)
+// does the rest. Same grip and axis as the small club.
+export function createGiantClub() {
+  const geo = cachedGeometry('giantClub.mergedGeo', buildGiantClub);
+  const mat = cachedMaterial('club.mergedMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(0.22, 0.65, 0);
+  return mesh;
+}
+
+function buildGiantClub() {
+  const haft = new THREE.CylinderGeometry(0.085, 0.032, 0.62, 7);
+  haft.rotateX(Math.PI / 2);
+  const head = new THREE.SphereGeometry(0.12, 8, 6);
+  head.scale(1, 0.95, 1.35);
+  const entries = [
+    { geometry: paint(haft, CLUB_HAFT_COLOR), matrix: partMatrix(0, 0, 0.23) },
+    { geometry: paint(head, CLUB_HEAD_COLOR), matrix: partMatrix(0, 0, 0.6) }
+  ];
+  for (const [x, y, z] of [[0.11, 0, 0.56], [-0.11, 0.02, 0.65], [0.02, 0.11, 0.66], [-0.02, -0.11, 0.55]]) {
+    entries.push({ geometry: paint(new THREE.SphereGeometry(0.038, 5, 4), 0x8a8478), matrix: partMatrix(x, y, z) });
+  }
+  const merged = mergeColoredGeometries(entries);
+  merged.translate(CLUB_LATERAL_OFFSET * 2, 0, 0);
+  return merged;
+}
+
 function buildMergedClub() {
   const entries = [];
 

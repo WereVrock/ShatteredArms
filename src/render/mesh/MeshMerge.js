@@ -9,9 +9,8 @@
 // dozen or more down to the handful of parts that genuinely need their
 // own transform (leg pivots, shield tint, weapon aim/swing).
 //
-// UVs and per-vertex colour are dropped by mergeGeometries: every caller
-// uses a plain MeshLambertMaterial with no map and no vertex colours, so
-// those attributes would be pure dead weight in the merged buffer.
+// UVs are dropped by mergeGeometries. Per-vertex colour is kept only when
+// EVERY part has it (sculpted skins, SdfSculpt.js).
 //
 // mergeColoredGeometries is the multi-material variant: callers paint
 // each part with a flat hex via paint(), and the merge keeps the colour
@@ -38,7 +37,7 @@ export function poseMatrix(position, quaternion, scale) {
 }
 
 // Merges `entries` (each { geometry, matrix? }) into a single indexed
-// BufferGeometry carrying position and normal only.
+// BufferGeometry carrying position, normal and (if all parts have it) color.
 export function mergeGeometries(entries) {
   const prepared = entries.map(({ geometry, matrix }) => {
     const g = geometry.clone();
@@ -56,6 +55,7 @@ export function mergeGeometries(entries) {
 
   const position = new Float32Array(vertexCount * 3);
   const normal = new Float32Array(vertexCount * 3);
+  const color = prepared.every((g) => g.attributes.color) ? new Float32Array(vertexCount * 3) : null;
   const index = new Uint32Array(indexCount);
 
   let vOff = 0;
@@ -64,6 +64,7 @@ export function mergeGeometries(entries) {
     const p = g.attributes.position;
     position.set(p.array, vOff * 3);
     normal.set(g.attributes.normal.array, vOff * 3);
+    if (color) color.set(g.attributes.color.array, vOff * 3);
 
     if (g.index) {
       const gi = g.index.array;
@@ -81,6 +82,7 @@ export function mergeGeometries(entries) {
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  if (color) merged.setAttribute('color', new THREE.BufferAttribute(color, 3));
   merged.setIndex(new THREE.BufferAttribute(index, 1));
   return merged;
 }

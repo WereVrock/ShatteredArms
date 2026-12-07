@@ -54,7 +54,33 @@ const FITS = {
   }
 };
 
+// Elves, dwarves and orcs: the human fit stretched to their trunk and head
+// (see RaceBodies.RACE_LOOKS). depth flattens the chest parts front to back.
+function raceFit(torso, head, depth = 1) {
+  const h = FITS.human;
+  return {
+    ...h,
+    domeR: h.domeR * head,
+    chest: h.chest.map(([r, y]) => [r * torso, y]),
+    shoulderX: h.shoulderX * torso,
+    collarR: h.collarR * torso,
+    backZ: h.backZ * torso * depth,
+    frontZ: h.frontZ * torso * depth,
+    depth
+  };
+}
+FITS.elf = raceFit(0.74, 0.9);
+FITS.dwarf = raceFit(1.55, 1.16, 0.83);
+// Orc officers stay half-naked like their men: crest, cloak or sash, no plate.
+FITS.orc = {
+  ...raceFit(1, 1.06),
+  chest: [[0.17, 0.47], [0.205, 0.60], [0.268, 0.74], [0.28, 0.83], [0.2, 0.92]],
+  shoulderX: 0.31, shoulderY: 0.86, backZ: -0.23, frontZ: 0.21, depth: 0.82,
+  bare: true
+};
+
 function fitFor(bodyVariant) {
+  if (bodyVariant === 'elf' || bodyVariant === 'dwarf' || bodyVariant === 'orc') return FITS[bodyVariant];
   if (bodyVariant === 'hobgoblin') return FITS.hobgoblin;
   if (bodyVariant === 'goblinElite') return FITS.elite;
   if (bodyVariant === 'goblin' || bodyVariant === 'goblinSlave') return FITS.goblin;
@@ -71,6 +97,7 @@ function buildKit(rank, f) {
   const tiltM = new THREE.Matrix4()
     .makeTranslation(0, f.waistY, 0)
     .multiply(new THREE.Matrix4().makeRotationX(f.tilt))
+    .multiply(new THREE.Matrix4().makeScale(1, 1, f.depth || 1))
     .multiply(new THREE.Matrix4().makeTranslation(0, -f.waistY, 0));
   // add(geometry, colour, [x,y,z,rx,ry,rz], onChest). Chest parts follow the tilt.
   const add = (geo, hex, p = [0, 0, 0, 0, 0, 0], onChest = false) => {
@@ -128,11 +155,11 @@ function buildKit(rank, f) {
   }
 
   // ---- breastplate and shoulders (not for an addon kit) -------------------
-  if (!f.addon) addPlate(add, f, captain);
+  if (!f.addon && !f.bare) addPlate(add, f, captain);
 
   if (captain) {
     // Gold gorget (a body with its own collar keeps it) and a purple cloak.
-    if (!f.addon) {
+    if (!f.addon && !f.bare) {
       add(new THREE.TorusGeometry(f.collarR, 0.026 * f.k + 0.008, 6, 14), GOLD,
         [0, f.collarY, 0, Math.PI / 2, 0, 0], true);
     }
@@ -226,7 +253,7 @@ function addPlate(add, f, captain) {
 // Insignia group in body space for `rank` ('captain' | 'lieutenant').
 export function createOfficerInsignia(rank, bodyVariant) {
   const f = fitFor(bodyVariant);
-  const variantKey = f === FITS.hobgoblin ? 'hob' : f === FITS.elite ? 'eli' : f === FITS.goblin ? 'gob' : 'hum';
+  const variantKey = Object.keys(FITS).find(k => FITS[k] === f);
   const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}`, () => buildKit(rank, f));
   const material = cachedMaterial('officer.kitMat', () =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));

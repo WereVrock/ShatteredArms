@@ -1,0 +1,60 @@
+Sound effects from freesound.org (the site's public hq mp3 previews).
+Free for commercial use. Licenses:
+  CC0 1.0   - public domain, no credit required (listed anyway).
+  CC-BY 3.0 / 4.0 - credit REQUIRED. Show the "Credit required" block below
+              in the game's credits / about screen (title, author, link, license).
+Same list in code: src/audio/SfxCatalog.js. Do not add NonCommercial or
+Sampling+ sounds.
+
+=== Credit required (CC-BY) ===
+
+hit7      "Sword Stab  Body Hit" by -GeorgeDiamond-          freesound.org/people/-GeorgeDiamond-/sounds/718259/     CC BY 4.0
+hit8      "Tyrael - Sword Slice Flesh - 02" by SoundFlakes   freesound.org/people/SoundFlakes/sounds/492254/         CC BY 4.0
+fire4     "Bow Release" by sgossner                          freesound.org/people/sgossner/sounds/209399/            CC BY 4.0
+fire5     "Arrow_loose01" by SonoFxAudio                     freesound.org/people/SonoFxAudio/sounds/649335/         CC BY 4.0
+fire6     "Regular Arrow Shot" by brendan89                  freesound.org/people/brendan89/sounds/321552/           CC BY 3.0
+block6    "SwordClash09" by 32cheeseman32                    freesound.org/people/32cheeseman32/sounds/180828/       CC BY 4.0
+block7    "Shield Bash Impact" by Hybrid_V                   freesound.org/people/Hybrid_V/sounds/319590/            CC BY 3.0
+block9    "Shield Hit 1" by FiveBrosStopMosYT                freesound.org/people/FiveBrosStopMosYT/sounds/558972/   CC BY 4.0
+block10   "Shield Slam 1" by CTCollab                        freesound.org/people/CTCollab/sounds/223629/            CC BY 3.0
+break1    "Shield Breaking With Bludgeon" by SoundFlakes     freesound.org/people/SoundFlakes/sounds/492237/         CC BY 4.0
+break4    "wooden plank snap" by Tomlija                     freesound.org/people/Tomlija/sounds/98056/              CC BY 3.0
+
+License texts: https://creativecommons.org/licenses/by/4.0/
+               https://creativecommons.org/licenses/by/3.0/
+Changes made: none to the audio; playback pitch is varied slightly in game.
+
+=== CC0 (no credit required) ===
+
+hit1        Sword Impact                    velcronator         freesound.org/people/velcronator/sounds/733887/
+hit2        Sword hits the body             vdovitsky           freesound.org/people/vdovitsky/sounds/411122/
+hit3        Sword Penetration               ethanchase7744      freesound.org/people/ethanchase7744/sounds/474577/
+hit4        Sword Hit                       qubodup             freesound.org/people/qubodup/sounds/442769/
+hit5        Slicing through flesh           NeoSpica            freesound.org/people/NeoSpica/sounds/504615/
+hit6        Bloody Blade                    Kreastricon62       freesound.org/people/Kreastricon62/sounds/323525/
+arrowhit1   Arrow                           thecrow_br          freesound.org/people/thecrow_br/sounds/574044/
+arrowhit2   Arrow strike                    plantmonkey         freesound.org/people/plantmonkey/sounds/410751/
+arrowhit3   Arrow Impact                    Twisted_Euphoria    freesound.org/people/Twisted_Euphoria/sounds/205938/
+arrowhit4   Arrow_Hit_1                     Mythmazter          freesound.org/people/Mythmazter/sounds/708223/
+arrowhit5   Bow Impact                      EminYILDIRIM        freesound.org/people/EminYILDIRIM/sounds/536066/
+fire1       Bow Release 4                   Ali_6868            freesound.org/people/Ali_6868/sounds/384917/
+fire2       Arrow Loose and Flyby           saturdaysoundguy    freesound.org/people/saturdaysoundguy/sounds/394180/
+fire3       Bow_release                     PorkMuncher         freesound.org/people/PorkMuncher/sounds/263675/
+block1      My Sword Hit 1                  freefire66          freesound.org/people/freefire66/sounds/175949/
+block2      Single Sword Hit                MTJohnson           freesound.org/people/MTJohnson/sounds/426322/
+block3      Swords Clash HQ #2              Christopherderp     freesound.org/people/Christopherderp/sounds/364530/
+block4      Sword_Clash (7)                 JohnBuhr            freesound.org/people/JohnBuhr/sounds/326868/
+block5      Sword Clash                     loudernoises        freesound.org/people/loudernoises/sounds/334169/
+block8      shield guard                    nekoninja           freesound.org/people/nekoninja/sounds/370203/
+break2      Crate Break 4                   kevinkace           freesound.org/people/kevinkace/sounds/66780/
+break3      Wood Crate Destory 2            Bertsz              freesound.org/people/Bertsz/sounds/500901/
+death1      Grunt1 - Death Pain             tonsil5             freesound.org/people/tonsil5/sounds/416839/
+death2      Grunt2 - Death Pain             tonsil5             freesound.org/people/tonsil5/sounds/416838/
+death3      PainGrunts_09                   MrFossy             freesound.org/people/MrFossy/sounds/547209/
+death4      Male Death Sound                Blankened           freesound.org/people/Blankened/sounds/554443/
+death5      MaleDeathSound13                Blankened           freesound.org/people/Blankened/sounds/577032/
+death6      male_hurt9                      micahlg             freesound.org/people/micahlg/sounds/413186/
+death7      pain1                           DeltaCode           freesound.org/people/DeltaCode/sounds/668352/
+thud1       Body fall                       DylanTheFish        freesound.org/people/DylanTheFish/sounds/417994/
+thud2       BODY FALL - V HVY - DIRT        leonelmail          freesound.org/people/leonelmail/sounds/504626/
+thud3       Body falling on the ground 1    ihitokage           freesound.org/people/ihitokage/sounds/395331/

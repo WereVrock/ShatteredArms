@@ -157,8 +157,10 @@ export const TerrainConfig = {
 
   // Impassable rock ridges along the steepest slopes. See TerrainRidgePass.
   ridge: {
-    minSlope: 0.34, slopePercentile: 0.975, maxRidges: 12, spacing: 38,
-    minLength: 10, maxLength: 30, step: 2.0, fieldExtent: 470, armyClearance: 28
+    // Soldiers cannot climb past minSlope (rise/run); the rock chains mark
+    // those flanks. Lowered from 0.34 now that the hills are gentler.
+    minSlope: 0.2, slopePercentile: 0.95, maxRidges: 18, spacing: 34,
+    minLength: 10, maxLength: 40, step: 2.0, fieldExtent: 470, armyClearance: 28
   },
 
   tree: { collisionRadius: 0.32, trunkHeight: 2.2 },

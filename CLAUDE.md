@@ -61,6 +61,9 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
 - Chargobs go round each other and corpses via `sim/ChargobAvoid.js`.
 - The `auto` mosaic biome is for Custom Battle only; others get `singleBiomeIdFor`.
 - Ruin looks: `render/RuinModelBuilder.js` (size/collision stay in `RuinConfig`).
+- Battlefield trees/rocks/bushes/cacti/palms/logs/columns/props: shapes in `render/mesh/FloraModels.js`, placement in
+  `render/TerrainObstacleView.js` (`_groundFit` seats each foot on slopes; looks are picked by position hash, render only).
+  Check them on a slope in `scenery-test.html` (`audit()` counts floating feet).
   Mud/sand sinking is render only (`TerrainTypes[].sink`, `render/GroundSink.js`).
 - Terrain colours are sRGB: use `setRGB(..., THREE.SRGBColorSpace)` (bare floats are linear and wash out).
   Per-biome rock, water (sky/clarity), ground overrides and `embers` live in `config/BiomeVisuals.js`.
@@ -95,7 +98,7 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   Outfits stay sparse (collar + 2-3 pieces, user's call). Hound shape lives in `mesh/HoundShape.js`.
 - Units do not merge or split any more (old code parked in `src/disabled/mergeSplit/`). Campaign units are
   upgraded to x2/x3 instead (`campaign/UnitSize.js`; the unique goblins and commander never resize).
-- Skeletons: no XP/level (`earnsUnitXp`), no fatigue, no officers. Other units get EXTRA officer soldiers
+- Skeletons: no XP/level (`earnsUnitXp`), no fatigue, no officers. Their bones are seeded (`mesh/SkeletonLook.js`: shade, skull, jaw, snapped rib, tilt; slaves reuse `GoblinLook` heads + lash scars). Other units get EXTRA officer soldiers
   by upgrade level (`config/OfficerConfig.js`, `sim/Officers.js`, `soldier.officer`); rosters never count
   them (`campaign/OfficerOutcome.js`). All officers dead = shatter and the unit is lost (a living champion counts).
 - Warlord skills: data in `campaign/ChampionSkills.js`, applied in `sim/CombatResolutionSystem.js`; ranged hits
@@ -115,6 +118,9 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   family crest (`HobgoblinCrest.js`: design, colour, place). Cuirass is full wrap (no open back).
 - Campaign army race comes from the commander picked (`ARMY_RACE_OF_COMMANDER` in `CampaignFlow.js`); no army picker.
 - `experimental` AI tier (`AITierConfig.experimental`, spread of best_possible) holds opt-in AI ideas from `docs/ai-improvement-suggestions.md`; best_possible stays untouched. A/B it with the `aiArenaExperimental` scenario (`scenario.aiTierByTeamId`).
+  Quick 5-game step + break timeline: `tools/battle-viewer.html`, then `runSeries()` from `tools/battle-analyse.js` (reload page first, start in a separate call). Cav guard rules: `FlankerBehavior._flankGuardOrder`.
+  Random matched armies (mirror / equal / +10% power, seeded): `tools/random-armies.js` `runRandom(tier, ref)` in the viewer; always run a best-vs-best control on the same seeds.
+  Shared heat map for experimental rules: `ai/InfluenceMap.js` on `worldCtx.influence` (wire behaviors to it one at a time).
 
 ## Design notes
 
@@ -129,4 +135,10 @@ trap, a rule, where a feature starts), add one line here. Fix lines that turn
 out wrong. No file listings, import lists or change history. Keep it under
 about 100 lines.
 - `createGridUnit` origin is the BACK row for any facing (fixed 2026-12-06; red facing north used to be reversed). Arena tooling: `headless/arenaConsole.js` (+ `PlayerBots.js`, `ArenaMetrics.js`); results in `docs/ai-arena-results.md`.
-- Model detail tier 0 (Close-up, above tier 1) is falsy in JS: never test a tier for truthiness. Its squarish faceted heads are `render/mesh/BlockyHead.js` (human, goblin, hobgoblin; keep corners inside the helmet's FACETED radius, not its nominal one, or they poke through), skeleton `SkeletonBodyT0.js` (plain square bone legs, no knee/foot, keep the `LegBuilder` thigh/shin contract); human brows only bare-headed or hooded, beards narrowed to the slimmer face, sword `SwordBuilderT0.js`, horse head + bridle `HorseHeadT0.js`, skeleton horse `createSkeletonHorseBase(true)`; wired by the `t0` arg of `pick()` in `SoldierMeshFactory`. Look at all tiers in `models-test.html` (`?tiers=1,0&rows=blob,skeleton,goblin,hobgoblin,blob:horse,skeleton:horse`).
+- Model detail tier 0 (Close-up, above tier 1) is falsy in JS: never test a tier for truthiness. Its squarish faceted heads are `render/mesh/BlockyHead.js` (human, goblin, hobgoblin; keep corners inside the helmet's FACETED radius, not its nominal one, or they poke through), skeleton `SkeletonBodyT0.js` (plain square bone legs, no knee/foot, keep the `LegBuilder` thigh/shin contract); human brows only bare-headed or hooded, beards narrowed to the slimmer face, sword `SwordBuilderT0.js`, horse head + bridle `HorseHeadT0.js`, skeleton horse `createSkeletonHorseBase(true)`; wired by the `t0` arg of `pick()` in `SoldierMeshFactory`. Smooth-lofted beasts (hound, chargob, tuskbeast), orcs and the Warlord get tier 0 by flat-faceting (`mesh/Facet.js` `facetModel`); trolls by `sculpt(..., { facet: true })`. Look at all tiers in `models-test.html` (`?tiers=1,0&rows=blob,skeleton,goblin,hobgoblin,blob:horse,skeleton:horse`; `n`, `spacing`, `riderlessBeast:hound|chargob|beast` rows, `view.head/at/go`).
+- Elves, dwarves, orcs (`elf*/dwarf*/orc*` types via `customRaceOf` in `UnitTypes.js`) are Custom Battle / multiplayer only (campaign flags false). Bodies: `render/mesh/RaceBodies.js` (`bodyVariant` = race id): elf/dwarf are the human body reshaped, orcs have their own half-naked one with one random armour piece; weapon `reach` and officer fits follow. Elf swords leap (`sim/LeapSystem.js`), elf arrows home (`rangedPerfectAim`). Scenario 43 compares them to humans. Orc Last Stand: any new damage kill site must ask `sim/LastStand.holdsOn` first. New abilities need a score term too (`UnitPower._abilityPowerMultiplier`).
+- Trolls (`troll`, `trollJuvenile`, `trollYoungling`; own army, Custom/MP only): `areaStrike` types hit via `CombatResolutionSystem._resolveAreaStrike`; Regeneration numbers are `race.regeneration`; body is `mesh/TrollBody.js`, sculpted with `mesh/SdfSculpt.js` (hunched, bent legs baked in; younglings are an unfinished creature, never cute or human-baby proportioned, user's call), height per age is `RACE_LOOKS` in `RaceBodies`; armless (shoulders only, weapons float at `SWORD_ARM_ANCHORS`), three looks grown / juvenile (in-between) / young via `TROLL_AGE`, individuals differ in body (hump, spines/plates, hair, nose, ears, tusks), not clothes; `giantClub` swings as a sword in `SoldierModelComposer`/`SoldierView`.
+- Saga (experimental story campaign, "The Unburied"): `src/saga/`, own save key, reuses old campaign builders without editing them. Story bible `docs/saga-story.md`; chapter data `saga/chapters/ch1/` (fixed.js = chokepoints, pools.js = random nodes). Scripts are data (beats, choices, effects: see `SagaScript.js`). Flow `SagaFlow.js`, UI `SagaView.js`, battles `SagaBattle.js`. Map is free FTL-style travel: geography in `chapters/ch1/region.js`, 3D view `SagaMap3D.js` (draws on demand, no frame loop); the Tide front is `pos.x - gap * tideStep`. Console: `sagaFlow`. Enemy counts are scaled by `SagaConfig.enemyScale`.
+- Saga army: warband max 9, the rest is the Second Army (`fielded:false`, second fronts + one daily raid). Each Warlord battle adds throwaway slaves (`battle.slaves`, never in the roster).
+- Saga traps: a beat with `branch` never shows its own lines; `cond.not` takes a flag name string. The stake is the walking tribe (`folk`/`food`). Test scripts + economy with `tools/saga-fuzz.js` `fuzz()`. The Second Column uses `runAutoBattle` options `noStalemate`/`shouldStop` (the stalemate estimate wipes routed goblins). vs skeletons swords 1.5x, bows 0.6x, spears 0.7x.
+- Battle sounds: files + license per file in `audio/SfxCatalog.js` (CC0 or CC-BY only; CC-BY needs credit, list in `sounds/CREDITS.txt`). Per-file on/off on `sfx-test.html` (setting `sfxDisabled`, `synth:<group>` = fallback).

@@ -5,8 +5,6 @@ import { MergedMesh } from '../camp/CampGeometry.js';
 // Shared low-poly shapes of the battlefield vegetation and boulders. All carry
 // vertex colours (shading baked in); instance colours supply the biome hue.
 
-export const BOULDER_VARIANTS = 3;
-
 // Pushes vertices in and out by position, so shared corners stay closed.
 function roughen(geo, amount, seed) {
   const pos = geo.attributes.position;
@@ -53,39 +51,90 @@ function blob(r, x, y, z, seed) {
 }
 
 // Leaf crown of radius ~1: a core with smaller clumps breaking the outline.
-export function buildCrownGeometry(seed = 5) {
+// `lobes` side clumps sit `reach` out; `tops` extra clumps crown it.
+export function buildCrownGeometry(seed = 5, { lobes = 4, reach = 0.66, tops = 1 } = {}) {
   const parts = [blob(0.86, 0, 0, 0, seed)];
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + hash2(i, seed, 3) * 1.2;
-    parts.push(blob(0.42 + hash2(i, seed, 4) * 0.16, Math.cos(a) * 0.66,
-      -0.28 + hash2(i, seed, 5) * 0.72, Math.sin(a) * 0.66, seed + i + 1));
+  for (let i = 0; i < lobes; i++) {
+    const a = (i / lobes) * Math.PI * 2 + hash2(i, seed, 3) * 1.2;
+    parts.push(blob(0.42 + hash2(i, seed, 4) * 0.16, Math.cos(a) * reach,
+      -0.28 + hash2(i, seed, 5) * 0.72, Math.sin(a) * reach, seed + i + 1));
   }
   parts.push(blob(0.46, 0.12, 0.7, -0.08, seed + 9));
+  for (let i = 1; i < tops; i++) {
+    const a = hash2(i, seed, 8) * Math.PI * 2;
+    parts.push(blob(0.4, Math.cos(a) * 0.3, 0.95 + i * 0.12, Math.sin(a) * 0.3, seed + 20 + i));
+  }
   return shadeByHeight(merge(parts), 0.58, 1.22, 0.16, seed);
 }
 
-// Bush standing on y=0, about 1 wide and 1 high.
-export function buildBushGeometry() {
-  const parts = [
-    blob(0.72, 0, 0.45, 0, 131),
-    blob(0.5, 0.55, 0.28, 0.2, 132),
-    blob(0.46, -0.45, 0.26, 0.4, 133),
-    blob(0.42, -0.1, 0.24, -0.58, 134)
-  ];
-  return shadeByHeight(merge(parts), 0.55, 1.25, 0.2, 131);
+// Crown shapes of the standard broadleaf: round, broad, tall oval.
+export const STANDARD_CROWNS = [
+  { seed: 5 },
+  { seed: 41, lobes: 5, reach: 0.78 },
+  { seed: 73, lobes: 3, reach: 0.55, tops: 3 }
+];
+
+export const BUSH_VARIANTS = 3;
+
+// Bush standing on y=0, about 1 wide and 1 high. Variant 1 is a low, wide
+// clump, variant 2 an upright one.
+export function buildBushGeometry(variant = 0) {
+  let parts;
+  if (variant === 1) {
+    parts = [
+      blob(0.6, 0, 0.32, 0, 141),
+      blob(0.46, 0.62, 0.22, -0.1, 142),
+      blob(0.44, -0.6, 0.2, 0.15, 143),
+      blob(0.4, 0.15, 0.2, 0.62, 144),
+      blob(0.38, -0.2, 0.18, -0.6, 145)
+    ];
+  } else if (variant === 2) {
+    parts = [
+      blob(0.55, 0, 0.42, 0, 151),
+      blob(0.42, 0.1, 0.92, 0.05, 152),
+      blob(0.4, 0.42, 0.3, -0.25, 153),
+      blob(0.36, -0.38, 0.32, 0.22, 154),
+      blob(0.28, -0.05, 1.28, -0.05, 155)
+    ];
+  } else {
+    parts = [
+      blob(0.72, 0, 0.45, 0, 131),
+      blob(0.5, 0.55, 0.28, 0.2, 132),
+      blob(0.46, -0.45, 0.26, 0.4, 133),
+      blob(0.42, -0.1, 0.24, -0.58, 134)
+    ];
+  }
+  return shadeByHeight(merge(parts), 0.55, 1.25, 0.2, 131 + variant * 10);
 }
 
+export const BOULDER_VARIANTS = 5;
+
+// Variants 0-2: rounded boulders with a sheared top. 3: a flat slab. 4: a
+// tall, leaning shard. All keep the squat base at y = -0.45.
 export function buildBoulderGeometry(variant) {
   const seed = 201 + variant * 19;
   const geo = roughen(new THREE.IcosahedronGeometry(1, 1), 0.5, seed);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
+    let x = pos.getX(i);
     let y = pos.getY(i);
-    // A flat sheared top on one side and a squat base.
-    y = Math.min(y, 0.62 + x * (variant - 1) * 0.35);
+    let z = pos.getZ(i);
+    if (variant === 3) {
+      // Slab: wide, low and tilted, with a crisp flat face.
+      y = Math.min(y * 0.55 + x * 0.12, 0.3 + z * 0.08);
+      x *= 1.18;
+    } else if (variant === 4) {
+      // Shard: narrow, tapering to a crooked point.
+      const f = Math.max(0, (y + 0.45) / 1.45);
+      x = x * (1 - f * 0.55) * 0.82 + f * 0.25;
+      z *= 1 - f * 0.4;
+      y = y * 1.1;
+    } else {
+      // A flat sheared top on one side.
+      y = Math.min(y, 0.62 + x * (variant - 1) * 0.35);
+    }
     if (y < -0.45) y = -0.45 + (y + 0.45) * 0.25;
-    pos.setY(i, y);
+    pos.setXYZ(i, x, y, z);
   }
   geo.computeVertexNormals();
   return shadeByHeight(geo, 0.62, 1.12, 0.2, seed);
@@ -119,11 +168,18 @@ export function buildPineTierGeometry(radius, height, seed) {
   return geo;
 }
 
+// Palm shapes: lean of the trunk (fraction of height), frond count and reach.
+export const PALM_STYLES = [
+  { lean: 0.13, fronds: 8, reach: 1.65, nuts: 1 },
+  { lean: 0.24, fronds: 9, reach: 1.5, nuts: 3 },
+  { lean: 0.05, fronds: 7, reach: 1.8, nuts: 0 }
+];
+
 // Leaning, ringed trunk with drooping fronds. Base at y=0.
-export function buildPalmGeometry(height, crownRadius) {
+export function buildPalmGeometry(height, crownRadius, style = PALM_STYLES[0]) {
   const mm = new MergedMesh();
   const SEGMENTS = 5;
-  const lean = height * 0.13;
+  const lean = height * style.lean;
   const at = (f) => [lean * f * f, height * f, 0];
   for (let i = 0; i < SEGMENTS; i++) {
     const r = 0.2 - i * 0.022;
@@ -144,8 +200,8 @@ export function buildPalmGeometry(height, crownRadius) {
       col.push(color.r, color.g, color.b);
     }
   };
-  const FRONDS = 8;
-  const reach = crownRadius * 1.65;
+  const FRONDS = style.fronds;
+  const reach = crownRadius * style.reach;
   for (let i = 0; i < FRONDS; i++) {
     const a = (i / FRONDS) * Math.PI * 2 + hash2(i, 3, 211) * 0.4;
     const dx = Math.cos(a), dz = Math.sin(a);
@@ -172,20 +228,269 @@ export function buildPalmGeometry(height, crownRadius) {
       }
     }
   }
-  // Coconuts / heart of the crown.
-  const heart = new THREE.IcosahedronGeometry(0.24, 0).translate(top[0], top[1] - 0.06, top[2]);
-  const flat = heart.index ? heart.toNonIndexed() : heart;
-  const hp = flat.attributes.position.array;
-  leaf.set(0x4a3a1e);
-  for (let v = 0; v < hp.length; v += 3) {
-    pos.push(hp[v], hp[v + 1], hp[v + 2]);
-    col.push(leaf.r, leaf.g, leaf.b);
+  // Heart of the crown, then coconuts hanging under it.
+  const ball = (r, x, y, z, hex) => {
+    const g = new THREE.IcosahedronGeometry(r, 0).translate(x, y, z);
+    const flat = g.index ? g.toNonIndexed() : g;
+    const hp = flat.attributes.position.array;
+    leaf.set(hex);
+    for (let v = 0; v < hp.length; v += 3) {
+      pos.push(hp[v], hp[v + 1], hp[v + 2]);
+      col.push(leaf.r, leaf.g, leaf.b);
+    }
+    if (flat !== g) flat.dispose();
+    g.dispose();
+  };
+  ball(0.24, top[0], top[1] - 0.06, top[2], 0x4a3a1e);
+  for (let i = 0; i < style.nuts; i++) {
+    const a = (i / Math.max(1, style.nuts)) * Math.PI * 2 + 0.7;
+    ball(0.11, top[0] + Math.cos(a) * 0.17, top[1] - 0.26, top[2] + Math.sin(a) * 0.17, 0x5a4a22);
   }
-  heart.dispose();
 
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   out.computeVertexNormals();
   return out;
+}
+
+function seededRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Dead tree shapes: limb length, base radius, branching depth and how far
+// the stem leans. 3 is a thick broken snag, 4 a tall leaning skeleton.
+export const DEAD_TREE_STYLES = [
+  { len: 2.4, r: 0.26, depth: 3, lean: 0.2 },
+  { len: 2.4, r: 0.26, depth: 3, lean: 0.2 },
+  { len: 2.4, r: 0.26, depth: 3, lean: 0.2 },
+  { len: 1.7, r: 0.34, depth: 2, lean: 0.1, snag: true },
+  { len: 2.9, r: 0.24, depth: 3, lean: 0.55 }
+];
+
+// Recursive dead tree (the campaign screen's skeleton), base at y = 0.
+export function buildDeadTreeGeometry(variant) {
+  const style = DEAD_TREE_STYLES[variant % DEAD_TREE_STYLES.length];
+  const mm = new MergedMesh();
+  const rng = seededRng((0xD00D + variant * 7919) >>> 0);
+  const limb = (from, dir, len, r, depth) => {
+    const to = [from[0] + dir[0] * len, from[1] + dir[1] * len, from[2] + dir[2] * len];
+    // Each limb ends a bit inside its children, so joints never show a gap.
+    mm.strut(from, to, r, 0x2e2822, 5, r * 0.6);
+    if (depth <= 0) return;
+    const n = depth > 1 ? 2 : (rng() < 0.5 ? 1 : 2);
+    for (let i = 0; i < n; i++) {
+      const d = [dir[0] + (rng() - 0.5) * 1.2, dir[1] * 0.8 + 0.25, dir[2] + (rng() - 0.5) * 1.2];
+      const l = Math.hypot(d[0], d[1], d[2]) || 1;
+      const back = r * 0.3;
+      const start = [to[0] - dir[0] * back, to[1] - dir[1] * back, to[2] - dir[2] * back];
+      limb(start, [d[0] / l, d[1] / l, d[2] / l], len * 0.72, r * 0.62, depth - 1);
+    }
+  };
+  // The stem starts below ground so a slope never shows its cut base.
+  const dir = [(rng() - 0.5) * style.lean, 1, (rng() - 0.5) * style.lean];
+  const l = Math.hypot(dir[0], dir[1], dir[2]);
+  limb([0, -0.2, 0], [dir[0] / l, dir[1] / l, dir[2] / l], style.len + 0.2, style.r, style.depth);
+  if (style.snag) {
+    // Splintered top of the broken stem.
+    const k = (style.len + 0.2) / l;
+    const top = [dir[0] * k, -0.2 + dir[1] * k, dir[2] * k];
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.7;
+      mm.strut(top, [top[0] + Math.cos(a) * 0.12, top[1] + 0.3 + rng() * 0.35, top[2] + Math.sin(a) * 0.12],
+        style.r * 0.32, 0x3a3128, 4, 0);
+    }
+  }
+  const mesh = mm.build();
+  mesh.material.dispose();
+  return mesh.geometry;
+}
+
+export const CACTUS_VARIANTS = 3;
+
+// Cactus standing on y = 0. Trunk height H, visual radius R.
+//   0: two-armed saguaro, 1: tall one-armed with buds, 2: barrel cluster.
+// Colours are baked; instances only vary brightness.
+export function buildCactusGeometry(H, R, variant = 0) {
+  const mm = new MergedMesh();
+  const GREEN = 0x5c8a4a;
+  const DARK = 0x4a7640;
+  const SIDES = 7;
+  const arm = (x, y, z, dir, r, len, up) => {
+    // Horizontal stub that starts inside the trunk, then the upright limb.
+    const x0 = x * 0.4;
+    mm.strut([x0, y, z], [x + dir * len, y, z], r, GREEN, SIDES, r);
+    mm.strut([x + dir * len, y - r * 0.4, z], [x + dir * len, y + up, z], r, GREEN, SIDES, r * 0.8);
+    mm.strut([x + dir * len, y + up, z], [x + dir * len, y + up + r * 0.5, z], r * 0.8, GREEN, SIDES, 0);
+    return [x + dir * len, y + up + r * 0.5, z];
+  };
+  const flower = (p, hex) => {
+    for (let i = 0; i < 3; i++) {
+      const a = i * 2.1;
+      mm.ico({ x: p[0] + Math.cos(a) * 0.06, y: p[1] + 0.02, z: p[2] + Math.sin(a) * 0.06, r: 0.07, color: hex });
+    }
+  };
+
+  if (variant === 2) {
+    // Low cluster of ribbed barrels.
+    const barrels = [[0, 0, 0.42, 0.95], [0.48, 0.12, 0.3, 0.7], [-0.3, 0.4, 0.26, 0.55], [-0.2, -0.42, 0.22, 0.45]];
+    for (const [x, z, r, h] of barrels) {
+      mm.strut([x, -0.1, z], [x, h * 0.75, z], r, GREEN, 9, r * 0.92);
+      mm.strut([x, h * 0.75, z], [x, h, z], r * 0.92, DARK, 9, r * 0.35);
+      flower([x, h, z], 0xd8c040);
+    }
+  } else if (variant === 1) {
+    const h = H * 1.18;
+    mm.strut([0, -0.1, 0], [0, h, 0], R * 0.9, GREEN, SIDES, R * 0.78);
+    mm.strut([0, h, 0], [0, h + R * 0.45, 0], R * 0.78, GREEN, SIDES, 0);
+    const tip = arm(R * 0.55, h * 0.5, 0, 1, R * 0.5, R * 1.0, h * 0.3);
+    flower([0, h + R * 0.42, 0], 0xd86a8a);
+    flower(tip, 0xd86a8a);
+  } else {
+    mm.strut([0, -0.1, 0], [0, H, 0], R, GREEN, SIDES, R * 0.85);
+    mm.strut([0, H, 0], [0, H + R * 0.5, 0], R * 0.85, GREEN, SIDES, 0);
+    arm(-R * 0.65, H * 0.42, 0, -1, R * 0.55, R * 0.95, H * 0.30);
+    arm(R * 0.65, H * 0.58, 0, 1, R * 0.45, R * 0.8, H * 0.22);
+  }
+  const mesh = mm.build();
+  mesh.material.dispose();
+  return mesh.geometry;
+}
+
+export const COLUMN_VARIANTS = 3;
+
+// Ruined column of height 1 and radius ~0.5 (instances stretch it).
+//   0: plain drum, 1: fluted with base and capital, 2: broken, jagged top.
+export function buildColumnGeometry(variant) {
+  const mm = new MergedMesh();
+  const STONE = 0xffffff;
+  const rng = seededRng(4401 + variant * 31);
+  const fluted = (y0, y1, r0, r1) => {
+    const g = new THREE.CylinderGeometry(r1, r0, y1 - y0, 16, 1);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), z = p.getZ(i);
+      const k = Math.round(Math.atan2(z, x) / (Math.PI / 8));
+      if (Math.abs(k) % 2 === 1) p.setXYZ(i, x * 0.9, p.getY(i), z * 0.9);
+    }
+    mm.add(g, { pos: [0, (y0 + y1) / 2, 0], color: (t) => (t % 4 < 2 ? 0xf2f0ea : 0xdcd8cf) });
+    g.dispose();
+  };
+  if (variant === 0) {
+    mm.cyl({ y: 0, h: 1, r: 0.58, r2: 0.5, seg: 7, color: STONE });
+  } else {
+    mm.box({ y: 0, h: 0.07, w: 1.3, d: 1.3, color: 0xd8d4cb });
+    mm.cyl({ y: 0.07, h: 0.04, r: 0.6, r2: 0.56, seg: 14, color: 0xe6e2da });
+    if (variant === 1) {
+      fluted(0.1, 0.9, 0.52, 0.47);
+      mm.cyl({ y: 0.9, h: 0.05, r: 0.5, r2: 0.62, seg: 14, color: 0xe6e2da });
+      mm.box({ y: 0.95, h: 0.05, w: 1.28, d: 1.28, color: 0xd8d4cb });
+    } else {
+      fluted(0.1, 0.74, 0.52, 0.49);
+      // Jagged break: wedges of the shaft standing at different heights.
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2 + rng() * 0.4;
+        const top = 0.8 + rng() * 0.2;
+        mm.box({
+          x: Math.cos(a) * 0.24, z: Math.sin(a) * 0.24, y: 0.7, h: top - 0.7,
+          w: 0.42, d: 0.34, ry: -a, rx: (rng() - 0.5) * 0.25, rz: (rng() - 0.5) * 0.25,
+          color: i % 2 ? 0xe2ded6 : 0xcfcbc2
+        });
+      }
+    }
+  }
+  const mesh = mm.build();
+  mesh.material.dispose();
+  return mesh.geometry;
+}
+
+// Fallen log of length 1 along X (instances stretch X only). The +X end is
+// the thicker root end. Bark is baked brown, cut ends pale.
+export function buildLogGeometry() {
+  const g = new THREE.CylinderGeometry(0.22, 0.30, 1, 7, 2).rotateZ(Math.PI / 2);
+  const flat = g.toNonIndexed();
+  g.dispose();
+  flat.computeVertexNormals();
+  const n = flat.attributes.normal;
+  const p = flat.attributes.position;
+  const colors = new Float32Array(p.count * 3);
+  const bark = new THREE.Color(0x4a3420), cut = new THREE.Color(0x9a7a50), c = new THREE.Color();
+  for (let i = 0; i < p.count; i++) {
+    const end = Math.abs(n.getX(i)) > 0.9;
+    c.copy(end ? cut : bark);
+    if (!end) c.multiplyScalar(0.85 + hash2(Math.floor(i / 3), 5, 71) * 0.3);
+    colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+  }
+  flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return flat;
+}
+
+// Log details, not stretched with the log: broken branch stub (origin on
+// the log axis, pointing up) and root plate (origin at the root end, +X out).
+export function buildLogStubGeometry() {
+  const mm = new MergedMesh();
+  mm.strut([0, 0, 0], [0.12, 0.55, 0.05], 0.09, 0x4a3420, 5, 0.06);
+  mm.strut([0.12, 0.55, 0.05], [0.16, 0.68, 0.06], 0.06, 0x8a6a44, 4, 0);
+  const mesh = mm.build();
+  mesh.material.dispose();
+  return mesh.geometry;
+}
+
+export function buildLogRootGeometry() {
+  const mm = new MergedMesh();
+  mm.cyl({ x: 0.02, cy: 0, h: 0.08, r: 0.42, seg: 8, rz: Math.PI / 2, color: 0x3e2c1c });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.3;
+    const len = 0.45 + hash2(i, 3, 91) * 0.3;
+    mm.strut([0, Math.sin(a) * 0.18, Math.cos(a) * 0.18],
+      [0.18 + hash2(i, 4, 91) * 0.2, Math.sin(a) * len, Math.cos(a) * len], 0.08, 0x3e2c1c, 4, 0.02);
+  }
+  const mesh = mm.build();
+  mesh.material.dispose();
+  return mesh.geometry;
+}
+
+// Joins vertex-coloured geometries into one; `shades` (optional) scales each
+// part's colours so merged lobes still read apart.
+export function concatGeometries(geos, shades = null) {
+  const pos = [];
+  const col = [];
+  geos.forEach((g, k) => {
+    const flat = g.index ? g.toNonIndexed() : g;
+    const p = flat.attributes.position.array;
+    const c = flat.attributes.color ? flat.attributes.color.array : null;
+    const s = shades ? shades[k] : 1;
+    for (let i = 0; i < p.length; i++) {
+      pos.push(p[i]);
+      col.push(c ? c[i] * s : s);
+    }
+    if (flat !== g) flat.dispose();
+    g.dispose();
+  });
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeVertexNormals();
+  return out;
+}
+
+// Half extents (x, z) of a model's foot: the vertices within `band` of its
+// lowest point. Roofs and branches overhang; only the foot meets the ground.
+export function baseFootprint(geo, band = 0.35) {
+  const p = geo.attributes.position;
+  let minY = Infinity;
+  for (let i = 0; i < p.count; i++) minY = Math.min(minY, p.getY(i));
+  let ax = 0, az = 0;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getY(i) > minY + band) continue;
+    ax = Math.max(ax, Math.abs(p.getX(i)));
+    az = Math.max(az, Math.abs(p.getZ(i)));
+  }
+  return { ax, az };
 }

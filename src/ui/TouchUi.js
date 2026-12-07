@@ -2,6 +2,7 @@
 // that class), turns a long press on UI elements into the right-click they
 // already listen for, and builds the battle toolbar. Does nothing on a PC.
 import { isTouchDevice } from '../input/TouchDevice.js';
+import { installOrientationButton } from './OrientationButton.js';
 
 const HOLD_MS = 500;
 const MOVE_THRESHOLD_PX = 10;
@@ -11,6 +12,7 @@ export const TouchUi = {
     if (!isTouchDevice()) return;
     document.documentElement.classList.add('touch-ui');
     installLongPress();
+    installOrientationButton();
 
     const hint = document.createElement('div');
     hint.className = 'touch-rotate-hint';

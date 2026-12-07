@@ -110,7 +110,19 @@ function crossbowLayer() {
   return megabowLayer({ wood: '#9a7044', metal: '#d4d4d4', cut: '#1a1408' });
 }
 
+// Adult troll's giant club: thick trunk, huge studded head.
+function giantClubLayer() {
+  return `
+    <polygon points="31,92 41,92 49,44 23,44" fill="#5a3d20"/>
+    <ellipse cx="36" cy="28" rx="21" ry="25" fill="#3a2414"/>
+    <circle cx="25" cy="18" r="4.5" fill="#8a8478"/>
+    <circle cx="47" cy="25" r="4.5" fill="#8a8478"/>
+    <circle cx="30" cy="39" r="4.5" fill="#8a8478"/>
+  `;
+}
+
 const WEAPON_LAYERS = {
+  giantClub: giantClubLayer,
   sword: swordLayer,
   spear: spearLayer,
   bow:   bowLayer,

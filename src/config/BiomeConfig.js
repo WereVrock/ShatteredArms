@@ -121,7 +121,7 @@ const marsh = {
 // Mud patches survive because they are the biome's low, wet spots.
 const highland = {
   id: 'highland', index: 3, displayName: 'Highland',
-  relief: 1.4, roadChance: 0.5, wallChance: 0.6,
+  relief: 0.8, roadChance: 0.5, wallChance: 0.6,
   ground: [
     { type: T.MUD,           field: 'wet',    min: 0.80 },
     { type: T.ROCKY,         field: 'rocky',  min: 0.54 },
@@ -211,7 +211,7 @@ const steppes = {
 // map.
 const jungle = {
   id: 'jungle', index: 8, displayName: 'Jungle',
-  relief: 0.8, roadChance: 0.3, wallChance: 0,
+  relief: 0.7, roadChance: 0.3, wallChance: 0,
   ground: [
     { type: T.MUD,           field: 'wet',    min: 0.68 },
     { type: T.FOREST_FLOOR,  field: 'forest', min: 0.30 }
@@ -226,7 +226,7 @@ const jungle = {
 
 const wasteland = {
   id: 'wasteland', index: 9, displayName: 'Wasteland',
-  relief: 0.9, roadChance: 0.2, wallChance: 0.3,
+  relief: 0.7, roadChance: 0.2, wallChance: 0.3,
   ground: [
     { type: T.ROCKY,         field: 'rocky',  min: 0.45 },
     { type: T.SAND,          field: 'dry',    min: 0.58 }
@@ -286,7 +286,7 @@ const seaside = {
 // makes them read as scorched ground rather than a green forest.
 const volcanic = {
   id: 'volcanic', index: 12, displayName: 'Volcanic Caldera',
-  relief: 1.6, roadChance: 0.3, wallChance: 0.4,
+  relief: 0.85, roadChance: 0.3, wallChance: 0.4,
   defaultGround: T.ROCKY,
   ground: [
     { type: T.SAND,          field: 'dry',    min: 0.55 },

@@ -30,6 +30,22 @@ function isSmart(ctx) {
   return !ctx || !ctx.tierCfg || ctx.tierCfg.runSmart !== false;
 }
 
+// Is any living soldier of an enemy ranged unit within its range (+ margin)
+// of this unit's centre?
+function inEnemyBowRange(unit, ctx) {
+  if (!ctx.enemyUnits) return false;
+  const c = unit.getCenter();
+  for (const e of ctx.enemyUnits) {
+    if (e.isDefeated()) continue;
+    const t = unitTypeOf(e);
+    if (!t || !isRanged(t)) continue;
+    const r = getRangedRange(t) + AIConfig.runUnderFireMargin;
+    const ec = e.getCenter();
+    if (Math.hypot(ec.x - c.x, ec.z - c.z) <= r) return true;
+  }
+  return false;
+}
+
 export const RunDirector = {
   // A move-to-point order for `unit` toward (gx, gz). ctx = TeamAI worldCtx (may be null).
   forMove(unit, intent, gx, gz, ctx) {
@@ -43,7 +59,14 @@ export const RunDirector = {
     // Getting out of a fight: always run, however short the way.
     if (mounted && intent && intent.phase === 'regrouping' && dist >= 3) return true;
 
-    if (dist < AIConfig.runMinGoalDist) return false;
+    // Experimental (runUnderFire): melee infantry inside enemy bow range
+    // double-times across the killing zone. The line's forward cap keeps
+    // every approach goal under runMinGoalDist, so without this the line
+    // walked the whole way under arrows.
+    const underFire = !!(ctx && ctx.tierCfg && ctx.tierCfg.runUnderFire && !mounted
+      && !(type && isRanged(type)) && ctx.stance !== 'defence'
+      && dist >= AIConfig.runUnderFireMinGoalDist && inEnemyBowRange(unit, ctx));
+    if (dist < AIConfig.runMinGoalDist && !underFire) return false;
     if (!isSmart(ctx)) return true;
     if (avgFatigue(unit) < AIConfig.runMinFatigue) return false;
     if (mounted) return true;

@@ -410,7 +410,12 @@ const DEFAULTS = Object.freeze({
   //   SettingsStore.set('musicEnabled', false)
   //   SettingsStore.set('musicVolume', 0.3)
   musicEnabled: true,
-  musicVolume: 0.55
+  musicVolume: 0.55,
+  // Procedural battle sound effects (audio/SfxManager.js).
+  sfxEnabled: true,
+  sfxVolume: 0.6,
+  // Sound files (SfxCatalog ids) or 'synth:<group>' fallbacks switched off on sfx-test.html.
+  sfxDisabled: []
 });
 
 export class SettingsStore {

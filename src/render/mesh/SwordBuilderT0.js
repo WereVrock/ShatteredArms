@@ -28,15 +28,24 @@ export function createSwordT0() {
 // Blade: a flat hexagon section (thick in the middle, thin at the edges) lofted
 // along +Z. Width runs along Y, like the old box. The tip is cut short with a
 // chamfer instead of coming to a needle.
-function bladeGeometry() {
+const POINTED_STATIONS = [
+  // z, half width (y), half thickness scale
+  [0.10, 0.060, 1.00],
+  [0.64, 0.060, 1.00],
+  [0.74, 0.048, 0.80],
+  [0.81, 0.020, 0.45]
+];
+
+// Rectangular blade: full width right up to a square end whose edges are only
+// bevelled (everyone but humans, elves and goblins; see WeaponViewFactory).
+const RECT_STATIONS = [
+  [0.10, 0.062, 1.00],
+  [0.76, 0.062, 1.00],
+  [0.80, 0.054, 0.70]
+];
+
+function bladeGeometry(stations = POINTED_STATIONS) {
   const T = 0.025; // half thickness (x)
-  const stations = [
-    // z, half width (y), half thickness scale
-    [0.10, 0.060, 1.00],
-    [0.64, 0.060, 1.00],
-    [0.74, 0.048, 0.80],
-    [0.81, 0.020, 0.45]
-  ];
   const section = (w, t) => [
     [0, w], [T * t, w * 0.5], [T * t, -w * 0.5], [0, -w], [-T * t, -w * 0.5], [-T * t, w * 0.5]
   ];
@@ -78,15 +87,29 @@ function bladeGeometry() {
   return g;
 }
 
-function buildMergedSword() {
+// Straight, rectangular-bladed sword (dwarf, orc, hobgoblin, skeleton, goblin
+// elite). `scale` shrinks it for the goblin-sized elite.
+export function createRectSwordT0(scale = 1) {
+  const geo = cachedGeometry('sword.t0.rectGeo', () => buildMergedSword(true));
+  const mat = cachedMaterial('sword.t0.mergedMat', () =>
+    new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(0.22, 0.65, 0);
+  mesh.scale.setScalar(scale);
+  return mesh;
+}
+
+function buildMergedSword(rect = false) {
   const entries = [];
   const add = (geometry, color, matrix) =>
     entries.push({ geometry: paint(geometry, color), matrix });
 
-  add(bladeGeometry(), BLADE_COLOR);
+  add(bladeGeometry(rect ? RECT_STATIONS : POINTED_STATIONS), BLADE_COLOR);
 
   // Fuller: a darker strip down each face of the blade, a hair proud of it.
-  add(new THREE.BoxGeometry(0.0525, 0.026, 0.46), FULLER_COLOR, partMatrix(0, 0, 0.36));
+  add(rect
+    ? new THREE.BoxGeometry(0.0525, 0.03, 0.56)
+    : new THREE.BoxGeometry(0.0525, 0.026, 0.46), FULLER_COLOR, partMatrix(0, 0, rect ? 0.42 : 0.36));
 
   // Crossguard: a bar with a block on each end.
   add(new THREE.BoxGeometry(0.052, 0.27, 0.034), GUARD_COLOR, partMatrix(0, 0, 0.098));

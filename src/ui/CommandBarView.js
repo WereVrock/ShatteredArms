@@ -63,12 +63,15 @@ const ICON_STOP = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="
   <path fill="currentColor" d="M 9 22 C 5.5 22 4 20 4 17 V 12 C 4 11.2 4.7 10.5 5.5 10.5 C 6.3 10.5 7 11.2 7 12 V 13 V 6 C 7 5 7.7 4.3 8.5 4.3 C 9.3 4.3 10 5 10 6 V 12 V 3.5 C 10 2.5 10.7 1.8 11.5 1.8 C 12.3 1.8 13 2.5 13 3.5 V 12 V 4.5 C 13 3.5 13.7 2.8 14.5 2.8 C 15.3 2.8 16 3.5 16 4.5 V 13 V 9 C 16 8.2 16.7 7.5 17.5 7.5 C 18.3 7.5 19 8.2 19 9 V 16 C 19 20 17.5 22 14 22 Z"/>
 </svg>`;
 
-// Rush mode: a double chevron pointing right, reads as "fast forward".
-// Plain directional glyph rather than a running figure so it stays legible
-// at button size.
+// Rush mode: a scattered, ragged swarm of dots, each trailing a speed streak
+// to the left. Disorder plus speed, nothing like the run button's boots.
 const ICON_RUSH = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-  <polyline points="4,7 12,12 4,17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <polyline points="12,7 20,12 12,17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="19.5" cy="5.5" r="2.1" fill="currentColor"/>
+  <circle cx="13.5" cy="11" r="2.1" fill="currentColor"/>
+  <circle cx="20" cy="14.5" r="2.1" fill="currentColor"/>
+  <circle cx="10" cy="19" r="2.1" fill="currentColor"/>
+  <circle cx="4.5" cy="9.5" r="1.7" fill="currentColor"/>
+  <path d="M16.5 5.5 H11.5 M11 11 H6 M17.5 14.5 H12.5 M7.5 19 H2 M2.5 9.5 H0.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
 </svg>`;
 
 // Orderly mode: a 2x3 grid of dots, reads as a ranked formation.

@@ -399,9 +399,11 @@ function placeScatter(terrain, { rng, preset, region, biomeGrid, seed }) {
           terrain.addRock(x, z, 0.6 + sizeRoll * 0.6, rotRoll * 6.28);
         }
       } else if (t === TerrainType.ROCKY) {
-        if (roll < biome.rocks.onRocky * mult * clumpMul && !nearAnything(x, z, 1.5)) {
-          const rc = TerrainConfig.rock;
-          const r = rc.minRadius + sizeRoll * sizeRoll * (rc.maxRadius - rc.minRadius);
+        // Big rocks keep their own width clear, or they swallow the tree or
+        // ruin next to them (the boulder is drawn ~1.1 r wide).
+        const rc = TerrainConfig.rock;
+        const r = rc.minRadius + sizeRoll * sizeRoll * (rc.maxRadius - rc.minRadius);
+        if (roll < biome.rocks.onRocky * mult * clumpMul && !nearAnything(x, z, Math.max(1.5, r * 1.1))) {
           terrain.addRock(x, z, r, rotRoll * 6.28);
         }
       }

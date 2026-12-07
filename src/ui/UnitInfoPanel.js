@@ -105,7 +105,8 @@ const WEAPON_NAMES = {
   bow:   'Bow',
   lance: 'Lance',
   shortSpear: 'Short Spear',
-  crossbow: 'Crossbow'
+  crossbow: 'Crossbow',
+  giantClub: 'Giant Club'
 };
 
 // Prose tooltips for the Combat section's Weapon row. The tooltip is a
@@ -151,6 +152,10 @@ const WEAPON_TOOLTIPS = {
     + 'attacker-to-defender mass ratio, and on a qualifying charge hit '
     + 'the defender is thrown and knocked down. Outside a charge a '
     + 'lance is just a slow melee weapon.',
+  giantClub:
+    'A tree trunk of a club. Slow, but each swing strikes every enemy around '
+    + 'the target and throws them by weight: men fly, horses stagger. A shield '
+    + 'saves the wearer from harm but not from being knocked over.',
   club:
     'A crude wooden club. Uses the sword\'s base damage, to-hit, '
     + 'and swing timing, but is NOT a bladed weapon: it does not '
@@ -232,6 +237,14 @@ const PROPERTY_INFO = {
   [Property.SELFISH_ROUT]: {
     label: 'Selfish Rout',
     description: 'Each soldier flees on its own. Units without this trait rout and rally together, or not at all.'
+  },
+  [Property.LAST_STAND]: {
+    label: 'Last Stand',
+    description: 'Once per battle, a killing blow leaves the soldier on 1 HP and untouchable for a second, unless the unit is routing.'
+  },
+  [Property.REGENERATION]: {
+    label: 'Regeneration 5',
+    description: 'Heals 5% of maximum HP every 2 seconds.'
   },
   [Property.UNCANNY_APPROACH]: {
     label: 'Uncanny Approach',

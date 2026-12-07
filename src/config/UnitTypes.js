@@ -818,6 +818,226 @@ const goblinChargobExp = {
   description: 'Experimental chargob: the beasts run 1.2x as fast as a goblin, and one hound to every three handlers (rounded up) runs down the strays.'
 };
 
+// ---------------------------------------------------------------------------
+// Elves, dwarves and orcs. Custom Battle / multiplayer only: every type below
+// is closed to the campaign on both sides. The race record (RaceConfig.js)
+// carries the shared numbers; bodyVariant equals the race id and selects the
+// body look (render/mesh/RaceBodies.js). Weapons are the existing weapon
+// types, so every combat table and AI rule applies unchanged.
+// ---------------------------------------------------------------------------
+
+function customRaceOf(base, race, id, displayName, massMult, overrides = {}) {
+  return {
+    ...base,
+    id,
+    displayName,
+    race,
+    bodyVariant: race,
+    mass: (base.mass ?? 1.0) * massMult,
+    spriteColor: RACE_SPRITE_COLOR[race],
+    campaignPlayerAvailable: false,
+    campaignAiAvailable: false,
+    campaignAvailable: false,
+    ...overrides
+  };
+}
+
+const RACE_SPRITE_COLOR = { elf: '#7fbf8a', dwarf: '#b0703a', orc: '#5f7f3a', troll: '#8a9080' };
+
+// --- Elves: light, fast, accurate -------------------------------------------
+const ELF_MASS = 0.9;
+
+const elfSwordsman = customRaceOf(swordsman, 'elf', 'elfSwordsman', 'Blade Dancer', ELF_MASS, {
+  discipline: 'high',
+  attackSpeedMultiplier: 1.35,
+  helmetType: 'crestedHelm',
+  // Leaps into the enemy ranks, over a spear wall (sim/LeapSystem.js).
+  leapAttack: true,
+  description: 'Graceful duellist with very fast attacks. Leaps over a spear wall into the ranks behind it. Steady and quick, but very fragile.'
+});
+const elfSwordsmanNoShield = withoutShield(elfSwordsman, 'elfSwordsmanNoShield', 'Blade Dancer (No Shield)', 'hood');
+
+const elfSpearman = customRaceOf(spearman, 'elf', 'elfSpearman', 'Glade Spearman', ELF_MASS, {
+  discipline: 'high',
+  helmetType: 'conicalHelm',
+  description: 'Disciplined long spearman, quicker than any human. Braces against cavalry; fragile if caught from the side.'
+});
+const elfSpearmanNoShield = withoutShield(elfSpearman, 'elfSpearmanNoShield', 'Glade Spearman (No Shield)', 'hood');
+
+const elfArcher = customRaceOf(archer, 'elf', 'elfArcher', 'Ranger', ELF_MASS, {
+  discipline: 'high',
+  rangedRange: 26.0,
+  // Never misses: each arrow follows its man (ProjectileSystem), so the
+  // scatter number is only for show. A quarter of blockable arrows get
+  // through the shield.
+  rangedPerfectAim: true,
+  rangedShieldPierce: 0.25,
+  rangedAccuracy: 0.6,
+  raceModifiers: { damageMult: 1.25 },
+  description: 'Longbow marksman who never misses, and one arrow in four slips past a shield. Longest reach of any archer; helpless in melee.'
+});
+
+const elfHorsemen = customRaceOf(horsemen, 'elf', 'elfHorsemen', 'Silver Rider', ELF_MASS, {
+  baseHp: 46,
+  baseMoveSpeed: 2.9,
+  discipline: 'high',
+  helmetType: 'plumedHelm',
+  description: 'Light cavalry on swift horses. Not as heavy as human horsemen but much faster. Hunts archers and routers; a braced spear wall will still kill him.'
+});
+
+// --- Dwarves: slow, armoured, stubborn --------------------------------------
+const DWARF_MASS = 1.3;
+
+const dwarfWarrior = customRaceOf(swordsman, 'dwarf', 'dwarfWarrior', 'Ironguard', DWARF_MASS, {
+  discipline: 'high',
+  attackSpeedMultiplier: 1.0,
+  baseHp: 46,
+  helmetType: 'nasalHelm',
+  description: 'Mailed dwarf with sword and shield. Slow, but arrows and blades barely hurt him and he does not break. Fewer soldiers per unit.'
+});
+const dwarfWarriorNoShield = withoutShield(dwarfWarrior, 'dwarfWarriorNoShield', 'Ironguard (No Shield)', 'nasalHelm');
+
+const dwarfSpearman = customRaceOf(spearman, 'dwarf', 'dwarfSpearman', 'Stonewall Spearman', DWARF_MASS, {
+  discipline: 'high',
+  helmetType: 'conicalHelm',
+  description: 'Immovable long spearman. A slow, armoured spear wall that braces against cavalry and shrugs off arrows.'
+});
+const dwarfSpearmanNoShield = withoutShield(dwarfSpearman, 'dwarfSpearmanNoShield', 'Stonewall Spearman (No Shield)', 'roundCap');
+
+const dwarfShortSpearman = customRaceOf(shortSpearman, 'dwarf', 'dwarfShortSpearman', 'Delver', DWARF_MASS, {
+  discipline: 'high',
+  helmetType: 'nasalHelm',
+  description: 'Stocky short spearman. Cannot brace, but is hard to kill and deadly to cavalry that has bogged down.'
+});
+const dwarfShortSpearmanNoShield = withoutShield(dwarfShortSpearman, 'dwarfShortSpearmanNoShield', 'Delver (No Shield)', 'roundCap');
+
+const dwarfCrossbowman = customRaceOf(archer, 'dwarf', 'dwarfCrossbowman', 'Thunderer', DWARF_MASS, {
+  discipline: 'high',
+  rangedWeaponType: 'crossbow',
+  rangedRange: 24.0,
+  rangedAccuracy: 1.6,
+  rangedCooldownTicks: 80,
+  baseUnitSize: 10,
+  helmetType: 'conicalHelm',
+  description: 'Heavy crossbow. Slow to reload, but every bolt hits hard and punches through armour. Slow and helpless in melee.'
+});
+
+// --- Orcs: big, brutal, short-tempered --------------------------------------
+const ORC_MASS = 1.5;
+// Orcs lumber: a much weaker running burst than other infantry.
+const ORC_RUN_MULT = RunConfig.infantryRunMult * 0.7;
+
+const orcWarrior = customRaceOf(swordsman, 'orc', 'orcWarrior', 'Orc Warrior', ORC_MASS, {
+  discipline: 'low',
+  runSpeedMult: ORC_RUN_MULT,
+  attackSpeedMultiplier: 1.1,
+  helmetType: 'nasalHelm',
+  description: 'Hulking brawler with a crude blade. Hits much harder and takes more punishment than a human, but tires fast and loses heart sooner.'
+});
+const orcWarriorNoShield = withoutShield(orcWarrior, 'orcWarriorNoShield', 'Orc Warrior (No Shield)', 'bandedHelm');
+
+const orcSpearman = customRaceOf(spearman, 'orc', 'orcSpearman', 'Orc Spearman', ORC_MASS, {
+  discipline: 'low',
+  runSpeedMult: ORC_RUN_MULT,
+  helmetType: 'roundCap',
+  description: 'Big orc with a long spear. Strong, but badly disciplined; his wall breaks easily when pressed.'
+});
+const orcSpearmanNoShield = withoutShield(orcSpearman, 'orcSpearmanNoShield', 'Orc Spearman (No Shield)', 'roundCap');
+
+const orcArcher = customRaceOf(archer, 'orc', 'orcArcher', 'Orc Archer', ORC_MASS, {
+  discipline: 'low',
+  runSpeedMult: ORC_RUN_MULT,
+  rangedRange: 17.0,
+  rangedAccuracy: 2.8,
+  baseUnitSize: 10,
+  helmetType: 'roundCap',
+  description: 'Short bows and poor aim, but the arrows come in thick and hit hard. Needs to close in before shooting.'
+});
+
+const orcBrute = customRaceOf(swordsman, 'orc', 'orcBrute', 'Orc Brute', ORC_MASS * 1.15, {
+  discipline: 'low',
+  runSpeedMult: ORC_RUN_MULT,
+  baseHp: 56,
+  attackSpeedMultiplier: 0.9,
+  hasShield: false,
+  shieldSide: null,
+  helmetType: 'bandedHelm',
+  raceModifiers: { damageMult: 1.25, maxMoraleAdd: 0.1 },
+  baseUnitSize: 10,
+  description: 'Orc champion of the horde. No shield, a huge blade and great strength; the steadiest and most dangerous of the orcs.'
+});
+
+const orcBeastRider = customRaceOf(hobgoblinSwordsman, 'orc', 'orcBeastRider', 'Orc Beast Rider', 1, {
+  displayName: 'Orc Beast Rider',
+  discipline: 'low',
+  baseMoveSpeed: 2.0,
+  baseUnitSize: 10,
+  helmetType: 'nasalHelm',
+  description: 'Orc on a war beast. Quicker and heavier than foot soldiers, but no charging cavalry.'
+});
+delete orcBeastRider.excludesProperties;
+delete orcBeastRider.championBodyVariant;
+
+// --- Trolls ------------------------------------------------------------------
+// Trolls eat their young and drive them into every hardship: the two young
+// types are WORTHLESS (their rout or death shakes nobody else). All trolls
+// regenerate (race). No troll unit has officers (none in OfficerConfig).
+// bodyVariant differs per age: it picks the height of the model.
+const trollAdult = customRaceOf(swordsman, 'troll', 'troll', 'Troll', 1, {
+  weaponType: 'giantClub',
+  // The body weighs twice what the club strikes with.
+  mass: 12,
+  areaStrike: { mass: 6, radius: 1.4 },
+  baseHp: 300,
+  raceModifiers: { maxMoraleAdd: 0.25 },
+  // Measured: the unit of 3 beats one human infantry unit, usually loses to two.
+  powerScale: 2.8,
+  baseMoveSpeed: 1.15,
+  attackSpeedMultiplier: 0.2,
+  runSpeedMult: ORC_RUN_MULT,
+  discipline: 'normal',
+  hasShield: false,
+  shieldSide: null,
+  helmetType: null,
+  collisionRadius: 0.7,
+  formationSpacing: 2.2,
+  preferredRows: 1,
+  baseUnitSize: 3,
+  description: 'Giant twice the height of a man. Each sweep of the giant club strikes everyone around the target and sends them flying. Wounds close by themselves.'
+});
+
+const trollJuvenile = customRaceOf(swordsman, 'troll', 'trollJuvenile', 'Troll Juvenile', 1, {
+  bodyVariant: 'trollJuvenile',
+  mass: 2.2,
+  clubWeapon: true,
+  noSwordSpecialistBonuses: true,
+  baseHp: 100,
+  discipline: 'low',
+  hasShield: false,
+  shieldSide: null,
+  helmetType: null,
+  collisionRadius: 0.35,
+  formationSpacing: 1.0,
+  baseUnitSize: 6,
+  raceModifiers: { damageMult: 1.4, maxMoraleAdd: -0.2 },
+  extraProperties: [Property.WORTHLESS],
+  description: 'Young troll the size of an orc, swinging a club. Tough and regenerating. The adults do not care what happens to it.'
+});
+
+const trollYoungling = customRaceOf(shortSpearman, 'troll', 'trollYoungling', 'Troll Youngling', 1, {
+  bodyVariant: 'trollYoungling',
+  mass: 1.1,
+  baseHp: 55,
+  discipline: 'low',
+  hasShield: false,
+  shieldSide: null,
+  helmetType: null,
+  baseUnitSize: 12,
+  raceModifiers: { maxMoraleAdd: -0.4 },
+  extraProperties: [Property.WORTHLESS],
+  description: 'Man-sized troll child with a short spear, driven ahead of the grown ones. Regenerates, breaks easily, and nobody mourns it.'
+});
+
 export const UnitTypes = {
   spearman,
   spearmanNoShield: withoutShield(spearman, 'spearmanNoShield', 'Long Spearman (No Shield)', 'roundCap'),
@@ -862,5 +1082,33 @@ export const UnitTypes = {
   goblinCatcherHound,
 
   horsemen,
-  horsemenNoShield: withoutShield(horsemen, 'horsemenNoShield', 'Horsemen (No Shield)', 'crestedHelm')
+  horsemenNoShield: withoutShield(horsemen, 'horsemenNoShield', 'Horsemen (No Shield)', 'crestedHelm'),
+
+  // Custom Battle / multiplayer races (see the block above).
+  elfSwordsman,
+  elfSwordsmanNoShield,
+  elfSpearman,
+  elfSpearmanNoShield,
+  elfArcher,
+  elfHorsemen,
+
+  dwarfWarrior,
+  dwarfWarriorNoShield,
+  dwarfSpearman,
+  dwarfSpearmanNoShield,
+  dwarfShortSpearman,
+  dwarfShortSpearmanNoShield,
+  dwarfCrossbowman,
+
+  orcWarrior,
+  orcWarriorNoShield,
+  orcSpearman,
+  orcSpearmanNoShield,
+  orcArcher,
+  orcBrute,
+  orcBeastRider,
+
+  troll: trollAdult,
+  trollJuvenile,
+  trollYoungling
 };

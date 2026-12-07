@@ -11,8 +11,10 @@ import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 //
 // Callers that don't know the body variant (e.g. any tool that wants a
 // neutral icon) can omit it and get the standard weapon.
+const RECT_SWORD_VARIANTS = new Set(['hobgoblin', 'skeleton', 'dwarf', 'orc']);
+
 export class WeaponViewFactory {
-static createForWeaponType(weaponType, bodyVariant, useClub = false) {
+static createForWeaponType(weaponType, bodyVariant, useClub = false, teamColor = undefined) {
     // The goblin family (goblin / goblinElite) shares the small-kit
     // weapon meshes. Elite is a cosmetic rank-up on the same frame, so
     // the same goblin spear / shortbow / crude sword apply.
@@ -30,7 +32,8 @@ static createForWeaponType(weaponType, bodyVariant, useClub = false) {
       if (isGoblinFamily) return SoldierMeshFactory.createGoblinShortbow();
       return SoldierMeshFactory.createBow();
     }
-    if (weaponType === 'lance') return SoldierMeshFactory.createLance();
+    if (weaponType === 'lance') return SoldierMeshFactory.createLance(teamColor);
+    if (weaponType === 'giantClub') return SoldierMeshFactory.createGiantClub();
     if (weaponType === 'sword') {
       // The slave's club is a blunt visual on top of the crude sword's
       // mechanical stats: the sim treats it as a sword swing (the swing
@@ -39,6 +42,14 @@ static createForWeaponType(weaponType, bodyVariant, useClub = false) {
       // mesh differs. This is the exact pattern the crude goblin sword
       // uses — a visual variant on a shared combat type.
       if (bodyVariant === 'goblinSlave' || useClub) return SoldierMeshFactory.createClub();
+      // Tier 0: only humans and elves carry the pointed sword. Dwarves, orcs,
+      // hobgoblins and skeletons get the rectangular one; goblins keep their
+      // own (the elite's is the small rectangular one). At the other tiers
+      // the standard blade is a plain rectangle already.
+      if (SoldierMeshFactory.getTier() === 0) {
+        if (bodyVariant === 'goblinElite') return SoldierMeshFactory.createRectSword(true);
+        if (RECT_SWORD_VARIANTS.has(bodyVariant)) return SoldierMeshFactory.createRectSword();
+      }
       if (isGoblinFamily) return SoldierMeshFactory.createCrudeSword();
       return SoldierMeshFactory.createSword();
     }

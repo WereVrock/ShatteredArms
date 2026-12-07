@@ -85,6 +85,29 @@ const BAR_STYLE_TEXT = `
        any sibling layout. */
     position: relative;
   }
+  /* Running unit: horizontal speed streaks drifting past the thumbnail and a
+     warm tint on the card edge. */
+  .army-card.running .army-card-image::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 12%;
+    bottom: 22%;
+    pointer-events: none;
+    background:
+      linear-gradient(90deg, transparent, rgba(255, 236, 190, 0.75) 40%, transparent 85%) 0 8% / 62% 2px no-repeat,
+      linear-gradient(90deg, transparent, rgba(255, 236, 190, 0.6) 40%, transparent 85%) 30% 38% / 66% 2px no-repeat,
+      linear-gradient(90deg, transparent, rgba(255, 236, 190, 0.7) 40%, transparent 85%) 8% 66% / 58% 2px no-repeat,
+      linear-gradient(90deg, transparent, rgba(255, 236, 190, 0.55) 40%, transparent 85%) 36% 94% / 60% 2px no-repeat;
+    animation: army-card-run-streaks 0.55s linear infinite;
+  }
+  @keyframes army-card-run-streaks {
+    from { transform: translateX(-12%); opacity: 0.35; }
+    50%  { opacity: 1; }
+    to   { transform: translateX(14%); opacity: 0.35; }
+  }
+  .army-card.running { box-shadow: 0 0 0 1px rgba(255, 216, 107, 0.7); }
   .army-card-bars {
     position: absolute;
     left: 4px;
@@ -541,7 +564,7 @@ _cardKey(unit) {
     }
 
     return `${alive.length}|${unit.soldiers.length}|${routing}|` +
-      `${this._activityFor(unit)}|${unit.selected ? 1 : 0}|` +
+      `${this._activityFor(unit)}|${unit.gaitRunning ? 1 : 0}|${unit.selected ? 1 : 0}|` +
       `${moraleKey}|${fatigueKey}|${champKey}|` +
       `${this._showMoraleBar ? 1 : 0}${this._showFatigueBar ? 1 : 0}|` +
       `${this.groups.labelFor(unit.id)}`;
@@ -564,11 +587,15 @@ _writeCard(card, unit) {
     card.el.classList.toggle('routing', routingCount > 0);
     card.el.classList.toggle('selected', !!unit.selected);
     card.el.classList.toggle('dead', defeated);
+    const running = !!unit.gaitRunning && !defeated && routingCount === 0;
+    card.el.classList.toggle('running', running);
 
     card.flagEl.textContent = routingCount > 0 ? `⚑ ${routingCount}` : '';
     card.countEl.textContent = `${alive} / ${total}`;
-    card.iconEl.textContent = ACTIVITY_ICON[activity] || '';
-    card.iconEl.title = ACTIVITY_LABEL[activity] || '';
+    // A running unit shows a double chevron unless it is fighting or shooting.
+    const showRun = running && activity !== 'engaged' && activity !== 'ranged';
+    card.iconEl.textContent = showRun ? '»' : (ACTIVITY_ICON[activity] || '');
+    card.iconEl.title = showRun ? 'Running' : (ACTIVITY_LABEL[activity] || '');
 
     const groupLabel = this.groups.labelFor(unit.id);
     card.groupEl.textContent = groupLabel;

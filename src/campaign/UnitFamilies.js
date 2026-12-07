@@ -83,13 +83,51 @@ const HOBGOBLIN_TYPE_IDS = [
   'hobgoblinSwordsman'
 ];
 
+// Elves, dwarves, orcs and trolls: Custom Battle / multiplayer only. Their unit types
+// carry campaign*Available: false, so the campaign pools filter them out by
+// side; with no side (Custom Battle, multiplayer) they are in the pool.
+const ELF_TYPE_IDS = [
+  'elfSwordsman',
+  'elfSwordsmanNoShield',
+  'elfSpearman',
+  'elfSpearmanNoShield',
+  'elfArcher',
+  'elfHorsemen'
+];
+
+const DWARF_TYPE_IDS = [
+  'dwarfWarrior',
+  'dwarfWarriorNoShield',
+  'dwarfSpearman',
+  'dwarfSpearmanNoShield',
+  'dwarfShortSpearman',
+  'dwarfShortSpearmanNoShield',
+  'dwarfCrossbowman'
+];
+
+const ORC_TYPE_IDS = [
+  'orcWarrior',
+  'orcWarriorNoShield',
+  'orcSpearman',
+  'orcSpearmanNoShield',
+  'orcArcher',
+  'orcBrute',
+  'orcBeastRider'
+];
+
+const TROLL_TYPE_IDS = [
+  'troll',
+  'trollJuvenile',
+  'trollYoungling'
+];
+
 // Army race selection (campaign start and Custom Battle palette). Limits what
 // the player recruits; campaign enemies always draw from the full pool.
 export const ARMY_RACES = [
   {
     id: 'free',
     name: 'Free selection',
-    description: 'Every unit: humans, goblins, goblin elites and hobgoblins.'
+    description: 'Every unit: humans, goblins, goblin elites, hobgoblins, elves, dwarves, orcs and trolls.'
   },
   {
     id: 'goblin',
@@ -106,6 +144,27 @@ export const ARMY_RACES = [
     id: 'skeleton',
     name: 'Skeletons',
     description: 'Undead army: skeleton versions of every unit that can rise.'
+  },
+  // The four below are Custom Battle / multiplayer armies of their own.
+  {
+    id: 'elf',
+    name: 'Elves',
+    description: 'Elven army: fast, accurate and fragile. Blade dancers, spearmen, rangers and silver riders.'
+  },
+  {
+    id: 'dwarf',
+    name: 'Dwarves',
+    description: 'Dwarven army: slow, armoured and stubborn. Ironguard, spearmen and crossbow thunderers.'
+  },
+  {
+    id: 'orc',
+    name: 'Orcs',
+    description: 'Orc horde: huge, strong and badly disciplined. Warriors, spearmen, archers, brutes and beast riders.'
+  },
+  {
+    id: 'troll',
+    name: 'Trolls',
+    description: 'Troll clan: few, huge and regenerating. Club-swinging giants, and the young they drive ahead of them.'
   }
 ];
 
@@ -121,6 +180,10 @@ function filterForArmy(typeIds, armyRace) {
   if (armyRace === 'goblin') {
     return typeIds.filter(id => GOBLIN_TYPE_IDS.includes(id) || HOBGOBLIN_TYPE_IDS.includes(id));
   }
+  if (armyRace === 'elf') return typeIds.filter(id => ELF_TYPE_IDS.includes(id));
+  if (armyRace === 'dwarf') return typeIds.filter(id => DWARF_TYPE_IDS.includes(id));
+  if (armyRace === 'orc') return typeIds.filter(id => ORC_TYPE_IDS.includes(id));
+  if (armyRace === 'troll') return typeIds.filter(id => TROLL_TYPE_IDS.includes(id));
   if (armyRace === 'skeleton') {
     return typeIds.filter(id => UnitTypes[id] && raceSupportsUndead(UnitTypes[id]));
   }
@@ -193,7 +256,8 @@ export const UnitFamilies = {
   // full pool comes back (Custom Battle relies on this).
   campaignPoolTypeIds(side = null, armyRace = 'free') {
     return filterForArmy(filterForSide(
-      [...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS],
+      [...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
+        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS],
       side
     ), armyRace);
   },

@@ -214,6 +214,14 @@ const SLOW_CAVALRY_SHARE = 0.5;       // how often cavalry is caught slow
 const SHIELD_BREAK_WEIGHT = 0.1;
 const REFERENCE_SHIELD_DAMAGE = 9;
 const UNCANNY_POWER_MULT = 1.08;
+// Race and type abilities, scoring only. Set below what small headless duels
+// showed, as those are the best case (nobody flanked, shot or routing early).
+const LAST_STAND_POWER_MULT = 1.5;   // duels: about 1.7
+const LEAP_POWER_MULT = 1.2;         // huge into spears, small into swords
+const SHIELD_PIERCE_WEIGHT = 0.5;    // about half the reference foes have a shield
+const PERFECT_AIM_POWER_MULT = 1.2;  // strays still hit a dense unit, so aim is worth little
+const REGENERATION_POWER_MULT = 1.2; // 5% HP / 2 s; matters only in long fights
+const AREA_STRIKE_VICTIMS = 2.5;     // enemies one swing of an area weapon hits
 
 export class UnitPower {
   // Compute a power breakdown for the given Unit. `options`:
@@ -361,7 +369,8 @@ export class UnitPower {
     const total = raw * moraleFactor * healthFactor * fatigueFactor
                 * undeadMult * staminaDurabilityMult * worthlessMult
                 * disciplineMult * moraleCoeff
-                * (UncannyApproach.appliesTo(typeDef, unit.isUndead === true) ? UNCANNY_POWER_MULT : 1.0);
+                * (UncannyApproach.appliesTo(typeDef, unit.isUndead === true) ? UNCANNY_POWER_MULT : 1.0)
+                * this._abilityPowerMultiplier(typeDef, unit.isUndead === true);
 
     return {
       total,
@@ -406,6 +415,7 @@ export class UnitPower {
       * toHitMod
       * raceDamageMult
       * weaponPowerMult
+      * (typeDef.areaStrike ? AREA_STRIKE_VICTIMS : 1)
       * this.weaponModifierMult(typeDef, typeDef.weaponType);
   }
 
@@ -437,7 +447,8 @@ export class UnitPower {
       * raceDamageMult
       * weaponPowerMult
       * this.weaponModifierMult(typeDef, typeDef.rangedWeaponType ?? typeDef.weaponType)
-      * this.rangedEnvelopeScale(typeDef);
+      * this.rangedEnvelopeScale(typeDef)
+      * (1 + (typeDef.rangedShieldPierce ?? 0) * SHIELD_PIERCE_WEIGHT);
   }
 
   // Average damage multiplier of a weapon over the reference enemy army.
@@ -528,6 +539,17 @@ export class UnitPower {
   //
   // Public so Unit.getRangedPower can call rangedPerSoldierOffense (which
   // uses this internally) and no caller needs to duplicate the maths.
+  // Last Stand never fires for the risen dead (sim/LastStand.js).
+  static _abilityPowerMultiplier(typeDef, isUndead) {
+    if (!typeDef) return 1;
+    // powerScale: measured corrections on a race or a type.
+    let mult = (raceOf(typeDef).powerScale ?? 1) * (typeDef.powerScale ?? 1);
+    if (!isUndead && raceHasProperty(typeDef, Property.LAST_STAND)) mult *= LAST_STAND_POWER_MULT;
+    if (typeDef.leapAttack) mult *= LEAP_POWER_MULT;
+    if (raceHasProperty(typeDef, Property.REGENERATION)) mult *= REGENERATION_POWER_MULT;
+    return mult;
+  }
+
   static rangedEnvelopeScale(typeDef) {
     if (!typeDef) return 1;
 
@@ -537,6 +559,8 @@ export class UnitPower {
     if (RANGED_ENVELOPE_DIVISOR > 0) {
       scale *= unitRange / RANGED_ENVELOPE_DIVISOR;
     }
+
+    if (typeDef.rangedPerfectAim) return scale * PERFECT_AIM_POWER_MULT;
 
     const unitAcc = typeDef.rangedAccuracy ?? CombatConfig.arrow.defaultAccuracy;
     const refAcc = CombatConfig.arrow.defaultAccuracy;

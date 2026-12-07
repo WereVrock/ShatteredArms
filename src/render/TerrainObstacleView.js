@@ -5,12 +5,15 @@ import { BiomeTint, DEFAULT_TREE_TINT } from '../config/BiomeTint.js';
 import { BiomeVisuals, DEFAULT_ROCK } from '../config/BiomeVisuals.js';
 import {
   buildCrownGeometry, buildBushGeometry, buildPalmGeometry,
-  buildBoulderGeometry, buildPineTierGeometry, BOULDER_VARIANTS
+  buildBoulderGeometry, buildPineTierGeometry, buildDeadTreeGeometry,
+  buildCactusGeometry, buildColumnGeometry, buildLogGeometry,
+  buildLogStubGeometry, buildLogRootGeometry, concatGeometries, baseFootprint,
+  BOULDER_VARIANTS, BUSH_VARIANTS, CACTUS_VARIANTS, COLUMN_VARIANTS,
+  DEAD_TREE_STYLES, PALM_STYLES, STANDARD_CROWNS
 } from './mesh/FloraModels.js';
 import { buildRuinGeometry, RUIN_VARIANTS } from './RuinModelBuilder.js';
 import { hash2 } from '../sim/TerrainNoise.js';
-import { buildSceneryGeometry } from './BiomeSceneryBuilder.js';
-import { MergedMesh } from './camp/CampGeometry.js';
+import { buildSceneryGeometry, SCENERY_VARIANTS } from './BiomeSceneryBuilder.js';
 
 // Biome of the cell an obstacle sits in. Terrain stores biomeGrid as a
 // Uint8Array indexed the same way as types. Null when the terrain
@@ -22,8 +25,8 @@ function biomeAtCell(terrain, x, z) {
   return BiomeList[terrain.biomeGrid[i]];
 }
 
-// How far trunks, rocks and walls sink into the ground so slopes never
-// leave a gap under them.
+// How far trunks, rocks and walls sink below the lowest ground point under
+// their foot, so slopes never leave a gap under them.
 const SINK = 0.15;
 
 // Spatial bucket size (world units) for obstacle instanced meshes.
@@ -41,6 +44,34 @@ const SINK = 0.15;
 // 256 keeps both manageable at the 5x buffer extent.
 const OBSTACLE_CHUNK_SIZE = 256;
 
+// Stable per-obstacle roll in [0, 1): from its position, so a tree keeps its
+// looks whatever list or bucket it ends up in.
+function roll(o, k) {
+  return hash2(Math.floor(o.x * 53) + k * 7919, Math.floor(o.z * 53) - k * 131, 900 + k);
+}
+function pick(o, n, k) { return Math.min(n - 1, Math.floor(roll(o, k) * n)); }
+
+// Round-tree layouts: crown lobes (seed, scale xyz, offset xyz).
+const ROUND_LAYOUTS = [
+  [[11, 1.5, 1.3, 0, 3.3, 0], [23, 0.95, 0.9, 0.9, 2.7, 0.3], [37, 1.05, 0.95, -0.8, 2.9, -0.5]],
+  [[13, 1.25, 1.05, 0.55, 3.0, 0], [29, 1.2, 1.0, -0.6, 3.1, 0.2], [47, 0.9, 0.85, 0, 3.75, -0.2]],
+  [[17, 1.1, 1.0, 0, 2.8, 0], [31, 0.95, 1.0, 0.1, 3.7, 0.1], [53, 0.7, 0.75, -0.05, 4.45, 0]]
+];
+// Pine layouts: tiers (radius, height, base y) and trunk height.
+const PINE_LAYOUTS = [
+  { trunk: 1.8, tiers: [[1.6, 2.5, 1.1], [1.2, 2.2, 2.5], [0.8, 1.9, 3.8]] },
+  { trunk: 2.2, tiers: [[1.25, 2.0, 1.2], [1.0, 1.9, 2.3], [0.75, 1.7, 3.3], [0.5, 1.5, 4.2]] },
+  { trunk: 1.4, tiers: [[1.9, 2.2, 0.8], [1.35, 2.0, 1.9], [0.7, 1.6, 2.9]] }
+];
+
+const _up = new THREE.Vector3(0, 1, 0);
+const _n = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _m = new THREE.Matrix4();
+const _m2 = new THREE.Matrix4();
+
 // Instanced trees, rocks, walls, columns, bushes, cacti and palms standing
 // on the heightfield. Every obstacle kind is split into spatial buckets
 // (see OBSTACLE_CHUNK_SIZE) so off-screen instances are frustum-culled.
@@ -50,6 +81,7 @@ export class TerrainObstacleView {
     this._parent = parent;
     this._meshes = [];
     this._disposables = [];
+    this._tilt = new THREE.Quaternion();
 
     this._buildTrees();
     this._buildRocks();
@@ -112,8 +144,7 @@ export class TerrainObstacleView {
 
   // Groups obstacles by spatial bucket. Returns a Map from a stable key
   // to the list of obstacles in that bucket. Insertion order is
-  // preserved (obstacles pushed in terrain.obstacles order), so per-
-  // instance RNG (hash2 on index) stays deterministic across rebuilds.
+  // preserved (obstacles pushed in terrain.obstacles order).
   _bucketBySpatial(obstacles) {
     const bs = OBSTACLE_CHUNK_SIZE;
     const map = new Map();
@@ -130,8 +161,7 @@ export class TerrainObstacleView {
 
   // Runs makeMeshFn(list) once per non-empty spatial bucket. Each call
   // is expected to create its own InstancedMesh (or several, for multi-
-  // part obstacles like trees) and register them via _parent.add +
-  // _meshes.push. The helper only handles bucketing.
+  // part obstacles like trees) and register them via _registerMesh.
   _bucketedMeshes(obstacles, makeMeshFn) {
     const buckets = this._bucketBySpatial(obstacles);
     for (const list of buckets.values()) {
@@ -139,16 +169,114 @@ export class TerrainObstacleView {
     }
   }
 
+  // Splits `list` by `keyOf(o)` (a small integer) into arrays.
+  _split(list, n, keyOf) {
+    const out = Array.from({ length: n }, () => []);
+    for (const o of list) out[keyOf(o)].push(o);
+    return out;
+  }
+
   // Registers a freshly created InstancedMesh with the view: adds it to
   // the scene graph, tracks it for disposal, and applies shadow flags.
   // frustumCulled stays at its default (true) — this is the whole point
-  // of chunking.
-  _registerMesh(mesh) {
+  // of chunking. `label` names the obstacle kind (debug / tests).
+  _registerMesh(mesh, label = '') {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.name = label;
     this._parent.add(mesh);
     this._meshes.push(mesh);
     return mesh;
+  }
+
+  _finish(mesh) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }
+
+  // Fits a model's foot to the ground. ax / az: half extents of the foot
+  // along the model's local X / Z; yaw: its Y rotation (three.js sense).
+  // follow 0 keeps the model upright, 1 tilts it with the slope, capped at
+  // maxTilt radians. The tilt is left in this._tilt (identity when upright).
+  // `square` adds the corners of a box foot (walls, buildings).
+  // Returns the base height: the lowest ground point under the foot,
+  // measured from the tilted base, so no part of the foot hangs in the air.
+  _groundFit(x, z, ax, az, yaw = 0, follow = 0, maxTilt = 0, square = false) {
+    const hAt = (px, pz) => this.terrain.heightAt(px, pz);
+    const hc = hAt(x, z);
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const pts = [];
+    for (const ring of [1, 0.55]) {
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const lx = Math.cos(a) * ax * ring, lz = Math.sin(a) * az * ring;
+        const dx = lx * c + lz * s, dz = -lx * s + lz * c;
+        pts.push(dx, dz, hAt(x + dx, z + dz) - hc);
+      }
+    }
+    if (square) {
+      for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const lx = sx * ax, lz = sz * az;
+        const dx = lx * c + lz * s, dz = -lx * s + lz * c;
+        pts.push(dx, dz, hAt(x + dx, z + dz) - hc);
+      }
+    }
+    let tx = 0, tz = 0;
+    if (follow > 0 && maxTilt > 0) {
+      let sxx = 0, sxz = 0, szz = 0, sxh = 0, szh = 0;
+      for (let i = 0; i < pts.length; i += 3) {
+        const dx = pts[i], dz = pts[i + 1], dh = pts[i + 2];
+        sxx += dx * dx; sxz += dx * dz; szz += dz * dz; sxh += dx * dh; szh += dz * dh;
+      }
+      const det = sxx * szz - sxz * sxz;
+      if (det > 1e-6) {
+        tx = follow * (sxh * szz - szh * sxz) / det;
+        tz = follow * (szh * sxx - sxh * sxz) / det;
+        const slope = Math.hypot(tx, tz);
+        const cap = Math.tan(maxTilt);
+        if (slope > cap) { tx *= cap / slope; tz *= cap / slope; }
+      }
+    }
+    let low = 0;
+    for (let i = 0; i < pts.length; i += 3) {
+      low = Math.min(low, pts[i + 2] - tx * pts[i] - tz * pts[i + 1]);
+    }
+    if (tx || tz) this._tilt.setFromUnitVectors(_up, _n.set(-tx, 1, -tz).normalize());
+    else this._tilt.identity();
+    return hc + low;
+  }
+
+  // Tint of foliage for the biome under (x, z), varied by two rolls.
+  _leafColor(col, o, k, hueJitter = null) {
+    const biome = biomeAtCell(this.terrain, o.x, o.z);
+    const tint = (biome && BiomeTint[biome.id]) ? BiomeTint[biome.id].tree : DEFAULT_TREE_TINT;
+    col.setHSL(
+      tint.hue + (hueJitter === null ? roll(o, k) * tint.hueRange : hueJitter),
+      tint.sat,
+      tint.lit + roll(o, k + 1) * tint.litRange
+    );
+    return col;
+  }
+
+  _trunkMaterial() {
+    if (!this._barkMat) {
+      this._barkMat = new THREE.MeshLambertMaterial({ color: 0x5a4630 });
+      this._disposables.push(this._barkMat);
+    }
+    return this._barkMat;
+  }
+
+  _leafMaterial(doubleSide = false) {
+    const key = doubleSide ? '_leafMat2' : '_leafMat';
+    if (!this[key]) {
+      this[key] = new THREE.MeshLambertMaterial({
+        color: 0xffffff, flatShading: true, vertexColors: true,
+        side: doubleSide ? THREE.DoubleSide : THREE.FrontSide
+      });
+      this._disposables.push(this[key]);
+    }
+    return this[key];
   }
 
   _buildTrees() {
@@ -173,289 +301,181 @@ export class TerrainObstacleView {
     if (buckets.round.length)    this._buildRoundTrees(buckets.round);
   }
 
+  // Broadleaf: a trunk (some lean) running up into one of three crown
+  // shapes. The trunk ends inside the crown, so the crown never floats.
   _buildStandardTrees(trees) {
-    const t = this.terrain;
-
     const trunkGeo = new THREE.CylinderGeometry(0.10, 0.17, 1, 6);
     trunkGeo.translate(0, 0.5, 0);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5a4630 });
-    const crownGeo = buildCrownGeometry();
-    const crownMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, flatShading: true, vertexColors: true
-    });
-    this._disposables.push(trunkGeo, trunkMat, crownGeo, crownMat);
+    const crownGeos = STANDARD_CROWNS.map((c) => buildCrownGeometry(c.seed, c));
+    this._disposables.push(trunkGeo, ...crownGeos);
+    const trunkMat = this._trunkMaterial();
+    const crownMat = this._leafMaterial();
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
+    const crownOf = (o) => pick(o, crownGeos.length, 6);
 
     this._bucketedMeshes(trees, (list) => {
       const trunks = this._registerMesh(
-        new THREE.InstancedMesh(trunkGeo, trunkMat, list.length));
-      const crowns = this._registerMesh(
-        new THREE.InstancedMesh(crownGeo, crownMat, list.length));
+        new THREE.InstancedMesh(trunkGeo, trunkMat, list.length), 'tree-trunk');
+      const groups = this._split(list, crownGeos.length, crownOf);
+      const crowns = groups.map((g, k) => g.length
+        ? this._registerMesh(new THREE.InstancedMesh(crownGeos[k], crownMat, g.length), 'tree-crown')
+        : null);
+      const slot = new Array(crownGeos.length).fill(0);
 
       list.forEach((o, i) => {
         const s = o.scale;
-        const h = t.heightAt(o.x, o.z);
-        const rot = hash2(i, 1, 9) * Math.PI * 2;
         const trunkH = TerrainConfig.tree.trunkHeight * s;
+        const rot = roll(o, 1) * Math.PI * 2;
+        const lean = roll(o, 7) < 0.4 ? (roll(o, 8) - 0.5) * 0.3 : 0;
+        const hc = this.terrain.heightAt(o.x, o.z);
+        const base = this._groundFit(o.x, o.z, 0.17 * s, 0.17 * s) - SINK;
+        const crownY = hc + trunkH + 0.9 * s - base;
 
-        d.position.set(o.x, h - SINK, o.z);
-        d.rotation.set(0, rot, 0);
-        d.scale.set(s, trunkH + SINK, s);
+        d.position.set(o.x, base, o.z);
+        d.rotation.set(lean, rot, 0, 'YXZ');
+        d.scale.set(s, crownY - 0.3 * s, s);
         d.updateMatrix();
         trunks.setMatrixAt(i, d.matrix);
+        trunks.setColorAt(i, col.setScalar(0.8 + roll(o, 9) * 0.35));
 
-        d.position.set(o.x, h + trunkH + 0.9 * s, o.z);
-        d.rotation.set(0, rot, 0);
+        // Crown centre sits on the (possibly leaning) trunk axis.
+        _v.set(0, crownY, 0).applyQuaternion(d.quaternion);
+        d.position.set(o.x + _v.x, base + _v.y, o.z + _v.z);
+        d.rotation.set(0, rot, 0, 'YXZ');
         // Uneven stretch so neighbours do not read as copies.
-        const wide = 1.2 + hash2(i, 4, 9) * 0.35;
-        d.scale.set(wide * s, (0.95 + hash2(i, 5, 9) * 0.45) * s, wide * s);
+        const wide = 1.2 + roll(o, 4) * 0.35;
+        d.scale.set(wide * s, (0.95 + roll(o, 5) * 0.45) * s, wide * s);
         d.updateMatrix();
-        crowns.setMatrixAt(i, d.matrix);
-
-        const biome = biomeAtCell(t, o.x, o.z);
-        const tint = (biome && BiomeTint[biome.id])
-          ? BiomeTint[biome.id].tree
-          : DEFAULT_TREE_TINT;
-        col.setHSL(
-          tint.hue + hash2(i, 2, 9) * tint.hueRange,
-          tint.sat,
-          tint.lit + hash2(i, 3, 9) * tint.litRange
-        );
-        crowns.setColorAt(i, col);
+        const k = crownOf(o);
+        const mesh = crowns[k];
+        mesh.setMatrixAt(slot[k], d.matrix);
+        mesh.setColorAt(slot[k], this._leafColor(col, o, 2));
+        slot[k]++;
       });
 
-      trunks.instanceMatrix.needsUpdate = true;
-      crowns.instanceMatrix.needsUpdate = true;
-      if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-      trunks.computeBoundingSphere();
-      crowns.computeBoundingSphere();
+      this._finish(trunks);
+      for (const m of crowns) if (m) this._finish(m);
     });
   }
 
-  // Dead tree — the campaign screen's recursive skeleton baked into a
-  // single BufferGeometry, one variant per seeded RNG stream. Three
-  // variants are pre-baked; each variant is chunked separately.
+  // Dead trees: recursive skeletons in five shapes (one a broken snag).
   _buildDeadTrees(dead) {
-    const t = this.terrain;
-    const VARIANTS = 3;
-
-    const buckets = Array.from({ length: VARIANTS }, () => []);
-    dead.forEach((o, i) => buckets[i % VARIANTS].push(o));
-
+    const VARIANTS = DEAD_TREE_STYLES.length;
+    const groups = this._split(dead, VARIANTS, (o) => pick(o, VARIANTS, 10));
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    this._disposables.push(mat);
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    for (let v = 0; v < VARIANTS; v++) {
-      const list = buckets[v];
-      if (list.length === 0) continue;
-
-      const geo = this._buildDeadTreeVariant(v);
-      const mat = new THREE.MeshLambertMaterial({
-        color: 0xffffff,
-        vertexColors: true
-      });
-      this._disposables.push(geo, mat);
+    groups.forEach((list, v) => {
+      if (!list.length) return;
+      const geo = buildDeadTreeGeometry(v);
+      this._disposables.push(geo);
 
       this._bucketedMeshes(list, (bucketList) => {
         const mesh = this._registerMesh(
-          new THREE.InstancedMesh(geo, mat, bucketList.length));
-
+          new THREE.InstancedMesh(geo, mat, bucketList.length), 'tree-dead');
         bucketList.forEach((o, i) => {
-          const h = t.heightAt(o.x, o.z);
-          const rot = hash2(i, 1, 9) * Math.PI * 2;
-          d.position.set(o.x, h - SINK, o.z);
-          d.rotation.set(0, rot, 0);
+          const r = DEAD_TREE_STYLES[v].r * o.scale;
+          d.position.set(o.x, this._groundFit(o.x, o.z, r, r) - SINK * 0.5, o.z);
+          d.rotation.set(0, roll(o, 1) * Math.PI * 2, 0);
           d.scale.setScalar(o.scale);
           d.updateMatrix();
           mesh.setMatrixAt(i, d.matrix);
-
-          const shade = 0.85 + hash2(i, 50, 9) * 0.30;
-          col.setScalar(shade);
-          mesh.setColorAt(i, col);
+          mesh.setColorAt(i, col.setScalar(0.85 + roll(o, 11) * 0.30));
         });
-
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        mesh.computeBoundingSphere();
+        this._finish(mesh);
       });
-    }
+    });
   }
 
-  // Bakes one dead-tree variant into a single BufferGeometry. Faithful
-  // copy of CampScenery.deadTree.
-  _buildDeadTreeVariant(seedIndex) {
-    const mm = new MergedMesh();
-    let a = (0xD00D + seedIndex * 7919) >>> 0;
-    const rng = () => {
-      a = (a + 0x6D2B79F5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-
-    const limb = (from, dir, len, r, depth) => {
-      const to = [
-        from[0] + dir[0] * len,
-        from[1] + dir[1] * len,
-        from[2] + dir[2] * len
-      ];
-      mm.strut(from, to, r, 0x2e2822, 5, r * 0.6);
-      if (depth <= 0) return;
-      const n = depth > 1 ? 2 : (rng() < 0.5 ? 1 : 2);
-      for (let i = 0; i < n; i++) {
-        const d = [
-          dir[0] + (rng() - 0.5) * 1.2,
-          dir[1] * 0.8 + 0.25,
-          dir[2] + (rng() - 0.5) * 1.2
-        ];
-        const l = Math.hypot(d[0], d[1], d[2]) || 1;
-        limb(
-          to,
-          [d[0] / l, d[1] / l, d[2] / l],
-          len * 0.72, r * 0.62, depth - 1
-        );
-      }
-    };
-    limb([0, 0, 0], [(rng() - 0.5) * 0.2, 1, (rng() - 0.5) * 0.2], 2.4, 0.26, 3);
-
-    const mesh = mm.build();
-    mesh.material.dispose();
-    return mesh.geometry;
-  }
-
+  // Pines: three layouts (classic, slender four-tier, squat), tiers merged
+  // into one crown mesh per layout.
   _buildPineTrees(pines) {
-    const t = this.terrain;
-
-    const trunkGeo = new THREE.CylinderGeometry(0.20, 0.14, 1.8, 5);
-    trunkGeo.translate(0, 0.9, 0);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5a4630 });
-    this._disposables.push(trunkGeo, trunkMat);
-
-    const layers = [
-      { r: 1.6, h: 2.5, y: 1.1 },
-      { r: 1.2, h: 2.2, y: 2.5 },
-      { r: 0.8, h: 1.9, y: 3.8 }
-    ];
-    const coneGeos = layers.map((spec, k) => {
-      const g = buildPineTierGeometry(spec.r, spec.h, 301 + k);
-      g.translate(0, spec.y, 0);
-      this._disposables.push(g);
-      return g;
+    const layouts = PINE_LAYOUTS.map((L, k) => {
+      const trunk = new THREE.CylinderGeometry(0.20, 0.14, L.trunk, 5);
+      trunk.translate(0, L.trunk / 2, 0);
+      const crown = concatGeometries(L.tiers.map(([r, h, y], j) =>
+        buildPineTierGeometry(r, h, 301 + k * 17 + j).translate(0, y, 0)));
+      this._disposables.push(trunk, crown);
+      return { trunk, crown };
     });
-    const coneMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, flatShading: true, vertexColors: true, side: THREE.DoubleSide
-    });
-    this._disposables.push(coneMat);
+    const trunkMat = this._trunkMaterial();
+    const coneMat = this._leafMaterial(true);
+    const layoutOf = (o) => pick(o, layouts.length, 12);
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    this._bucketedMeshes(pines, (list) => {
-      const trunks = this._registerMesh(
-        new THREE.InstancedMesh(trunkGeo, trunkMat, list.length));
-      const cones = coneGeos.map(g =>
-        this._registerMesh(new THREE.InstancedMesh(g, coneMat, list.length)));
-
-      list.forEach((o, i) => {
-        const scale = o.scale;
-        const h = t.heightAt(o.x, o.z);
-        const rot = hash2(i, 1, 9) * Math.PI * 2;
-
-        d.position.set(o.x, h - SINK, o.z);
-        d.rotation.set(0, rot, 0);
-        d.scale.setScalar(scale);
-        d.updateMatrix();
-        trunks.setMatrixAt(i, d.matrix);
-        for (const m of cones) m.setMatrixAt(i, d.matrix);
-
-        const biome = biomeAtCell(t, o.x, o.z);
-        const tint = (biome && BiomeTint[biome.id])
-          ? BiomeTint[biome.id].tree : DEFAULT_TREE_TINT;
-        col.setHSL(
-          tint.hue + hash2(i, 2, 9) * tint.hueRange,
-          tint.sat,
-          tint.lit + hash2(i, 3, 9) * tint.litRange
-        );
-        for (const m of cones) m.setColorAt(i, col);
+    this._split(pines, layouts.length, layoutOf).forEach((group, k) => {
+      if (!group.length) return;
+      this._bucketedMeshes(group, (list) => {
+        const trunks = this._registerMesh(
+          new THREE.InstancedMesh(layouts[k].trunk, trunkMat, list.length), 'tree-trunk');
+        const cones = this._registerMesh(
+          new THREE.InstancedMesh(layouts[k].crown, coneMat, list.length), 'tree-pine');
+        list.forEach((o, i) => {
+          const s = o.scale;
+          d.position.set(o.x, this._groundFit(o.x, o.z, 0.2 * s, 0.2 * s) - SINK, o.z);
+          d.rotation.set((roll(o, 13) - 0.5) * 0.06, roll(o, 1) * Math.PI * 2, 0, 'YXZ');
+          d.scale.set(s, s * (0.92 + roll(o, 14) * 0.16), s);
+          d.updateMatrix();
+          trunks.setMatrixAt(i, d.matrix);
+          cones.setMatrixAt(i, d.matrix);
+          trunks.setColorAt(i, col.setScalar(0.8 + roll(o, 9) * 0.35));
+          cones.setColorAt(i, this._leafColor(col, o, 2));
+        });
+        this._finish(trunks);
+        this._finish(cones);
       });
-
-      trunks.instanceMatrix.needsUpdate = true;
-      trunks.computeBoundingSphere();
-      for (const m of cones) {
-        m.instanceMatrix.needsUpdate = true;
-        if (m.instanceColor) m.instanceColor.needsUpdate = true;
-        m.computeBoundingSphere();
-      }
     });
   }
 
+  // Round broadleaf: three crown layouts, lobes merged per layout with
+  // their brightness offsets baked in.
   _buildRoundTrees(rounds) {
-    const t = this.terrain;
-
     const trunkGeo = new THREE.CylinderGeometry(0.26, 0.18, 2.4, 5);
     trunkGeo.translate(0, 1.2, 0);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5a4630 });
-    this._disposables.push(trunkGeo, trunkMat);
-
-    const crownGeos = [
-      buildCrownGeometry(11).scale(1.5, 1.3, 1.5).translate(0, 3.3, 0),
-      buildCrownGeometry(23).scale(0.95, 0.9, 0.95).translate(0.9, 2.7, 0.3),
-      buildCrownGeometry(37).scale(1.05, 0.95, 1.05).translate(-0.8, 2.9, -0.5)
-    ];
-    const crownMat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, flatShading: true, vertexColors: true
-    });
-    this._disposables.push(...crownGeos, crownMat);
+    this._disposables.push(trunkGeo);
+    const crownGeos = ROUND_LAYOUTS.map((lobes) => concatGeometries(
+      lobes.map(([seed, sxz, sy, x, y, z]) =>
+        buildCrownGeometry(seed).scale(sxz, sy, sxz).translate(x, y, z)),
+      lobes.map((_, j) => 0.94 + j * 0.05)));
+    this._disposables.push(...crownGeos);
+    const trunkMat = this._trunkMaterial();
+    const crownMat = this._leafMaterial();
+    const layoutOf = (o) => pick(o, crownGeos.length, 15);
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
     this._bucketedMeshes(rounds, (list) => {
       const trunks = this._registerMesh(
-        new THREE.InstancedMesh(trunkGeo, trunkMat, list.length));
-      const crowns = crownGeos.map(g =>
-        this._registerMesh(new THREE.InstancedMesh(g, crownMat, list.length)));
+        new THREE.InstancedMesh(trunkGeo, trunkMat, list.length), 'tree-trunk');
+      const groups = this._split(list, crownGeos.length, layoutOf);
+      const crowns = groups.map((g, k) => g.length
+        ? this._registerMesh(new THREE.InstancedMesh(crownGeos[k], crownMat, g.length), 'tree-round')
+        : null);
+      const slot = new Array(crownGeos.length).fill(0);
 
       list.forEach((o, i) => {
-        const scale = o.scale;
-        const h = t.heightAt(o.x, o.z);
-        const rot = hash2(i, 1, 9) * Math.PI * 2;
-
-        d.position.set(o.x, h - SINK, o.z);
-        d.rotation.set(0, rot, 0);
-        d.scale.setScalar(scale);
+        const s = o.scale;
+        d.position.set(o.x, this._groundFit(o.x, o.z, 0.26 * s, 0.26 * s) - SINK, o.z);
+        d.rotation.set(0, roll(o, 1) * Math.PI * 2, 0);
+        d.scale.setScalar(s);
         d.updateMatrix();
         trunks.setMatrixAt(i, d.matrix);
-        for (const m of crowns) m.setMatrixAt(i, d.matrix);
-
-        const biome = biomeAtCell(t, o.x, o.z);
-        const tint = (biome && BiomeTint[biome.id])
-          ? BiomeTint[biome.id].tree : DEFAULT_TREE_TINT;
-        col.setHSL(
-          tint.hue + hash2(i, 2, 9) * tint.hueRange,
-          tint.sat,
-          tint.lit + hash2(i, 3, 9) * tint.litRange
-        );
-        for (let j = 0; j < 3; j++) {
-          const c = col.clone();
-          c.offsetHSL(
-            (hash2(i, 10 + j, 9) - 0.5) * 0.04,
-            0,
-            (hash2(i, 20 + j, 9) - 0.5) * 0.06
-          );
-          crowns[j].setColorAt(i, c);
-        }
+        trunks.setColorAt(i, col.setScalar(0.8 + roll(o, 9) * 0.35));
+        const k = layoutOf(o);
+        crowns[k].setMatrixAt(slot[k], d.matrix);
+        crowns[k].setColorAt(slot[k], this._leafColor(col, o, 2));
+        slot[k]++;
       });
 
-      trunks.instanceMatrix.needsUpdate = true;
-      trunks.computeBoundingSphere();
-      for (const m of crowns) {
-        m.instanceMatrix.needsUpdate = true;
-        if (m.instanceColor) m.instanceColor.needsUpdate = true;
-        m.computeBoundingSphere();
-      }
+      this._finish(trunks);
+      for (const m of crowns) if (m) this._finish(m);
     });
   }
 
@@ -476,16 +496,6 @@ export class TerrainObstacleView {
       const v = biome && BiomeVisuals[biome.id];
       return (v && v.rock) || DEFAULT_ROCK;
     };
-    const place = (mesh, i, x, y, z) => {
-      d.position.set(x, y, z);
-      d.updateMatrix();
-      mesh.setMatrixAt(i, d.matrix);
-    };
-    const finish = (mesh) => {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
-    };
 
     // Ridge rocks get loose stones at their feet (decoration, no collision).
     const rubble = [];
@@ -503,33 +513,41 @@ export class TerrainObstacleView {
     }
 
     const all = rocks.concat(rubble);
-    for (let variant = 0; variant < BOULDER_VARIANTS; variant++) {
-      const list = all.filter((o) => Math.floor(
-        hash2(Math.floor(o.x * 31), Math.floor(o.z * 31), 17) * BOULDER_VARIANTS) %
-        BOULDER_VARIANTS === variant);
-      if (!list.length) continue;
+    const variantOf = (o) => Math.min(BOULDER_VARIANTS - 1, Math.floor(
+      hash2(Math.floor(o.x * 31), Math.floor(o.z * 31), 17) * BOULDER_VARIANTS));
+    this._split(all, BOULDER_VARIANTS, variantOf).forEach((list, variant) => {
+      if (!list.length) return;
       const geo = buildBoulderGeometry(variant);
       this._disposables.push(geo);
 
       this._bucketedMeshes(list, (bucket) => {
-        const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, bucket.length));
+        const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, bucket.length), 'rock');
 
         bucket.forEach((o, i) => {
           // Ridge rocks stand tall and jagged, so the barrier reads as one.
-          const spike = hash2(i, 3, 7);
+          const spike = roll(o, 3);
           const tall = o.ridge ? 1.0 + spike * spike * 1.7 : 0.62 + spike * 0.35;
           const tilt = o.ridge ? 0.7 : 0.35;
-          d.rotation.set((hash2(i, 4, 7) - 0.5) * tilt, o.rot, (hash2(i, 5, 7) - 0.5) * tilt);
-          d.scale.set(o.r * (o.ridge ? 0.85 + hash2(i, 8, 7) * 0.45 : 1.1), o.r * tall, o.r);
-          place(mesh, i, o.x, t.heightAt(o.x, o.z) +
-            o.r * (o.ridge ? 0.5 : 0.24) - SINK * 0.5, o.z);
+          const sx = o.r * (o.ridge ? 0.85 + roll(o, 8) * 0.45 : 1.1);
+          // Rest on the slope: the boulder leans with the ground, and its
+          // flat foot (~0.85 of its width) sits on the lowest point under it.
+          const base = this._groundFit(o.x, o.z, sx * 0.85, o.r * 0.85, o.rot, 0.8, 0.35);
+          _q.setFromEuler(_e.set((roll(o, 4) - 0.5) * tilt, o.rot, (roll(o, 5) - 0.5) * tilt));
+          d.quaternion.copy(this._tilt).multiply(_q);
+          d.scale.set(sx, o.r * tall, o.r);
+          const lift = o.r * (o.ridge ? 0.5 : 0.24);
+          // The random tilt raises one edge of the foot; sink it back.
+          const edge = Math.sin(tilt * 0.5) * sx * 0.85;
+          d.position.set(o.x, base + Math.min(lift, 0.45 * o.r * tall) - edge - SINK * 0.5, o.z);
+          d.updateMatrix();
+          mesh.setMatrixAt(i, d.matrix);
           col.set(rockColor(o)).multiplyScalar(
-            (o.ridge ? 0.72 : o.loose ? 0.85 : 0.95) + hash2(i, 6, 7) * 0.28);
+            (o.ridge ? 0.72 : o.loose ? 0.85 : 0.95) + roll(o, 6) * 0.28);
           mesh.setColorAt(i, col);
         });
-        finish(mesh);
+        this._finish(mesh);
       });
-    }
+    });
   }
 
   _buildWalls() {
@@ -572,45 +590,47 @@ export class TerrainObstacleView {
     const col = new THREE.Color();
 
     this._bucketedMeshes(blocks, (list) => {
-      const mesh = this._registerMesh(
-        new THREE.InstancedMesh(geo, mat, list.length));
+      const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length), 'wall');
 
       list.forEach((b, i) => {
-        const h = b.h * (0.9 + hash2(i, 8, 3) * 0.2);
-        const total = h + SINK;
-        d.position.set(b.x, t.heightAt(b.x, b.z) - SINK + total / 2, b.z);
+        const h = b.h * (0.9 + roll(b, 8) * 0.2);
+        // Top follows the centre; the foot reaches the lowest corner.
+        const top = t.heightAt(b.x, b.z) + h;
+        const bottom = this._groundFit(b.x, b.z, b.len * 0.515, b.t / 2, b.ang, 0, 0, true) - SINK;
+        d.position.set(b.x, (top + bottom) / 2, b.z);
         d.rotation.set(0, b.ang, 0);
-        d.scale.set(b.len * 1.03, total, b.t);
+        d.scale.set(b.len * 1.03, top - bottom, b.t);
         d.updateMatrix();
         mesh.setMatrixAt(i, d.matrix);
         const biome = biomeAtCell(t, b.x, b.z);
         const look = biome && BiomeVisuals[biome.id];
-        const g = (0.46 + hash2(i, 9, 3) * 0.12) * ((look && look.wallShade) || 1);
+        const g = (0.46 + roll(b, 9) * 0.12) * ((look && look.wallShade) || 1);
         col.setRGB(g, g * 0.97, g * 0.9);
         mesh.setColorAt(i, col);
       });
 
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
+      this._finish(mesh);
     });
   }
 
+  // Fallen logs lie along the slope (pitched end to end), with a root plate
+  // on most and one or two broken branch stubs. Boat logs float level.
   _buildFallenLogs(logs) {
     if (!logs.length) return;
     const t = this.terrain;
 
-    const geo = new THREE.CylinderGeometry(0.22, 0.30, 1, 6);
-    geo.rotateZ(Math.PI / 2);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    this._disposables.push(geo, mat);
+    const geo = buildLogGeometry();
+    const stubGeo = buildLogStubGeometry();
+    const rootGeo = buildLogRootGeometry();
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
+    this._disposables.push(geo, stubGeo, rootGeo, mat);
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
     this._bucketedMeshes(logs, (list) => {
-      const mesh = this._registerMesh(
-        new THREE.InstancedMesh(geo, mat, list.length));
+      const details = { stub: [], root: [] };
+      const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length), 'log');
 
       list.forEach((o, i) => {
         const len = Math.hypot(o.x2 - o.x1, o.z2 - o.z1);
@@ -618,243 +638,199 @@ export class TerrainObstacleView {
         const cx = (o.x1 + o.x2) / 2;
         const cz = (o.z1 + o.z2) / 2;
         const boat = o.floatY !== undefined;
-        const h = boat ? o.floatY : t.heightAt(cx, cz);
+        let y, pitch = 0;
+        if (boat) {
+          y = o.floatY + 0.22;
+        } else {
+          // Rest on both ends; lift a little over a hump in between.
+          const h1 = t.heightAt(o.x1, o.z1), h2 = t.heightAt(o.x2, o.z2);
+          let hump = 0;
+          for (const f of [0.25, 0.5, 0.75]) {
+            const h = t.heightAt(o.x1 + (o.x2 - o.x1) * f, o.z1 + (o.z2 - o.z1) * f);
+            hump = Math.max(hump, h - (h1 + (h2 - h1) * f));
+          }
+          pitch = Math.atan2(h2 - h1, len);
+          y = (h1 + h2) / 2 + 0.2 + Math.min(0.3, Math.max(0, hump - 0.12));
+        }
 
-        d.position.set(cx, h + 0.22, cz);
-        d.rotation.set(0, ang, 0);
+        d.position.set(cx, y, cz);
+        d.rotation.set(0, ang, pitch, 'YXZ');
         d.scale.set(len, boat ? 1.8 : 1, boat ? 1.8 : 1);
         d.updateMatrix();
         mesh.setMatrixAt(i, d.matrix);
+        mesh.setColorAt(i, col.setScalar(0.8 + roll(o, 50) * 0.35));
 
-        const shade = 0.55 + hash2(i, 50, 5) * 0.18;
-        col.setRGB(shade * 0.58, shade * 0.42, shade * 0.26);
-        mesh.setColorAt(i, col);
+        if (boat) return;
+        // Details ride on the log's frame, unstretched.
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        if (roll(o, 51) < 0.65) {
+          _m2.makeTranslation(len / 2 - 0.02, 0, 0);
+          details.root.push(_m.copy(d.matrix).multiply(_m2).clone());
+        }
+        const stubs = 1 + (roll(o, 52) < 0.5 ? 1 : 0);
+        for (let k = 0; k < stubs; k++) {
+          const f = (roll(o, 53 + k) - 0.5) * 0.6;
+          const spin = (roll(o, 55 + k) - 0.5) * 2.2;
+          _m2.makeRotationX(spin).setPosition(f * len, 0, 0);
+          details.stub.push(_m.copy(d.matrix).multiply(_m2).clone());
+        }
       });
+      this._finish(mesh);
 
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
+      for (const [key, g] of [['stub', stubGeo], ['root', rootGeo]]) {
+        const mats = details[key];
+        if (!mats.length) continue;
+        const dm = this._registerMesh(new THREE.InstancedMesh(g, mat, mats.length), 'log-' + key);
+        mats.forEach((m, i) => dm.setMatrixAt(i, m));
+        this._finish(dm);
+      }
     });
   }
 
+  // Columns: plain drums, fluted columns with base and capital, and broken
+  // stumps with a jagged top.
   _buildColumns() {
     const columns = this._of(ObstacleKind.COLUMN);
     if (!columns.length) return;
     const t = this.terrain;
-
-    const geo = new THREE.CylinderGeometry(0.5, 0.58, 1, 7);
-    geo.translate(0, 0.5, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    this._disposables.push(geo, mat);
-
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    this._disposables.push(mat);
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    this._bucketedMeshes(columns, (list) => {
-      const mesh = this._registerMesh(
-        new THREE.InstancedMesh(geo, mat, list.length));
-
-      list.forEach((o, i) => {
-        const h = o.height * (0.6 + hash2(i, 10, 4) * 0.55);
-        const tilt = (hash2(i, 11, 4) - 0.5) * 0.18;
-        d.position.set(o.x, t.heightAt(o.x, o.z) - SINK, o.z);
-        d.rotation.set(tilt, hash2(i, 12, 4) * Math.PI * 2, tilt * 0.5);
-        d.scale.set(o.r * 2, h + SINK, o.r * 2);
-        d.updateMatrix();
-        mesh.setMatrixAt(i, d.matrix);
-        const g = 0.5 + hash2(i, 13, 4) * 0.16;
-        col.setRGB(g, g * 0.96, g * 0.88);
-        mesh.setColorAt(i, col);
+    this._split(columns, COLUMN_VARIANTS, (o) => pick(o, COLUMN_VARIANTS, 16)).forEach((group, v) => {
+      if (!group.length) return;
+      const geo = buildColumnGeometry(v);
+      this._disposables.push(geo);
+      this._bucketedMeshes(group, (list) => {
+        const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length), 'column');
+        list.forEach((o, i) => {
+          const h = o.height * (0.6 + roll(o, 10) * 0.55);
+          const tilt = (roll(o, 11) - 0.5) * 0.18;
+          const foot = o.r * (v === 0 ? 1.16 : 1.3);
+          const base = this._groundFit(o.x, o.z, foot, foot) - SINK - Math.abs(tilt) * foot;
+          const hc = t.heightAt(o.x, o.z);
+          d.position.set(o.x, base, o.z);
+          d.rotation.set(tilt, roll(o, 12) * Math.PI * 2, tilt * 0.5);
+          d.scale.set(o.r * 2, hc + h - base, o.r * 2);
+          d.updateMatrix();
+          mesh.setMatrixAt(i, d.matrix);
+          const g = 0.5 + roll(o, 13) * 0.16;
+          col.setRGB(g, g * 0.96, g * 0.88);
+          mesh.setColorAt(i, col);
+        });
+        this._finish(mesh);
       });
-
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
     });
   }
 
   _buildBushes() {
     const bushes = this._of(ObstacleKind.BUSH);
     if (!bushes.length) return;
-    const t = this.terrain;
     const cfg = TerrainConfig.bush;
-
-    const geo = buildBushGeometry();
-    const mat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, flatShading: true, vertexColors: true
-    });
-    this._disposables.push(geo, mat);
+    const mat = this._leafMaterial();
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    this._bucketedMeshes(bushes, (list) => {
-      const mesh = this._registerMesh(
-        new THREE.InstancedMesh(geo, mat, list.length));
-
-      list.forEach((o, i) => {
-        const s = o.scale;
-        const h = t.heightAt(o.x, o.z);
-        d.position.set(o.x, h - SINK * 0.5, o.z);
-        d.rotation.set(0, hash2(i, 20, 4) * Math.PI * 2, 0);
-        d.scale.set(cfg.radius * s * 1.15, cfg.height * s * 0.95, cfg.radius * s * 1.15);
-        d.updateMatrix();
-        mesh.setMatrixAt(i, d.matrix);
-        const biome = biomeAtCell(t, o.x, o.z);
-        const tint = (biome && BiomeTint[biome.id])
-          ? BiomeTint[biome.id].tree : DEFAULT_TREE_TINT;
-        col.setHSL(tint.hue + (hash2(i, 21, 4) - 0.3) * 0.05, tint.sat,
-          tint.lit + hash2(i, 22, 4) * 0.07);
-        mesh.setColorAt(i, col);
+    this._split(bushes, BUSH_VARIANTS, (o) => pick(o, BUSH_VARIANTS, 20)).forEach((group, v) => {
+      if (!group.length) return;
+      const geo = buildBushGeometry(v);
+      this._disposables.push(geo);
+      this._bucketedMeshes(group, (list) => {
+        const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length), 'bush');
+        list.forEach((o, i) => {
+          const s = o.scale;
+          const rx = cfg.radius * s * 1.15;
+          const yaw = roll(o, 21) * Math.PI * 2;
+          const base = this._groundFit(o.x, o.z, rx * 0.8, rx * 0.8, yaw, 1, 0.4);
+          d.position.set(o.x, base - SINK * 0.5, o.z);
+          _q.setFromAxisAngle(_up, yaw);
+          d.quaternion.copy(this._tilt).multiply(_q);
+          d.scale.set(rx, cfg.height * s * 0.95, rx);
+          d.updateMatrix();
+          mesh.setMatrixAt(i, d.matrix);
+          mesh.setColorAt(i, this._leafColor(col, o, 22, (roll(o, 23) - 0.3) * 0.05));
+        });
+        this._finish(mesh);
       });
-
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
     });
   }
 
+  // Cacti: two-armed saguaro, tall one-armed with buds, barrel clusters.
+  // Colours are baked; instances vary brightness only.
   _buildCacti() {
     const cacti = this._of(ObstacleKind.CACTUS);
     if (!cacti.length) return;
-    const t = this.terrain;
-
-    // Bake a proper cactus geometry once — trunk + two arms + rounded
-    // caps. Before this the asset was a single tapered cylinder, which
-    // read as "a green post" rather than a cactus. The baked geometry is
-    // shared across every instance; per-instance variation comes from
-    // the instance matrix (rotation + uniform scale + brightness tint).
-    // Vertex colours are baked from MergedMesh so the material stays
-    // white and instance colours modulate brightness only.
-    const geo = this._buildCactusGeometry();
-    const mat = new THREE.MeshLambertMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      flatShading: true
-    });
-    this._disposables.push(geo, mat);
+    const cfg = TerrainConfig.cactus;
+    const R = cfg.radius * 1.5;   // visual radius — wider than collision
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, flatShading: true });
+    this._disposables.push(mat);
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    this._bucketedMeshes(cacti, (list) => {
-      const mesh = this._registerMesh(
-        new THREE.InstancedMesh(geo, mat, list.length));
-
-      list.forEach((o, i) => {
-        const s = o.scale;
-        const h = t.heightAt(o.x, o.z);
-        // Uniform scale keeps arm proportions intact. The 0.85..1.15
-        // variation matches the old cylinder's per-instance height jitter.
-        const heightScale = 0.85 + hash2(i, 30, 4) * 0.30;
-        d.position.set(o.x, h - SINK, o.z);
-        d.rotation.set(0, hash2(i, 31, 4) * Math.PI * 2, 0);
-        d.scale.setScalar(s * heightScale);
-        d.updateMatrix();
-        mesh.setMatrixAt(i, d.matrix);
-        // Baked vertex colours carry the sage-green hue. Per-instance
-        // shade only varies brightness so a patch of cacti does not look
-        // like a row of identical clones.
-        const shade = 0.85 + hash2(i, 32, 4) * 0.20;
-        col.setRGB(shade, shade, shade);
-        mesh.setColorAt(i, col);
+    this._split(cacti, CACTUS_VARIANTS, (o) => pick(o, CACTUS_VARIANTS, 30)).forEach((group, v) => {
+      if (!group.length) return;
+      const geo = buildCactusGeometry(cfg.height, R, v);
+      this._disposables.push(geo);
+      this._bucketedMeshes(group, (list) => {
+        const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length), 'cactus');
+        list.forEach((o, i) => {
+          // Uniform scale keeps arm proportions intact.
+          const s = o.scale * (0.85 + roll(o, 31) * 0.30);
+          const foot = (v === 2 ? 0.6 : R) * s;
+          d.position.set(o.x, this._groundFit(o.x, o.z, foot, foot) - SINK * 0.5, o.z);
+          d.rotation.set(0, roll(o, 32) * Math.PI * 2, 0);
+          d.scale.setScalar(s);
+          d.updateMatrix();
+          mesh.setMatrixAt(i, d.matrix);
+          mesh.setColorAt(i, col.setScalar(0.85 + roll(o, 33) * 0.20));
+        });
+        this._finish(mesh);
       });
-
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
     });
-  }
-
-  // Bakes one cactus into a single BufferGeometry:
-  //   - main trunk, slightly tapered, with a rounded top cap
-  //   - left arm at ~42% height: horizontal stub + upward limb + rounded tip
-  //   - right arm at ~58% height: shorter, mirrored on the other side
-  //
-  // Base at y=0, total height ~2.2 units (matching TerrainConfig.cactus
-  // .height=2.0 for the trunk plus the cap). SIDES=7 is an odd number so
-  // the flat-shaded silhouette reads as a ribbed saguaro rather than a
-  // smooth cylinder.
-  _buildCactusGeometry() {
-    const mm = new MergedMesh();
-    const cfg = TerrainConfig.cactus;
-    const H = cfg.height;
-    const R = cfg.radius * 1.5;   // visual radius — wider than collision
-    const GREEN = 0x5c8a4a;       // muted sage-green, matches old HSL tint
-    const SIDES = 7;
-
-    // Main trunk.
-    mm.strut([0, 0, 0], [0, H, 0], R, GREEN, SIDES, R * 0.85);
-    // Rounded top.
-    mm.strut([0, H, 0], [0, H + R * 0.5, 0], R * 0.85, GREEN, SIDES, 0);
-
-    // Left arm.
-    const armY = H * 0.42;
-    const armR = R * 0.55;
-    const armLen = R * 0.95;
-    const armUp = H * 0.30;
-    const armX = -R * 0.65;
-    mm.strut([armX, armY, 0], [armX - armLen, armY, 0],
-      armR, GREEN, SIDES, armR);
-    mm.strut([armX - armLen, armY, 0], [armX - armLen, armY + armUp, 0],
-      armR, GREEN, SIDES, armR * 0.75);
-    mm.strut([armX - armLen, armY + armUp, 0],
-      [armX - armLen, armY + armUp + armR * 0.5, 0],
-      armR * 0.75, GREEN, SIDES, 0);
-
-    // Right arm — higher, shorter.
-    const armY2 = H * 0.58;
-    const armR2 = R * 0.45;
-    const armLen2 = R * 0.80;
-    const armUp2 = H * 0.22;
-    const armX2 = R * 0.65;
-    mm.strut([armX2, armY2, 0], [armX2 + armLen2, armY2, 0],
-      armR2, GREEN, SIDES, armR2);
-    mm.strut([armX2 + armLen2, armY2, 0],
-      [armX2 + armLen2, armY2 + armUp2, 0],
-      armR2, GREEN, SIDES, armR2 * 0.75);
-    mm.strut([armX2 + armLen2, armY2 + armUp2, 0],
-      [armX2 + armLen2, armY2 + armUp2 + armR2 * 0.5, 0],
-      armR2 * 0.75, GREEN, SIDES, 0);
-
-    const mesh = mm.build();
-    mesh.material.dispose();
-    return mesh.geometry;
   }
 
   _buildPalms() {
     const palms = this._of(ObstacleKind.PALM);
     if (!palms.length) return;
-    const t = this.terrain;
     const cfg = TerrainConfig.palm;
-
-    const geo = buildPalmGeometry(cfg.trunkHeight, cfg.crownRadius);
-    const mat = new THREE.MeshLambertMaterial({
-      color: 0xffffff, flatShading: true, vertexColors: true, side: THREE.DoubleSide
-    });
-    this._disposables.push(geo, mat);
+    const mat = this._leafMaterial(true);
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    this._bucketedMeshes(palms, (list) => {
-      const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length));
-
-      list.forEach((o, i) => {
-        const s = o.scale;
-        d.position.set(o.x, t.heightAt(o.x, o.z) - SINK, o.z);
-        d.rotation.set(0, hash2(i, 40, 4) * Math.PI * 2, 0);
-        d.scale.set(s, s * (0.85 + hash2(i, 41, 4) * 0.35), s);
-        d.updateMatrix();
-        mesh.setMatrixAt(i, d.matrix);
-        col.setScalar(0.88 + hash2(i, 42, 4) * 0.24);
-        mesh.setColorAt(i, col);
+    this._split(palms, PALM_STYLES.length, (o) => pick(o, PALM_STYLES.length, 40)).forEach((group, v) => {
+      if (!group.length) return;
+      const geo = buildPalmGeometry(cfg.trunkHeight, cfg.crownRadius, PALM_STYLES[v]);
+      this._disposables.push(geo);
+      this._bucketedMeshes(group, (list) => {
+        const mesh = this._registerMesh(new THREE.InstancedMesh(geo, mat, list.length), 'palm');
+        list.forEach((o, i) => {
+          const s = o.scale;
+          d.position.set(o.x, this._groundFit(o.x, o.z, 0.2 * s, 0.2 * s) - SINK, o.z);
+          d.rotation.set(0, roll(o, 41) * Math.PI * 2, 0);
+          d.scale.set(s, s * (0.85 + roll(o, 42) * 0.35), s);
+          d.updateMatrix();
+          mesh.setMatrixAt(i, d.matrix);
+          mesh.setColorAt(i, col.setScalar(0.88 + roll(o, 43) * 0.24));
+        });
+        this._finish(mesh);
       });
-
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
     });
+  }
+
+  // Places a rigid model (ruin, camp prop) on the ground: it leans part
+  // way with the slope (less for tall ones, which would look toppled) and
+  // sinks until its whole foot touches the ground.
+  _placeRigid(d, o, foot, yaw, height) {
+    const maxTilt = height > 4 ? 0.04 : height > 2.6 ? 0.08 : 0.2;
+    const base = this._groundFit(o.x, o.z, foot.ax, foot.az, yaw, 0.7, maxTilt, true);
+    _q.setFromAxisAngle(_up, yaw);
+    d.quaternion.copy(this._tilt).multiply(_q);
+    d.position.set(o.x, base - SINK * 0.4, o.z);
   }
 
   // Ruin models: detailed merged geometry (RuinModelBuilder), one
@@ -862,7 +838,6 @@ export class TerrainObstacleView {
   _buildRuins() {
     const ruins = this._of(ObstacleKind.RUIN);
     if (!ruins.length) return;
-    const t = this.terrain;
     const variantOf = (o) => Math.floor(
       hash2(Math.floor(o.x * 100), Math.floor(o.z * 100), 31) * RUIN_VARIANTS) % RUIN_VARIANTS;
 
@@ -883,15 +858,16 @@ export class TerrainObstacleView {
       const geo = buildRuinGeometry(modelId, Number(variant));
       if (!geo) continue;
       this._disposables.push(geo);
+      const foot = baseFootprint(geo);
 
       this._bucketedMeshes(list, (bucketList) => {
         const mesh = this._registerMesh(
-          new THREE.InstancedMesh(geo, mat, bucketList.length));
+          new THREE.InstancedMesh(geo, mat, bucketList.length), 'ruin');
 
         bucketList.forEach((o, i) => {
-          d.position.set(o.x, t.heightAt(o.x, o.z) - SINK * 0.5, o.z);
           // Negative: obstacle rotation turns +X towards +Z.
-          d.rotation.set(0, -(o.rot || 0), 0);
+          this._placeRigid(d, o, foot, -(o.rot || 0), o.height || 2);
+          d.scale.set(1, 1, 1);
           d.updateMatrix();
           mesh.setMatrixAt(i, d.matrix);
 
@@ -900,67 +876,61 @@ export class TerrainObstacleView {
           mesh.setColorAt(i, col);
         });
 
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        mesh.computeBoundingSphere();
+        this._finish(mesh);
       });
     }
   }
 
-  // Camp-style scenery props — one InstancedMesh per (modelId, bucket).
+  // Camp-style scenery props — one InstancedMesh per (modelId, variant,
+  // bucket). Variants are the prop kit rebuilt with another seed.
   _buildScenery() {
     const sites = this._of(ObstacleKind.SCENERY);
     if (!sites.length) return;
-    const t = this.terrain;
 
     const byModel = new Map();
     for (const o of sites) {
-      if (!byModel.has(o.modelId)) byModel.set(o.modelId, []);
-      byModel.get(o.modelId).push(o);
+      const key = o.modelId + '|' + pick(o, SCENERY_VARIANTS, 60);
+      if (!byModel.has(key)) byModel.set(key, []);
+      byModel.get(key).push(o);
     }
 
     const d = new THREE.Object3D();
     const col = new THREE.Color();
 
-    for (const [modelId, list] of byModel) {
-      const built = this._sceneryGeometry(modelId);
+    for (const [key, list] of byModel) {
+      const [modelId, variant] = key.split('|');
+      const built = this._sceneryGeometry(modelId, Number(variant));
       if (!built) continue;
 
       this._bucketedMeshes(list, (bucketList) => {
         const mesh = this._registerMesh(
-          new THREE.InstancedMesh(built.geometry, built.material, bucketList.length));
+          new THREE.InstancedMesh(built.geometry, built.material, bucketList.length), 'scenery');
 
         bucketList.forEach((o, i) => {
-          d.position.set(o.x, t.heightAt(o.x, o.z), o.z);
-          d.rotation.set(0, o.rot || 0, 0);
+          this._placeRigid(d, o, built.foot, o.rot || 0, o.height || 2);
           d.scale.set(1, 1, 1);
           d.updateMatrix();
           mesh.setMatrixAt(i, d.matrix);
 
-          const hash = hash2(
-            Math.floor(o.x * 100),
-            Math.floor(o.z * 100),
-            9
-          );
-          const shade = 0.92 + hash * 0.12;
-          col.setRGB(shade, shade, shade);
+          const hash = hash2(Math.floor(o.x * 100), Math.floor(o.z * 100), 9);
+          col.setScalar(0.92 + hash * 0.12);
           mesh.setColorAt(i, col);
         });
 
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        mesh.computeBoundingSphere();
+        this._finish(mesh);
       });
     }
   }
 
-  _sceneryGeometry(modelId) {
+  _sceneryGeometry(modelId, variant) {
     if (!this._sceneryGeoCache) this._sceneryGeoCache = new Map();
-    let built = this._sceneryGeoCache.get(modelId);
+    const key = modelId + '|' + variant;
+    let built = this._sceneryGeoCache.get(key);
     if (built) return built;
-    built = buildSceneryGeometry(modelId);
+    built = buildSceneryGeometry(modelId, variant);
     if (built) {
-      this._sceneryGeoCache.set(modelId, built);
+      built.foot = baseFootprint(built.geometry);
+      this._sceneryGeoCache.set(key, built);
       this._disposables.push(built.geometry, built.material);
     }
     return built;

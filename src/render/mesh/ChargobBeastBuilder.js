@@ -38,6 +38,7 @@
 //   tier 1: 8 draw calls, tier 2: 7, tier 3: 6, tier 4: 2.
 //
 // LOD
+//   createCloseupChargobBeast      tier 0 (mid ring count, flat facets: Facet.js)
 //   createChargobBeast             tier 1 detailed
 //   createMediumChargobBeast       tier 2
 //   createSimpleChargobBeast       tier 3 (tail baked into the body)
@@ -50,6 +51,7 @@
 // Geometries and materials are cached (MeshCache.js): never dispose them.
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
+import { facetModel } from './Facet.js';
 import {
   mergeGeometries,
   mergeColoredGeometries,
@@ -199,6 +201,11 @@ const DETAIL = {
     tusks: false, ears: false, eyes: false, pupils: false,
     tailMode: 'none', staticLegs: true
   }
+};
+
+// Tier 0: the detailed beast at a mid ring count, then cut into facets.
+DETAIL.closeup = {
+  ...DETAIL.detailed, key: 'c', sub: 2, radial: 12, sw: 8, sh: 6, tubeRadial: 6, legSeg: 8
 };
 
 // =========================================================================
@@ -1188,6 +1195,10 @@ function buildChargob(d, teamColor, seed) {
 // `seed` is the soldier id handed over by SoldierMeshFactory; it selects the
 // variant and the per-instance numbers, so a beast keeps its look across LOD
 // tiers.
+export function createCloseupChargobBeast(teamColor, seed) {
+  return facetModel(buildChargob(DETAIL.closeup, teamColor, seed));
+}
+
 export function createChargobBeast(teamColor, seed) {
   return buildChargob(DETAIL.detailed, teamColor, seed);
 }

@@ -147,6 +147,7 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
     const faceMesh = new THREE.Mesh(faceGeo, hairMat);
     faceMesh.position.y = BLOB_HEAD_Y;
     faceMesh.userData.noShadow = true;
+    faceMesh.userData.facialHair = true;   // RaceBodies strips it from elves
     group.add(faceMesh);
   }
 
