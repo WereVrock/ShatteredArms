@@ -124,12 +124,16 @@ const WEAPON_TOOLTIPS = {
     + 'damage is cut to a third and the speed advantage is lost.',
   spear:
     'A slow, defensive weapon. A stationary spear facing a cavalry '
-    + 'charge braces: the charge\'s bonus damage and throw are both '
-    + 'cancelled, and the spear deals counter damage to the horseman. '
-    + 'Spear damage is boosted against cavalry. The spear wall is a '
-    + 'formation property — flank geometry is measured against the '
-    + 'unit\'s facing, not the individual soldier\'s, so a spearman who '
-    + 'pivots to face a flanker does not restore the wall.',
+    + 'charge braces: it reflects counter damage onto the horseman '
+    + 'first. If the horseman survives, the charge still lands in full '
+    + '(bonus damage and throw included) — the brace only buys one free '
+    + 'hit, then cools down for a second before that spearman can brace '
+    + 'again, so a narrow cavalry column can punch through a spear wall '
+    + 'at a real cost in riders. Spear damage is boosted against cavalry. '
+    + 'The spear wall is a formation property — flank geometry is '
+    + 'measured against the unit\'s facing, not the individual '
+    + 'soldier\'s, so a spearman who pivots to face a flanker does not '
+    + 'restore the wall.',
   bow:
     'A ranged weapon. Arrows are simulated as physical projectiles and '
     + 'hit whatever soldier they reach — there is no to-hit roll at '

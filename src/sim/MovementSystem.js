@@ -10,6 +10,7 @@ import { RunSystem } from './RunSystem.js';
 import { SlotSteering } from './SlotSteering.js';
 import { WaterDetour } from './WaterDetour.js';
 import { CrewFireControl } from './CrewFireControl.js';
+import { isCavalry } from '../config/UnitClasses.js';
 
 // Moves soldiers each tick based on their state, and tracks each soldier's
 // actual current speed + movement heading (moveFacing).
@@ -123,6 +124,11 @@ export class MovementSystem {
       let speed = soldier.surfaceMoveSpeed *
         CombatConfig.movement.globalSpeedScale *
         deltaSeconds;
+      // A charge hit just checked this soldier's stride against the mass
+      // it hit (CombatResolutionSystem._applyChargeImpactSlow) — cap the
+      // step size for a short window afterward instead of letting it
+      // snap back to full speed next tick.
+      if (soldier.chargeSpeedCapTicks > 0) speed *= soldier.chargeSpeedCapMult;
       const unit = unitsById.get(soldier.unitId);
       const hasFocusTarget = !!(unit && unit.focusTargetUnitId);
       // A soldier still following the block (not yet released per
@@ -211,7 +217,24 @@ export class MovementSystem {
         if (target && target.isAlive()) targetPos = target.pos;
       } else if (isReleased && hasFocusTarget && soldier.targetId && soldier.unitTypeDef.chargobBeast !== true) {
         const target = byId.get(soldier.targetId);
-        if (target && target.isAlive()) targetPos = target.pos;
+        if (target && target.isAlive()) {
+          targetPos = target.pos;
+          // Charge-capable units (see CombatConfig.charge.attackOrderRunThrough)
+          // walk past the target instead of stopping on it, so the final
+          // approach step isn't clamped down to a crawl right at contact.
+          if (isCavalry(soldier.unitTypeDef)) {
+            const dxr = target.pos.x - soldier.pos.x;
+            const dzr = target.pos.z - soldier.pos.z;
+            const dr = Math.sqrt(dxr * dxr + dzr * dzr);
+            if (dr > 0.001) {
+              const run = CombatConfig.charge.attackOrderRunThrough;
+              targetPos = {
+                x: target.pos.x + (dxr / dr) * run,
+                z: target.pos.z + (dzr / dr) * run
+              };
+            }
+          }
+        }
       } else if (isReleased && soldier.rallyTargetId && unitsInCombat.has(soldier.unitId) && soldier.unitTypeDef.chargobBeast !== true) {
         const rallyTarget = byId.get(soldier.rallyTargetId);
         if (rallyTarget && rallyTarget.isAlive()) targetPos = rallyTarget.pos;

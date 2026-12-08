@@ -107,6 +107,19 @@ export class Soldier {
     // contact breaks — a cavalryman sweeping a formation lands one
     // momentum hit per enemy, not a repeated throw on the same man.
     this.contactChargeBonusSpent = false;
+    // A spearman who just countered a charge (see CombatResolutionSystem
+    // ._applyBraceCounter) cannot brace again until this reaches 0 — see
+    // CombatConfig.brace.counterCooldownTicks. While on cooldown, SpearBrace
+    // treats him as unraised-but-not-bracing, so a second charger in the
+    // same tick window rides through him rather than getting countered again.
+    this.braceCounterCooldownTicks = 0;
+    // Set by a landed charge hit (CombatResolutionSystem._resolveAttack):
+    // caps this soldier's movement speed for chargeSpeedCapTicks ticks at
+    // chargeSpeedCapMult of normal, so a charge that hits something heavy
+    // actually checks the charger's stride instead of ploughing on at full
+    // speed. See CombatConfig.charge's momentum-retain formula.
+    this.chargeSpeedCapTicks = 0;
+    this.chargeSpeedCapMult = 1;
     // Logical state the soldier held when the current stagger landed.
     // Read by CombatResolutionSystem.update on stagger expiry so an
     // arrow-staggered soldier who was marching when hit returns to

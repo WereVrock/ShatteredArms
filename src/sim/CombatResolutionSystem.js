@@ -13,6 +13,7 @@ import { SecondRankSupport } from './SecondRankSupport.js';
 import { SpearWallConfig } from '../config/SpearWallConfig.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { ChargobCharge } from './ChargobCharge.js';
+import { BloodFury } from './BloodFury.js';
 import { TerrainConfig } from '../config/TerrainConfig.js';
 import { rand } from './Rng.js';
 
@@ -55,8 +56,13 @@ const UNBROKEN_REST_DELAY_SECONDS = 1;
 // A dead defender is still thrown (corpse is launched).
 //
 // Brace (spearman vs charging cavalry):
-//   A stationary spearman facing the charge negates the cavalry's entire
-//   charge bonus AND the throw, and deals counter damage back to the charger.
+//   A stationary spearman facing the charge deals counter damage back to
+//   the charger FIRST. If that kills the charger, his charge never lands.
+//   If he survives, the charge proceeds in full — bonus damage and throw
+//   included — same as against an unbraced defender. Either way the
+//   spearman's own brace then cools down for CombatConfig.brace
+//   .counterCooldownTicks, so a column of riders only pays the counter
+//   once per spearman before riding through.
 //
 // Attack cooldown:
 //   baseMeleeCooldownTicks / attackSpeedMultiplier, floored at 1 tick.
@@ -117,6 +123,9 @@ export class CombatResolutionSystem {
           attacker.stateBeforeStagger = null;
         }
       }
+
+      if (attacker.braceCounterCooldownTicks > 0) attacker.braceCounterCooldownTicks--;
+      if (attacker.chargeSpeedCapTicks > 0) attacker.chargeSpeedCapTicks--;
 
       // The timer runs whatever the state says: a man who breaks while down
       // still has to get up before he runs.
@@ -429,11 +438,21 @@ const baseSpeedMult = frontalVsSpearman
     const braceStrength = isChargingCavalry
       ? SpearBrace.assess(defender, attacker.pos, unitsById)
       : 0;
-    const defenderBraced = braceStrength > 0;
+    // The counter lands first: a braced spearman reflects the charge
+    // damage back onto the rider before the rider's own blow is resolved.
+    // His brace then cools down (CombatConfig.brace.counterCooldownTicks)
+    // whichever way this goes. If the rider dies to the counter, that's
+    // the whole exchange — his charge never lands. If he survives, the
+    // charge proceeds in full below (defenderBraced is cleared), so a
+    // narrow cavalry wedge can still punch a hole through the wall at the
+    // cost of taking the counter on every soldier that does it.
+    let defenderBraced = braceStrength > 0;
     if (defenderBraced) {
       this._applyBraceCounter(defender, attacker, braceStrength);
+      defender.braceCounterCooldownTicks = CombatConfig.brace.counterCooldownTicks;
       this.events.push({ type: 'brace', attackerId: attacker.id, defenderId: defender.id });
       if (!attacker.isAlive()) return;
+      defenderBraced = false;
     }
 
     const hitRoll = rand();
@@ -516,6 +535,10 @@ const baseSpeedMult = frontalVsSpearman
       // A blocked attack still triggers Retaliation — the champion's
       // guard-and-punish is exactly this case.
       this._applyRetaliation(attacker, defender);
+      // A blocked hit is still a physical collision — the charger's own
+      // stride still checks against the defender's mass (see the matching
+      // call below the throw/shove block for the unblocked path).
+      if (isCharging) this._applyChargeImpactSlow(attacker, massRatio);
       return;
     }
 
@@ -651,6 +674,16 @@ const baseSpeedMult = frontalVsSpearman
       const capped = Math.min(chargeCfg.maxNormalShove, shove);
       this._applyNudge(attacker, defender, capped);
     }
+
+    // Momentum check: a landed charge hit costs the charger speed, scaled
+    // by how the two soldiers' masses compare — modelled as a crude
+    // inelastic collision (see CombatConfig.charge.impactSlowDurationTicks).
+    // Runs after the throw above so the throw itself is still sized off
+    // the charger's full pre-impact speed; only the charger's OWN
+    // continuing speed is checked here. Applied on every landed hit, not
+    // only ones that clear the knockback mass ratio, so an evenly-matched
+    // charge still visibly checks the charger's stride.
+    if (isCharging) this._applyChargeImpactSlow(attacker, massRatio);
 
     // --- Officers ---------------------------------------------------------
     if (attacker.officer) damage *= OfficerStats[attacker.officer.rank].damageMult;
@@ -907,6 +940,20 @@ const baseSpeedMult = frontalVsSpearman
     victim.throwPeakHeight = Math.min(cfg.maxThrowHeight, vel * cfg.throwHeightPerVelocity);
   }
 
+// Momentum check on a landed charge hit (see CombatConfig.charge
+  // .impactSlowDurationTicks for the rationale). Crude inelastic-collision
+  // model: the charger keeps speed fraction (massRatio - 1) / (massRatio + 1),
+  // clamped to [0, 1] so a lighter-or-equal-mass target stops the charger
+  // rather than throwing it into reverse. chargeSpeedCapTicks/Mult are read
+  // by MovementSystem to cap the soldier's step size for a short window
+  // after impact, after which it accelerates back to normal.
+  _applyChargeImpactSlow(attacker, massRatio) {
+    const retain = Math.max(0, Math.min(1, (massRatio - 1) / (massRatio + 1)));
+    attacker.currentSpeed *= retain;
+    attacker.chargeSpeedCapMult = retain;
+    attacker.chargeSpeedCapTicks = CombatConfig.charge.impactSlowDurationTicks;
+  }
+
 // Charge throw: gives the defender a real velocity that MovementSystem
   // integrates over the next few ticks. Distance scales with attacker
   // momentum and inverse defender mass; skeletons fly further.
@@ -947,9 +994,12 @@ const baseSpeedMult = frontalVsSpearman
   // brace mechanic. Update it if you change any of:
   //
   //   - the brace conditions below (stationary this tick, facing within
-  //     CombatConfig.brace.frontalArcDeg, spear not raised),
-  //   - the outcome in _applyBraceCounter — charge bonus and throw are
-  //     both cancelled, and the charger takes counter damage,
+  //     CombatConfig.brace.frontalArcDeg, spear not raised, brace not on
+  //     cooldown),
+  //   - the outcome in _applyBraceCounter and the caller in _resolveAttack
+  //     — the charger takes counter damage first; only a charger that
+  //     dies to it has his charge bonus/throw cancelled, otherwise the
+  //     charge still lands in full,
   //   - the flank geometry in _computeAngleOffUnitFacing — a spearwall
   //     is measured against the unit's formationFacing, not the
   //     individual soldier's facing, so pivoting a single spearman does
@@ -1189,144 +1239,19 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
   // per-soldier on bloodFuryCooldownUntil. Each enemy killed by the blast
   // runs the normal kill-credit path (killsThisBattle++, justKilled,
   // healOnKill if the champion has Blood Rite).
+// Blood Fury (champion low-HP area blast) lives in BloodFury.js — these
+  // three stay as thin wrappers since applyBloodFuryArea/applyBloodFuryBlast
+  // are also called directly by the debug cheat (CheatKeyActions.js).
 _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
-    if (!defenderMods?.blastOnHitBelowHpThreshold) return;
-    if (this._tick < (defender.bloodFuryCooldownUntil || 0)) return;
-    if (defender.maxHp <= 0) return;
-
-    const hpFrac = defender.hp / defender.maxHp;
-    if (hpFrac >= defenderMods.blastOnHitBelowHpThreshold) return;
-    if (!attacker.isAlive()) return;
-
-    // Effective blast mass: the champion's own mass scaled by the skill.
-    const blastMass = defender.effectiveMass * (defenderMods.blastMassMult ?? 1.0);
-    this.applyBloodFuryArea(defender, unitsById, blastMass,
-      CombatConfig.bloodFury.radius, defender, attacker);
-
-    // Arm the cooldown regardless of damage landed. A blast that fizzled
-    // still cost the champion the cooldown.
-    defender.bloodFuryCooldownUntil =
-      this._tick + (CombatConfig.bloodFury.cooldownTicks || 900);
+    return BloodFury.maybeFire(this, defender, attacker, defenderMods, unitsById);
   }
 
-  // Blasts every living enemy of `champion` within `radius` of `origin`, and
-  // `alwaysHit` even from further out (a second-rank strike). Shared by Blood
-  // Fury and the debug cheat. Returns the number of soldiers blasted.
   applyBloodFuryArea(champion, unitsById, blastMass, radius, origin = champion, alwaysHit = null) {
-    const radiusSq = radius * radius;
-    // Snapshot first: the blast kills soldiers while we go.
-    const targets = [];
-    for (const unit of unitsById.values()) {
-      if (unit.teamId === champion.teamId) continue;
-      for (const list of [unit.soldiers, unit.companions]) {
-        for (const s of list) {
-          if (!s.isAlive()) continue;
-          const dx = s.pos.x - origin.pos.x;
-          const dz = s.pos.z - origin.pos.z;
-          if (s !== alwaysHit && dx * dx + dz * dz > radiusSq) continue;
-          targets.push(s);
-        }
-      }
-    }
-    for (const t of targets) this.applyBloodFuryBlast(champion, t, blastMass, origin);
-    return targets.length;
+    return BloodFury.applyArea(this, champion, unitsById, blastMass, radius, origin, alwaysHit);
   }
 
-  // The blast on one soldier, with no trigger or cooldown checks.
-  //   champion  gets the kill credit, events and thrall roll
-  //   target    the soldier hit
-  //   blastMass effective mass of the blast
-  //   origin    anything with .pos; the throw is directed away from it
   applyBloodFuryBlast(champion, target, blastMass, origin = champion) {
-    const ratio = blastMass / target.effectiveMass;
-    const chargeCfg = CombatConfig.charge;
-
-    // Below minMassRatioForKnockback the blast is damage-only, which reads
-    // as a punch. Above it the target is thrown and knocked down.
-    const blastDamage = Math.max(0, (ratio - 1) * chargeCfg.bonusDamagePerMassRatio);
-
-    if (ratio >= chargeCfg.minMassRatioForKnockback) {
-      this._applyBlastThrow(origin, target, blastMass);
-      target.state = 'knockedDown';
-      target.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks + chargeCfg.getUpTicks;
-      this.events.push({
-        type: 'knockdown',
-        attackerId: champion.id,
-        defenderId: target.id,
-      });
-    }
-
-    if (CombatConfig.bloodFury.staggers
-        && target.state !== 'knockedDown'
-        && target.staggerTicksLeft <= 0) {
-      if (target.state !== 'staggered') {
-        target.stateBeforeStagger = target.state;
-      }
-      target.state = 'staggered';
-      target.staggerTicksLeft = target.staggerDurationTicks;
-      this.events.push({ type: 'stagger', defenderId: target.id });
-    }
-
-    if (blastDamage > 0) {
-      target.hp -= blastDamage;
-      this.events.push({
-        type: 'hit',
-        attackerId: champion.id,
-        defenderId: target.id,
-      });
-      AIDebugLog.combatHit(0, champion.id, target.id, blastDamage,
-        Math.max(0, target.hp), target.maxHp);
-
-      if (target.hp <= 0 && !holdsOn(target)) {
-        target.hp = 0;
-        target.state = 'dead';
-        target.targetId = null;
-        this.events.push({ type: 'death', defenderId: target.id });
-        AIDebugLog.combatDeath(0, target.id, target.unitId);
-        champion.justKilled = true;
-        champion.killsThisBattle++;
-        this._applyHealOnKill(champion);
-        // The champion is the killer, so the champion-tier raise roll applies.
-        this._maybeRaiseThrall(champion, target, 'champion');
-      }
-    }
-  }
-
-  // Throw helper for the Blood Fury blast. Mirrors _applyThrow but reads
-  // an EXPLICIT effective mass for the "charger" side instead of pulling
-  // it off the soldier — the blast mass is a skill-supplied value, not
-  // the champion's raw effectiveMass.
-  _applyBlastThrow(source, defender, sourceEffectiveMass) {
-    const cfg = CombatConfig.charge;
-    const dx = defender.pos.x - source.pos.x;
-    const dz = defender.pos.z - source.pos.z;
-    const d = Math.sqrt(dx * dx + dz * dz);
-    if (d <= 0.001) return;
-
-    // Momentum here is mass × source's current speed. The champion is
-    // usually stationary at the moment of being struck (engaged) — the
-    // blast is a burst, not a charge. Use a fixed nominal speed so the
-    // throw distance is predictable and controlled by blastMassMult.
-    const nominalSpeed = cfg.speedThreshold * CombatConfig.movement.globalSpeedScale;
-    const momentum = sourceEffectiveMass * nominalSpeed;
-    const massRatio = sourceEffectiveMass / defender.effectiveMass;
-
-    let vel = momentum * cfg.knockbackVelocityPerMomentum;
-    vel *= Math.min(
-      cfg.maxThrowMassRatioScale,
-      massRatio / cfg.minMassRatioForKnockback
-    );
-    vel = Math.min(vel, cfg.maxKnockbackVelocity);
-    if (defender.isUndead) vel *= cfg.skeletonKnockbackMult;
-
-    defender.knockbackVel.x = (dx / d) * vel;
-    defender.knockbackVel.z = (dz / d) * vel;
-    defender.airborneTicksLeft = cfg.knockbackDurationTicks;
-    defender.airborneTotalTicks = cfg.knockbackDurationTicks;
-    defender.throwPeakHeight = Math.min(
-      cfg.maxThrowHeight,
-      vel * cfg.throwHeightPerVelocity
-    );
+    return BloodFury.applyBlast(this, champion, target, blastMass, origin);
   }
 
 // Shared damage application for the primary hit, the Wide Arc splash,

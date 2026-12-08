@@ -20,6 +20,10 @@ export const SpearBrace = {
     if (defender.state === 'knockedDown') return 0;
     if (defender.movedThisTick) return 0;
     if (SpearWall.isSpearRaised(defender)) return 0;
+    // Just countered a charge — his own brace is on cooldown (see
+    // CombatConfig.brace.counterCooldownTicks), though he still counts as
+    // an unraised neighbour for anyone else's share calc below.
+    if (defender.braceCounterCooldownTicks > 0) return 0;
     const angleOff = ShieldBlockCalculator.computeAngleOffShield(defender, chargerPos);
     if (angleOff > CombatConfig.brace.frontalArcDeg) return 0;
 

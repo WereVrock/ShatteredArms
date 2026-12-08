@@ -129,3 +129,31 @@ Delete/replace an entry if the file changes enough to make it wrong.
   `PLACES`/`CREST_PLACE_COUNT`. `createHobgoblinCrest(look, ctx)` returns `{ mesh, parent }`.
   `ShieldBuilder.js` reuses `CREST_DESIGNS`/`CREST_COLOURS` for the goblin officer shield emblem
   (flat applique there, not surface-projected — a shield face is already flat).
+
+## src/sim/CombatResolutionSystem.js
+- Melee tick resolution. `update(allSoldiers, unitsById)` iterates attackers, decays per-soldier
+  cooldowns (stagger, brace-counter, charge-impact-slow), then dispatches to `_resolveAttack` for
+  an 'engaged' soldier's `targetId` or a 'marching'/'impetuous' soldier's `contactTargetId` (passing
+  attack, set by `ContactAttackSystem`). `_resolveAttack` is the whole damage pipeline: to-hit, flank
+  geometry (unit-facing for spear walls via `_computeAngleOffUnitFacing`, soldier-facing otherwise),
+  spear brace (`SpearBrace.assess` + `_applyBraceCounter`), block, base damage + every multiplier,
+  charge bonus/throw (`_applyThrow`), the momentum check on any charge hit (`_applyChargeImpactSlow`),
+  non-charge mass shove (`_applyNudge`). Champion extras split out: Blood Fury is `BloodFury.js`
+  (`_maybeFireBloodFury`/`applyBloodFuryArea`/`applyBloodFuryBlast` are thin wrappers — the last two
+  stay public since `CheatKeyActions.js` calls them directly); retaliation, Wide Arc, Interpose,
+  heal-on-kill and thrall-raising stay in this file (`_applyRetaliation`, `_findWideArcTarget`,
+  `_findInterposeBodyguard`, `_applyHealOnKill`, `_maybeRaiseThrall`/`_maybeRaiseThrallFromKiller`).
+  Area strikes (chargob gore, Blood Fury) and single-target throws share `_applyFling`/`_applyThrow`
+  math but are separate call paths. `drainEvents()` is how `BattleSimulation` pulls this tick's event
+  list (hit/miss/block/death/knockdown/brace/...) for the renderer and AI debug log.
+
+## src/sim/BloodFury.js
+- Champion "blast nearby enemies below an HP threshold" skill, split out of
+  `CombatResolutionSystem` (still needs it as `resolver` — reads `.events`/`._tick`, calls
+  `._applyHealOnKill`/`._maybeRaiseThrall`). `maybeFire(resolver, defender, attacker, defenderMods,
+  unitsById)` is the trigger + cooldown gate, called from `CombatResolutionSystem.update`.
+  `applyArea(resolver, champion, unitsById, blastMass, radius, origin, alwaysHit)` finds every living
+  enemy soldier/companion within radius (plus `alwaysHit` regardless of range) and blasts each via
+  `applyBlast` (damage, stagger, knockdown + throw above `minMassRatioForKnockback`, kill credit +
+  thrall roll). `applyArea`/`applyBlast` are also called directly by the debug cheat
+  (`CheatKeyActions.js`) through `CombatResolutionSystem`'s wrapper methods of the same name.

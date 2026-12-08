@@ -619,7 +619,37 @@ export const CombatConfig = {
     knockbackDurationTicks: 8,
     knockbackDecayPerTick: 0.75,
     throwHeightPerVelocity: 0.15,
-    maxThrowHeight: 3.0
+    maxThrowHeight: 3.0,
+
+    // Momentum check on landing a charge hit (any isCharging attacker, not
+    // only cavalry). Modelled as a crude inelastic collision: the attacker
+    // keeps speed fraction (massRatio - 1) / (massRatio + 1), clamped to
+    // [0, 1] — equal masses stop the charger dead, a heavy charger into a
+    // light target barely checks its stride, and a light charger into
+    // something heavier or equal just stops rather than bouncing
+    // backward. The fraction is also how much speed the charger "has
+    // left" to keep riding with when its target gets thrown (massRatio
+    // already has to clear minMassRatioForKnockback for a throw, so the
+    // retained fraction there is never near zero).
+    // impactSlowDurationTicks: how long MovementSystem caps this
+    // soldier's step size at the retained fraction (10 = ~0.67s at
+    // tickRateHz 15) before it can accelerate back to full speed.
+    impactSlowDurationTicks: 10,
+
+    // A released cavalry soldier chasing its personal attack-order target
+    // (MovementSystem's isReleased/hasFocusTarget branch) walks straight at
+    // the target's exact position with a near-zero arrival tolerance. Since
+    // _moveToward clamps the step to the remaining distance, the step size
+    // shrinks on the final approach tick and currentSpeed drops below
+    // speedThreshold right as contact happens — so an attack order never
+    // produced a charge, only a move order clicked past the enemy did (the
+    // move-order destination stays far beyond the target, so the step is
+    // never clamped). This extends the walk target `attackOrderRunThrough`
+    // units past the enemy soldier along the approach bearing, so cavalry
+    // keeps full speed through the contact tick exactly like the click-
+    // past-the-target trick, then TargetingSystem flips them to 'engaged'
+    // on the next tick as usual.
+    attackOrderRunThrough: 2.5
   },
 
   // Area strike (unitTypeDef.areaStrike = { mass, radius }): victims are
@@ -734,7 +764,14 @@ export const CombatConfig = {
 
   brace: {
     frontalArcDeg: 90,
-    counterDamageMult: 1.5
+    counterDamageMult: 1.5,
+    // After a spearman counters a charge, he cannot brace again for this
+    // many ticks (15 = 1s at tickRateHz 15). A thin cavalry column riding
+    // through the same stretch of wall in quick succession only gets
+    // countered by the first rider; the rest hit a man who still has his
+    // spear down but no brace left, and take the charge normally — this is
+    // how a narrow wedge can punch through a spear wall at a real cost.
+    counterCooldownTicks: 15
   },
 
   // --- Short spearmen ---

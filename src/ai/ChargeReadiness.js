@@ -8,9 +8,11 @@
 // to reach a facing within brace.frontalArcDeg of our approach angle,
 // before we cover the remaining distance to chargeDist at our current
 // closing speed. If the defender can plausibly make that turn in time,
-// charging them is throwing the unit away for nothing — a countered charge
-// deals bonus damage back to the ATTACKER (CombatResolutionSystem._applyBraceCounter)
-// and negates the attacker's own charge bonus entirely.
+// charging them risks losing the rider for nothing — a countered charge
+// deals bonus damage back to the ATTACKER first (CombatResolutionSystem
+// ._applyBraceCounter), and only cancels the attacker's own charge bonus
+// if that counter kills him; a rider who survives it still lands his
+// charge in full.
 //
 // Deliberately soldier-level, not unit-level: it evaluates the specific
 // front-facing soldiers of the target unit that would actually receive the
