@@ -140,7 +140,16 @@ function giantClubLayer() {
   `;
 }
 
+function battleAxeLayer() {
+  return `
+    <rect x="31" y="10" width="10" height="82" fill="${SIL}"/>
+    <path d="M 33 22 L 8 12 Q -4 32 8 52 L 33 42 Z" fill="${SIL}"/>
+    <path d="M 39 22 L 64 12 Q 76 32 64 52 L 39 42 Z" fill="${SIL}"/>
+  `;
+}
+
 const WEAPON_LAYERS = {
+  battleAxe: battleAxeLayer,
   giantClub: giantClubLayer,
   sword: swordLayer,
   spear: spearLayer,
@@ -202,6 +211,7 @@ const WEAPON_CENTERS = {
   bow:   { cx: 61, cy: 50 },
   club:  { cx: 36, cy: 51 },
   giantClub:  { cx: 36, cy: 47 },
+  battleAxe:  { cx: 36, cy: 51 },
   shortSpear: { cx: 36, cy: 53 },
   crossbow:   { cx: 54, cy: 50 }
 };
@@ -220,6 +230,7 @@ function weaponTypeKey(unitTypeDef) {
   if (!unitTypeDef) return 'spear';
   if (unitTypeDef.bodyVariant === 'goblinSlave' || unitTypeDef.clubWeapon === true) return 'club';
   if (unitTypeDef.rangedWeaponType === 'crossbow') return 'crossbow';
+  if (WEAPON_LAYERS[unitTypeDef.weaponModel]) return unitTypeDef.weaponModel;
   return WEAPON_LAYERS[unitTypeDef.weaponType] ? unitTypeDef.weaponType : 'spear';
 }
 

@@ -76,7 +76,7 @@ export class UnitIconComposer {
     }
 
     // Weapon — the main element, centered at origin, in front of the shield.
-    const weapon = WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant);
+    const weapon = WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, false, undefined, unitTypeDef.weaponModel);
     this._orientWeapon(weapon);
     this._scaleWeaponToFit(weapon);
     group.add(weapon);

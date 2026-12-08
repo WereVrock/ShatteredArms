@@ -108,7 +108,8 @@ export class MovementSystem {
       }
 
       if (soldier.state === 'engaged' || soldier.state === 'staggered' ||
-          soldier.state === 'ranged' || soldier.state === 'knockedDown') {
+          soldier.state === 'ranged' || soldier.state === 'knockedDown' ||
+          soldier.rootActive || soldier.knockedDownTicksLeft > 0) {
         // Decay, do NOT zero — CombatResolutionSystem reads currentSpeed for
         // charge detection on the contact tick.
         soldier.currentSpeed *= 0.75;

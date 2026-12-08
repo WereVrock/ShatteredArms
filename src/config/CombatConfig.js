@@ -312,6 +312,18 @@ export const CombatConfig = {
     moveSpeedMult: 0.95
   },
 
+  // Dwarven shield root (UnitTypes canRoot, toggled by Unit.setRootActive,
+  // applied per-tick by RootSystem to the current front-rank soldier only).
+  // Cannot walk or turn while rooted (MovementSystem / FacingSystem skip
+  // them outright) and attacks slower, but shoves like three men and takes
+  // less damage. Ends the instant the shield breaks (hasShield / shieldHp
+  // are read live, no separate end condition needed).
+  root: {
+    massMult: 3,
+    damageTakenMult: 0.7,
+    attackSpeedMult: 0.5
+  },
+
   shieldBlock: {
     baseBlockChance: 0.70,
     innerArcDeg: 30,
@@ -551,14 +563,25 @@ export const CombatConfig = {
     strikeTicks: 45,
     // He lands striking: enemies this close reel for this long.
     landRadius: 0.8,
-    landStaggerTicks: 9
+    landStaggerTicks: 9,
+    // Total window (from the moment he jumps) in which NO NEW attack may
+    // be aimed at him: no melee can be started, no new arrow loosed. An
+    // arrow already in flight, a charge, or an area strike still land —
+    // only new target ACQUISITION is blocked (see Soldier.leapUntargetableTicks,
+    // TargetingSystem._findNearestEnemy and CombatResolutionSystem's
+    // defender.leaping check). 15 ticks = 1s at tickRateHz 15; covers the
+    // ~9-tick flight plus a beat after landing.
+    untargetableTicks: 15
   },
 
   charge: {
     speedThreshold: 1.8,
     minMassRatioForKnockback: 1.5,
     bonusDamagePerMassRatio: 4,
+    // Lying after a throw (flight included), then getUpTicks more (1 s) to
+    // stand up; the man cannot act or move through either.
     knockedDownDurationTicks: 18,
+    getUpTicks: 15,
     blockChancePenaltyWhileCharging: 0.5,
     skeletonChargeDamageMult: 1.4,
 
@@ -1277,5 +1300,12 @@ export const SkeletonDamageModifiers = {
 export const DefenderCategoryDamageModifiers = {
   cavalry: {
     spear: 1.75
+  },
+  // Large-bodied defenders (UnitClasses.isLarge — adult and juvenile
+  // trolls; see UnitTypes.js). Both spear lengths are built to brace
+  // against and skewer something this big.
+  large: {
+    spear: 1.5,
+    shortSpear: 1.5
   }
 };

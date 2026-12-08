@@ -376,6 +376,9 @@ _resolveHit(proj, defender, byId) {
       damage *= raceIncomingMult;
     }
 
+    // Rooted (dwarven shield root): -30% damage taken while planted.
+    if (defender.rootActive) damage *= CombatConfig.root.damageTakenMult;
+
     if (defender.isUndead) {
       const mod = SkeletonDamageModifiers[proj.weaponType];
       if (mod !== undefined) damage *= mod;

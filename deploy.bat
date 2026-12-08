@@ -73,6 +73,11 @@ call :check_login
 if errorlevel 1 goto menu
 
 echo.
+echo Turning off the BETA stamp for this build...
+echo.
+call :set_beta false
+
+echo.
 echo Deploying to Cloudflare Workers...
 echo.
 call npx wrangler deploy
@@ -83,9 +88,23 @@ echo [ERROR] Deploy failed. See the output above.
 echo.
 echo Success! Your Worker is live at the URL printed above.
 )
+
+echo.
+echo Turning the BETA stamp back on for local work...
+echo.
+call :set_beta true
+
 echo.
 pause
 goto menu
+
+rem ------------------------------------------------------------
+rem Flips VERSION.beta in src\config\Version.js. %1 is "true" or "false".
+rem Run even if the deploy above failed, so the flag never stays stuck off.
+:set_beta
+powershell -NoProfile -Command ^
+  "(Get-Content -Raw 'src\config\Version.js') -replace 'beta: (true|false)', 'beta: %~1' | Set-Content -NoNewline 'src\config\Version.js'"
+exit /b 0
 
 :dev
 call :check_login

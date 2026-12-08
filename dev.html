@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Dev Hub — Shattered Arms</title>
+<style>
+  body { background:#12161c; color:#dde4ee; font-family: system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; }
+  h1 { margin-bottom: 4px; }
+  .sub { color:#8a9ab0; margin-bottom: 28px; }
+  h2 { border-bottom: 1px solid #2a323e; padding-bottom: 6px; margin-top: 36px; color:#cdd6e4; }
+  ul { list-style: none; padding: 0; }
+  li { margin: 10px 0; padding: 10px 14px; background:#1a2029; border-radius: 8px; }
+  a { color:#7fb3ff; text-decoration: none; font-weight: 600; }
+  a:hover { text-decoration: underline; }
+  .desc { color:#9aa6b8; font-size: 13px; margin-top: 4px; }
+  code { background:#232b36; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+  <h1>Dev Hub</h1>
+  <p class="sub">Bütün dev/test HTML'lerine tek yer. Yeni kalıcı bir HTML eklersen buraya da ekle.</p>
+
+  <h2>Oyun</h2>
+  <ul>
+    <li><a href="index.html">index.html</a><div class="desc">Ana oyun (kampanya + multiplayer).</div></li>
+    <li><a href="admin.html">admin.html</a><div class="desc">Admin paneli (şifreli), highscore/server tarafı idari işler.</div></li>
+  </ul>
+
+  <h2>Test / tuning sayfaları</h2>
+  <ul>
+    <li><a href="headless.html">headless.html</a><div class="desc">Headless senaryo koşucusu — <code>src/headless/scenarios/</code> altındaki testler, <code>index.js</code>'de kayıtlı.</div></li>
+    <li><a href="terrain-test.html">terrain-test.html</a><div class="desc">Terrain üretimi testi.</div></li>
+    <li><a href="scenery-test.html">scenery-test.html</a><div class="desc">Ağaç/kaya/çalı vs. yerleşimi; eğimde kontrol, <code>audit()</code> uçan ayakları sayar.</div></li>
+    <li><a href="models-test.html">models-test.html</a><div class="desc">Model detay seviyeleri (tier 0/1) görsel karşılaştırma. <code>?tiers=1,0&rows=...</code> gibi parametreler alır.</div></li>
+    <li><a href="chargob-sim.html">chargob-sim.html</a><div class="desc">Chargob sürü simülasyonu, gerçek sim'i çalıştırır — tuning için.</div></li>
+    <li><a href="sfx-test.html">sfx-test.html</a><div class="desc">Ses efekti test sayfası, dosya başına aç/kapa.</div></li>
+  </ul>
+
+  <h2>AI arena / analiz araçları (tools/)</h2>
+  <ul>
+    <li><a href="tools/battle-viewer.html">tools/battle-viewer.html</a><div class="desc">AI arena izleyici — 5 oyunluk adım + break timeline; <code>runSeries()</code>/<code>runRandom()</code> buradan çalışır.</div></li>
+    <li><a href="tools/arena-batch.html">tools/arena-batch.html</a><div class="desc">AI arena toplu koşu sayfası — <code>tools/arena_run.py</code> tarafından <code>?spec=...</code> ile açılıp sonuçları <code>/result</code>'a POST eder.</div></li>
+  </ul>
+
+  <p class="sub">Not: static server için <code>python -m http.server 8014</code> (<code>start_server.bat</code>). Worker gerekiyorsa <code>npx wrangler dev</code>.</p>
+</body>
+</html>

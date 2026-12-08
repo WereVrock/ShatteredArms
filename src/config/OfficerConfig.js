@@ -67,7 +67,6 @@ const NAMES = {
   orcSpearman: ['Dorgul', 'Zulga', 'Krag'],
   orcArcher: ['Skrit', 'Narza', 'Burz'],
   orcBrute: ['Gorbash', 'Ogra', 'Thrak'],
-  orcBeastRider: ['Ghazul', 'Rakha', 'Vorg'],
   goblinChargob: ['Goad', 'Hobb', 'Prod'],
   goblinChargobExp: ['Goad', 'Hobb', 'Prod'],
 };

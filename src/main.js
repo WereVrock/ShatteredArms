@@ -1,12 +1,14 @@
 // ===== main.js =====
 import { BattleSimulation } from './sim/BattleSimulation.js';
 import { SceneSetup } from './render/SceneSetup.js';
+import { setAutoReloadCheck } from './render/ContextRecovery.js';
 import { BattleRenderer } from './render/BattleRenderer.js';
 import { OrderPreviewView } from './render/OrderPreviewView.js';
 import { SelectionBoxView } from './render/SelectionBoxView.js';
 import { HudView } from './ui/HudView.js';
 import { MainMenu } from './ui/MainMenu.js';
 import { ModelViewer } from './ui/ModelViewer.js';
+import { ModelViewerSession } from './ui/ModelViewerSession.js';
 import { ScenarioMenu } from './ui/ScenarioMenu.js';
 import { ArmyBarView } from './ui/armybar/ArmyBarView.js';
 import { CommandBarView } from './ui/CommandBarView.js';
@@ -45,6 +47,7 @@ import { DeploymentPanel } from './ui/DeploymentPanel.js';
 import { DeploymentConfig } from './config/DeploymentConfig.js';
 import { SettingsStore } from './ui/settings/SettingsStore.js';
 import { SettingsPanel } from './ui/settings/SettingsPanel.js';
+import { GraphicsBenchmarkScreen } from './ui/GraphicsBenchmarkScreen.js';
 import { UiFontScale } from './ui/settings/UiFontScale.js';
 import { ensureMedievalThemeStyles } from './ui/MedievalTheme.js';
 import { PauseMenuPanel } from './ui/PauseMenuPanel.js';
@@ -70,7 +73,7 @@ import { TouchControls } from './input/TouchControls.js';
 import { isTouchDevice } from './input/TouchDevice.js';
 import { TickProfiler } from './sim/TickProfiler.js';
 import { FrameDiagnostics } from './render/FrameDiagnostics.js';
-import { MainMenuBattleView } from './render/MainMenuBattleView.js';
+import { createMenuBattleView } from './render/MenuBattleBoot.js';
 import { MenuBattleToggle } from './ui/MenuBattleToggle.js';
 import { TerrainSession } from './session/TerrainSession.js';
 import { setupBattleTerrain } from './session/BattleTerrainSetup.js';
@@ -365,7 +368,10 @@ SfxManager.init();
 // battle has started (menus use the same cursor theme).
 ensureMedievalThemeStyles();
 
-const settingsPanel = new SettingsPanel();
+const graphicsBenchmarkScreen = new GraphicsBenchmarkScreen();
+const settingsPanel = new SettingsPanel({
+  onRunGraphicsBenchmark: () => graphicsBenchmarkScreen.show({ onDone: () => {} })
+});
 
 const battleResultView = new BattleResultView();
 
@@ -434,7 +440,7 @@ const highScoresView = new HighScoresView(menuElement);
 // #mainMenu (like the campaign camp) and shows itself only while a
 // .main-menu-panel is a child of that element — so submenus get a clean
 // background without extra plumbing.
-const mainMenuBattle = new MainMenuBattleView();
+const mainMenuBattle = createMenuBattleView();
 mainMenuBattle.attachTo(menuElement);
 
 const menuBattleToggle = new MenuBattleToggle({
@@ -551,10 +557,21 @@ window.sagaFlow = sagaFlow; // console / test access
 // screens. Going from there to the main menu must reload, or the next battle
 // is built on top of it (two command bars, two simulations).
 let battleBuilt = false;
+// Only the main menu itself: a reload on a sub screen (army picking) loses it.
+setAutoReloadCheck(() => !battleBuilt && !menu.root.classList.contains('hidden') &&
+  !!menu.root.querySelector(':scope > .main-menu-panel'));
 const showMainMenu = menu.show.bind(menu);
 menu.show = () => {
-  if (battleBuilt) returnToMainMenu();
-  else showMainMenu();
+  if (battleBuilt) { returnToMainMenu(); return; }
+  // First time ever landing on the main menu (no saved battle to resume,
+  // nothing else took over boot): run the quick device test once, then
+  // show the real menu. See GraphicsBenchmarkScreen and
+  // SettingsStore.hasRunGraphicsBenchmark.
+  if (SettingsStore.get().hasRunGraphicsBenchmark !== true) {
+    graphicsBenchmarkScreen.show({ onDone: () => showMainMenu() });
+    return;
+  }
+  showMainMenu();
 };
 
 const customBattleSetup = new CustomBattleSetup(menuElement, {
@@ -1866,6 +1883,18 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       }
       if (ids.length) mpGuest.sendOrder('crewDontWait', ids, { value: newState });
     };
+    // Shield root. Mirrored locally so the guest's button reflects the new
+    // state at once; the host stays authoritative.
+    commandBarView.onSetRootActive = (newState) => {
+      const ids = [];
+      for (const u of selectionController.selectedUnits) {
+        if (u.canRoot && u.canRoot()) {
+          u.setRootActive(newState);
+          ids.push(u.id);
+        }
+      }
+      if (ids.length) mpGuest.sendOrder('root', ids, { value: newState });
+    };
     // Leave battle. leavingBattle is mirrored locally so the button cannot
     // be armed twice for the same unit.
     // The host does not know the charge order yet (HostController), so a
@@ -2364,6 +2393,9 @@ if (sagaSave && sagaSave.phase === 'battle' && sagaSave.battle && !sagaSave.paus
     menu.show();
   }
 }
+
+// The page was reloaded with Model View open: reopen it on top.
+if (ModelViewerSession.load()) modelViewer.open();
 
 // Boot complete. The battle-resume path has already removed #bootLoading
 // synchronously inside LoadingScreen._ensure() (called from

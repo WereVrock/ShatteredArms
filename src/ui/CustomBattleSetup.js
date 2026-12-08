@@ -33,7 +33,7 @@
 // persistence directly — main.js owns that wiring.
 
 import { UnitTypes } from '../config/UnitTypes.js';
-import { UnitFamilies, ARMY_RACES, armyRaceId } from '../campaign/UnitFamilies.js';
+import { UnitFamilies, visibleArmyRaces, armyRaceId } from '../campaign/UnitFamilies.js';
 import { raceSupportsUndead } from '../config/RaceConfig.js';
 import { unitIconSvg } from './UnitIcon.js';
 import { insertPowerStatsAbove } from './PowerBadge.js';
@@ -43,16 +43,22 @@ import { AITierPreference } from '../config/AITierPreference.js';
 import { AITierPicker } from './AITierPicker.js';
 import { Biomes } from '../config/BiomeConfig.js';
 import { RuinTypes } from '../config/RuinConfig.js';
-import { baseSizeFor, stepSoldierCount } from '../scenarios/RosterScaling.js';
+import { baseSizeFor, stepSoldierCount, sizeStateOf } from '../scenarios/RosterScaling.js';
 import { buildRosterUnitTile } from './RosterUnitTile.js';
 import { captureScroll, restoreScroll } from './ScrollMemory.js';
+import { isTouchDevice } from '../input/TouchDevice.js';
 
 // Scrollable regions whose position survives a re-render.
 const SCROLL_TARGETS = {
   panel: '.custom-battle-panel',
   red: '.custom-team-red .custom-team-units',
   blue: '.custom-team-blue .custom-team-units',
-  palette: '.custom-palette'
+  palette: '.custom-palette',
+  // Mobile layout only (see _buildMobileLayout) — harmless no-ops
+  // (querySelector finds nothing) on the desktop layout.
+  mobileAdded: '.custom-mobile-added-units',
+  mobileAvailable: '.custom-mobile-available-cards',
+  mobileSettings: '.custom-mobile-settings'
 };
 
 const ARMY_RACE_KEY = 'shattered-arms-custom-army-race';
@@ -87,6 +93,13 @@ export class CustomBattleSetup {
     this.armyRace = loadArmyRace();
     // 'blue' | 'red' | null. null = both teams AI (spectator).
     this.playerTeamId = 'blue';
+
+    // Mobile layout only (see _buildMobileLayout): which of the three
+    // tabs is open — 'red' | 'blue' (the Added/Available split for that
+    // team) | 'settings' (role/mirror/fill/AI tier for both teams, race/
+    // biome/ruin, Start/Reset/Back). Irrelevant on the desktop layout,
+    // which shows everything at once.
+    this._mobilePane = 'blue';
 
     // Per-team AI difficulty. Only meaningful for teams currently set to
     // AI; kept for the player team too so flipping AI -> Player -> AI
@@ -178,6 +191,10 @@ export class CustomBattleSetup {
       this.biome = 'auto';
       this.ruinType = 'random';
     }
+    // Default the mobile tab to the player's own team (falling back to
+    // blue in spectator mode) — that is the roster you most likely came
+    // here to edit.
+    this._mobilePane = this.playerTeamId || 'blue';
     this._render();
   }
 
@@ -218,40 +235,50 @@ export class CustomBattleSetup {
     panel.appendChild(sub);
 
     // Per-team AI difficulty lives inside each AI team's header strip
-    // (see _buildTeamStrip). No global picker is rendered here — a
-    // top-level control next to the per-team ones would be confusing
-    // about which value wins.
+    // (see _buildTeamStrip / _buildTeamHeader). No global picker is
+    // rendered here — a top-level control next to the per-team ones
+    // would be confusing about which value wins.
 
-    // Red on top, blue on bottom — mirrors the battlefield, where red
-    // starts at positive Z (away from the camera) and blue at negative Z
-    // (nearest the camera's default orientation). The setup screen reads
-    // the same way the fight will when it opens.
-    panel.appendChild(this._buildTeamStrip('red', this.redRoster, 'Red'));
-    panel.appendChild(this._buildBiomeRow());
-    panel.appendChild(this._buildRuinRow());
-    panel.appendChild(this._buildPalette());
-    panel.appendChild(this._buildTeamStrip('blue', this.blueRoster, 'Blue'));
+    if (isTouchDevice()) {
+      // Phone/tablet layout: Red / Blue / Settings tabs (see
+      // _buildMobileLayout). The Red and Blue tabs are ONLY the
+      // Added/Available card split for that team — role/mirror/fill/AI
+      // tier, race/biome/ruin, and Start/Reset/Back all live in the
+      // Settings tab instead, so they don't eat space on the two
+      // screens whose whole point is showing as many cards as possible.
+      // _buildMobileSettingsPane renders the spectator hint and the
+      // action row itself, so neither is appended again below.
+      panel.appendChild(this._buildMobileLayout());
+    } else {
+      // Red on top, blue on bottom — mirrors the battlefield, where red
+      // starts at positive Z (away from the camera) and blue at negative
+      // Z (nearest the camera's default orientation). The setup screen
+      // reads the same way the fight will when it opens.
+      panel.appendChild(this._buildTeamStrip('red', this.redRoster, 'Red'));
+      panel.appendChild(this._buildBiomeRow());
+      panel.appendChild(this._buildRuinRow());
+      panel.appendChild(this._buildPalette());
+      panel.appendChild(this._buildTeamStrip('blue', this.blueRoster, 'Blue'));
 
-    if (this.playerTeamId === null) {
-      panel.appendChild(this._buildSpectatorHint());
+      if (this.playerTeamId === null) {
+        panel.appendChild(this._buildSpectatorHint());
+      }
+
+      panel.appendChild(this._buildActionsRow());
     }
-
-    panel.appendChild(this._buildActionsRow());
 
     this.root.appendChild(panel);
 
     restoreScroll(this.root, SCROLL_TARGETS, savedScroll);
   }
 
-  // One team: header (role button + label + mirror button + AI tier) above
-  // a wrapping strip of unit tiles. The tile area scrolls vertically inside
-  // the strip when the roster needs more rows than the strip is given.
-  _buildTeamStrip(teamId, roster, label) {
-    const strip = document.createElement('div');
-    strip.className = `custom-team-strip custom-team-${teamId}`;
+  // Header row shared by the desktop team strip and the mobile per-team
+  // panel: role button, aggregate label, Mirror, Fill Army, and (AI teams
+  // only) the AI-tier picker. Pulled out of _buildTeamStrip so the mobile
+  // layout (_buildMobileLayout) can show the same controls for whichever
+  // team is currently active, without a second copy of this wiring.
+  _buildTeamHeader(teamId, roster, label) {
     const isPlayer = this.playerTeamId === teamId;
-    if (isPlayer) strip.classList.add('player');
-
     const header = document.createElement('div');
     header.className = 'custom-team-header';
 
@@ -297,6 +324,11 @@ export class CustomBattleSetup {
     // silently wipe this team's units, which is not what the label says.
     header.appendChild(this._buildMirrorButton(teamId));
 
+    // Fill Army: resize THIS team's existing units up or down until its
+    // total power matches the other team's. See _fillArmy for why this
+    // is a greedy per-step search rather than a single ratio scale.
+    header.appendChild(this._buildFillButton(teamId));
+
     // Per-team AI difficulty picker. Rendered only for AI-controlled
     // teams — the player team has no difficulty to speak of. Compact
     // variant so it sits inline in the header.
@@ -315,7 +347,19 @@ export class CustomBattleSetup {
       header.appendChild(picker.el);
     }
 
-    strip.appendChild(header);
+    return header;
+  }
+
+  // One team: header (role button + label + mirror button + AI tier) above
+  // a wrapping strip of unit tiles. The tile area scrolls vertically inside
+  // the strip when the roster needs more rows than the strip is given.
+  _buildTeamStrip(teamId, roster, label) {
+    const strip = document.createElement('div');
+    strip.className = `custom-team-strip custom-team-${teamId}`;
+    const isPlayer = this.playerTeamId === teamId;
+    if (isPlayer) strip.classList.add('player');
+
+    strip.appendChild(this._buildTeamHeader(teamId, roster, label));
 
     const units = document.createElement('div');
     units.className = 'custom-team-units';
@@ -369,6 +413,41 @@ export class CustomBattleSetup {
       btn.addEventListener('mouseenter', () => { btn.style.background = '#28303e'; });
       btn.addEventListener('mouseleave', () => { btn.style.background = '#1e2430'; });
       btn.addEventListener('click', () => this._mirrorOpponent(otherTeamId, teamId));
+    }
+    return btn;
+  }
+
+  // Builds the per-team Fill Army button. Disabled when this team has no
+  // units — there is nothing here to resize, and growing from nothing
+  // would mean picking units for the player (what Mirror is for).
+  _buildFillButton(teamId) {
+    const roster = teamId === 'blue' ? this.blueRoster : this.redRoster;
+    const canFill = roster.length > 0;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `custom-mirror-btn custom-fill-btn custom-fill-${teamId}`;
+    btn.textContent = '⚖ Fill Army';
+    btn.title = canFill
+      ? "Resize this team's units to match the other team's power."
+      : 'Add at least one unit to this team first.';
+    btn.disabled = !canFill;
+    btn.style.cssText = [
+      'padding:3px 10px',
+      'font-family:inherit',
+      'font-size:11px',
+      'letter-spacing:0.6px',
+      'border-radius:4px',
+      'border:1px solid #3a4a5e',
+      'background:#1e2430',
+      'color:#aab',
+      'cursor:' + (canFill ? 'pointer' : 'not-allowed'),
+      'opacity:' + (canFill ? '1' : '0.4')
+    ].join(';');
+    if (canFill) {
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#28303e'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = '#1e2430'; });
+      btn.addEventListener('click', () => this._fillArmy(teamId));
     }
     return btn;
   }
@@ -495,6 +574,205 @@ export class CustomBattleSetup {
     return card;
   }
 
+  // --- mobile layout ---------------------------------------------------
+  //
+  // The desktop layout shows both teams at once and offers two buttons
+  // per palette card (+Blue / +Red) because a mouse can hit either
+  // precisely. On a phone that is a lot of screen spent on controls you
+  // use once per session (role/mirror/fill, biome, ruin, race, Start/
+  // Reset/Back) and a cramped double-button row per card. Instead there
+  // are THREE tabs (_mobilePane: 'red' | 'blue' | 'settings'):
+  //   - Red / Blue: ONLY the Added/Available split for that team — every
+  //     pixel goes to cards. No header, no race/biome row, nothing but
+  //     the roster and the palette, each scrolling in its own half.
+  //   - Settings: everything else, once — both teams' headers (role,
+  //     mirror, fill, AI tier), race/biome/ruin, and the Start/Reset/
+  //     Back actions. One screen for controls you set up once, not one
+  //     you need mid-build while looking for a unit.
+  //   - A palette card is itself the tap target: tapping anywhere on it
+  //     adds that unit to the active team, so there is no +Blue/+Red
+  //     choice to make (see _buildMobilePaletteCard).
+  _buildMobileLayout() {
+    const root = document.createElement('div');
+    root.className = 'custom-mobile-root';
+
+    root.appendChild(this._buildMobileTabs());
+
+    root.appendChild(this._mobilePane === 'settings'
+      ? this._buildMobileSettingsPane()
+      : this._buildMobileSplit(this._mobilePane));
+
+    return root;
+  }
+
+  // Red / Blue / Settings tabs. Red and Blue show the team's own
+  // aggregate so you can tell the rosters apart without switching to
+  // look; Settings carries no aggregate of its own.
+  _buildMobileTabs() {
+    const row = document.createElement('div');
+    row.className = 'custom-mobile-tabs';
+
+    for (const teamId of ['red', 'blue']) {
+      const roster = teamId === 'blue' ? this.blueRoster : this.redRoster;
+      let power = 0;
+      for (const e of roster) {
+        const typeDef = UnitTypes[e.typeId];
+        if (typeDef) power += previewPower(typeDef, e.isUndead, e.aliveCount);
+      }
+
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      const active = this._mobilePane === teamId;
+      tab.className = `custom-mobile-tab custom-mobile-tab-${teamId}${active ? ' active' : ''}`;
+      tab.textContent = `${teamId === 'blue' ? 'Blue' : 'Red'} ${roster.length}u·${Math.round(power)}p`;
+      tab.addEventListener('click', () => {
+        if (this._mobilePane === teamId) return;
+        this._mobilePane = teamId;
+        this._render();
+      });
+      row.appendChild(tab);
+    }
+
+    const settingsTab = document.createElement('button');
+    settingsTab.type = 'button';
+    const settingsActive = this._mobilePane === 'settings';
+    settingsTab.className = `custom-mobile-tab custom-mobile-tab-settings${settingsActive ? ' active' : ''}`;
+    settingsTab.textContent = '⚙ Setup';
+    settingsTab.title = 'Role, Mirror, Fill Army, AI tier, race, biome, ruin, Start/Reset/Back.';
+    settingsTab.addEventListener('click', () => {
+      if (this._mobilePane === 'settings') return;
+      this._mobilePane = 'settings';
+      this._render();
+    });
+    row.appendChild(settingsTab);
+
+    return row;
+  }
+
+  // Everything that ISN'T a per-card add target: both teams' headers,
+  // race/biome/ruin, and the Start/Reset/Back action row. Scrolls as one
+  // list — there is no card grid here to protect screen space for.
+  _buildMobileSettingsPane() {
+    const wrap = document.createElement('div');
+    wrap.className = 'custom-mobile-settings';
+
+    for (const [teamId, roster, label] of [
+      ['red', this.redRoster, 'Red'],
+      ['blue', this.blueRoster, 'Blue']
+    ]) {
+      const strip = document.createElement('div');
+      strip.className = `custom-team-strip custom-team-${teamId}`;
+      if (this.playerTeamId === teamId) strip.classList.add('player');
+      strip.appendChild(this._buildTeamHeader(teamId, roster, label));
+      wrap.appendChild(strip);
+    }
+
+    wrap.appendChild(this._buildArmyRaceRow());
+    wrap.appendChild(this._buildBiomeRow());
+    wrap.appendChild(this._buildRuinRow());
+
+    if (this.playerTeamId === null) {
+      wrap.appendChild(this._buildSpectatorHint());
+    }
+
+    wrap.appendChild(this._buildActionsRow());
+
+    return wrap;
+  }
+
+  // The Added/Available split for ONE team, with nothing else on
+  // screen — compact by design, see _buildMobileLayout's comment.
+  _buildMobileSplit(teamId) {
+    const roster = teamId === 'blue' ? this.blueRoster : this.redRoster;
+
+    const split = document.createElement('div');
+    split.className = 'custom-mobile-split';
+
+    const addedPane = document.createElement('div');
+    addedPane.className = 'custom-mobile-pane custom-mobile-added-pane';
+    const addedTitle = document.createElement('div');
+    addedTitle.className = 'custom-mobile-pane-title';
+    addedTitle.textContent = 'Added';
+    addedPane.appendChild(addedTitle);
+
+    const addedUnits = document.createElement('div');
+    addedUnits.className = 'custom-team-units custom-mobile-added-units';
+    if (roster.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'custom-team-empty';
+      empty.textContent = 'No units yet — tap one below to add it.';
+      addedUnits.appendChild(empty);
+    } else {
+      for (const entry of roster) {
+        const tile = this._buildUnitTile(entry, roster, teamId);
+        if (tile) addedUnits.appendChild(tile);
+      }
+    }
+    addedPane.appendChild(addedUnits);
+    split.appendChild(addedPane);
+
+    const availPane = document.createElement('div');
+    availPane.className = 'custom-mobile-pane custom-mobile-available-pane';
+    const availTitle = document.createElement('div');
+    availTitle.className = 'custom-mobile-pane-title';
+    availTitle.textContent = 'Available';
+    availPane.appendChild(availTitle);
+
+    const availCards = document.createElement('div');
+    availCards.className = 'custom-palette custom-mobile-available-cards';
+    for (const typeId of UnitFamilies.customBattlePaletteTypeIds(this.armyRace)) {
+      availCards.appendChild(this._buildMobilePaletteCard(typeId, teamId));
+    }
+    availPane.appendChild(availCards);
+    split.appendChild(availPane);
+
+    return split;
+  }
+
+  // Mobile palette card: the whole card is the tap target (no +Blue/+Red
+  // buttons, and — to keep the grid as dense as possible — no visible
+  // "add to X" label either; which team a tap feeds is just whichever
+  // tab is open, same as the Added list right above it). Otherwise
+  // identical to _buildPaletteCard (icon, name, power/soldier preview,
+  // right-click info); `title` carries the "tap to add" explanation as a
+  // tooltip instead of a line of its own.
+  _buildMobilePaletteCard(typeId, teamId) {
+    const typeDef = UnitTypes[typeId];
+    const isUndead = this._undeadFor(typeDef);
+    const size = baseSizeFor(typeDef);
+
+    const card = document.createElement('div');
+    card.className = 'custom-palette-card custom-mobile-palette-card';
+    card.title = `Tap to add to ${teamId === 'blue' ? 'Blue' : 'Red'}.`;
+
+    const icon = document.createElement('div');
+    icon.className = 'custom-palette-icon';
+    icon.innerHTML = unitIconSvg(typeDef, isUndead);
+    card.appendChild(icon);
+
+    const name = document.createElement('div');
+    name.className = 'custom-palette-name';
+    name.textContent = (isUndead ? 'Skeleton ' : '') + typeDef.displayName;
+    card.appendChild(name);
+
+    const stats = insertPowerStatsAbove(icon, {
+      power: previewPower(typeDef, isUndead, size),
+      soldiers: size
+    });
+    if (stats) stats.style.margin = '0';
+
+    if (this.unitInfoPanel) {
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        this._openPreview(typeId, isUndead, size, size, teamId, card);
+      });
+    }
+
+    card.addEventListener('click', () => this._addUnit(teamId, typeId));
+
+    return card;
+  }
+
   _buildArmyRaceRow() {
     const row = document.createElement('label');
     row.className = 'custom-biome-row';
@@ -514,7 +792,7 @@ export class CustomBattleSetup {
       'background:#1e2430',
       'color:#cde'
     ].join(';');
-    for (const race of ARMY_RACES) {
+    for (const race of visibleArmyRaces()) {
       const opt = document.createElement('option');
       opt.value = race.id;
       opt.textContent = race.name;
@@ -804,6 +1082,79 @@ export class CustomBattleSetup {
 
     if (toTeamId === 'blue') this.blueRoster = mirrored;
     else this.redRoster = mirrored;
+
+    this._render();
+  }
+
+  // Total preview power of a roster, at each entry's current count. Same
+  // scale as the per-tile badges and the team header total.
+  _rosterPower(roster) {
+    let total = 0;
+    for (const e of roster) {
+      const typeDef = UnitTypes[e.typeId];
+      if (typeDef) total += previewPower(typeDef, e.isUndead, e.aliveCount);
+    }
+    return total;
+  }
+
+  // Resizes THIS team's EXISTING units (never adds or removes one — that
+  // is what the palette and the remove button are for) so the team's
+  // total power lands as close as possible to the other team's. No-op
+  // when this roster is empty (the button is disabled in that case).
+  //
+  // Power does not scale perfectly linearly with soldier count (officer
+  // counts step in blocks of their own), so a single ratio-scale could
+  // overshoot a type's power-per-step and land worse than doing nothing.
+  // Instead this is a greedy hill-climb: at each step, try moving every
+  // entry one base-size increment up or down (whichever single change is
+  // still legal — see RosterScaling.sizeStateOf), and apply whichever
+  // single change brings the team total closest to the target. Repeat
+  // until no change helps, or every entry has hit its floor/cap.
+  _fillArmy(teamId) {
+    const roster = teamId === 'blue' ? this.blueRoster : this.redRoster;
+    const otherRoster = teamId === 'blue' ? this.redRoster : this.blueRoster;
+    if (roster.length === 0) return;
+
+    const target = this._rosterPower(otherRoster);
+    let current = this._rosterPower(roster);
+
+    // Generous but bounded: each entry can move at most MAX_UPGRADES
+    // steps in one direction, so a handful of entries converges in well
+    // under this many iterations. The cap only guards against an
+    // unforeseen oscillation never making progress.
+    for (let guard = 0; guard < 500; guard++) {
+      let bestEntry = null;
+      let bestNewCount = 0;
+      let bestTotal = current;
+      let bestDiff = Math.abs(target - current);
+
+      for (const entry of roster) {
+        const typeDef = UnitTypes[entry.typeId];
+        if (!typeDef) continue;
+        const { base, count, canDecrease, canIncrease } = sizeStateOf(entry);
+        const curPower = previewPower(typeDef, entry.isUndead, count);
+
+        const candidates = [];
+        if (canDecrease) candidates.push(count - base);
+        if (canIncrease) candidates.push(count + base);
+
+        for (const newCount of candidates) {
+          const newTotal = current - curPower + previewPower(typeDef, entry.isUndead, newCount);
+          const diff = Math.abs(target - newTotal);
+          if (diff < bestDiff - 1e-6) {
+            bestDiff = diff;
+            bestEntry = entry;
+            bestNewCount = newCount;
+            bestTotal = newTotal;
+          }
+        }
+      }
+
+      if (!bestEntry) break;
+      bestEntry.aliveCount = bestNewCount;
+      bestEntry.maxCount = bestNewCount;
+      current = bestTotal;
+    }
 
     this._render();
   }

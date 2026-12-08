@@ -266,6 +266,27 @@ export class Unit {
     this.chargobHold = false;
     // True once the player abandoned the beasts (see ChargobAbandon).
     this.chargobAbandoned = false;
+
+    // Shield root (dwarves): while true, RootSystem roots the unit's
+    // current front-rank soldier each tick (see RootSystem.js).
+    this.rootIntent = false;
+  }
+
+  // True while this unit has at least one soldier type that can root
+  // (UnitTypes canRoot flag) and is not already shattered/empty.
+  canRoot() {
+    if (this.getAliveCount() === 0) return false;
+    return this.soldiers.some(s => s.unitTypeDef.canRoot === true);
+  }
+
+  // Toggles the root intent (see RootSystem.js for what actually happens).
+  // Rooting cancels any move or attack order on the spot; while rootIntent is
+  // on, the unit takes no new one (issueMoveOrder / issueFormationOrder /
+  // issueAttackOrder / leaveBattle all refuse).
+  setRootActive(active) {
+    const on = !!active;
+    if (on && !this.rootIntent) this.stopOrder();
+    this.rootIntent = on;
   }
 
   // Count of soldiers alive and not in 'routing' or 'shattered' state.
@@ -393,7 +414,7 @@ isDefeated() {
   // Any unit with living soldiers may leave the battle, at any time, as
   // long as it has not already started leaving.
   canLeaveBattle() {
-    return !this.leavingBattle && this.getAliveCount() > 0;
+    return !this.leavingBattle && !this.rootIntent && this.getAliveCount() > 0;
   }
 
   // Withdraws the whole unit off the nearest map edge. See
@@ -1260,6 +1281,8 @@ _applyFormationAt(originX, originZ, facing, terrain = null, alive = null, deltaS
   // rather than the whole block assembling into shape as it travels. Used
   // by the double-click move order path — see OrderDragController.
 issueMoveOrder(x, z, facing, options = {}) {
+    // Rooted units cannot walk. A deployment drag (teleport) is still allowed.
+    if (this.rootIntent && !options.deploy) return;
     this.orderSerial++;
     const directMarch = !!options.directMarch ||
       (options.byPlayer === true && this.forcesDirectMarch());
@@ -1525,6 +1548,7 @@ issueMoveOrder(x, z, facing, options = {}) {
   }
 
   issueFormationOrder(x, z, facing, widthUnits, options = {}) {
+    if (this.rootIntent) return;
     this._recomputeShapeForWidth(widthUnits);
     this.issueMoveOrder(x, z, facing, options);
   }
@@ -1557,6 +1581,7 @@ issueMoveOrder(x, z, facing, options = {}) {
   // Does NOT call _clearEngagedState — engaged soldiers should stay in their
   // current melee rather than being force-detached.
   issueAttackOrder(enemyUnit) {
+    if (this.rootIntent) return;
     this.orderSerial++;
     const newTargetId = enemyUnit ? enemyUnit.id : null;
 
@@ -1612,7 +1637,7 @@ issueMoveOrder(x, z, facing, options = {}) {
   // straight to the destination too, so a subsequent live battle tick
   // doesn't try to animate a "march" from the old deployment spot.
 issueInstantMoveOrder(x, z, facing) {
-    this.issueMoveOrder(x, z, facing);
+    this.issueMoveOrder(x, z, facing, { deploy: true });
     this.formationMarchOrigin = { x, z };
     this._marchDestination = null;
     this.hasActiveOrder = false;

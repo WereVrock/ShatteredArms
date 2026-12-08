@@ -13,6 +13,10 @@ Deployed to Cloudflare Workers.
 
 ## Test
 
+`dev.html` links every dev/test HTML page in the project (game, admin,
+headless, terrain/scenery/models/chargob/sfx test, arena tools). Add any new
+*permanent* HTML page there too.
+
 No unit test framework. Use `headless.html` in a browser: it runs the scenarios
 in `src/headless/scenarios/` (one per file, registered in `index.js`, built with
 `unit()` from `helpers.js`). Numbering is automatic; don't prefix names.
@@ -84,11 +88,17 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   `Unit.clearOrderIfArrived` / `UnitMarch.settledAtDestination`.
 - Unit-type tweaks to race stats go in `raceModifiers` / `excludesProperties`;
   always read race numbers through `raceOf(typeDef)`, never `Races[...]`.
+- Chargob gore attack: `render/ChargobAttackMotion.js` (pitches about the hind hips, legs counter-rotate so hooves stay
+  down; applied after the walk cycle). No attack animation plays when `GraphicsMode.disableAnimations`.
+- Orc Chargob Rider (id `orcBeastRider`) is ONE soldier on `mountType: 'chargob'` (not the herd): stats are beast + orc, no
+  officers (an officer death would shatter so few). `scytheWeapon` (not `mountType`) picks the sword scythe.
 - Mounted views carry yaw on `view.group` (order YXZ) so deaths roll about the beast's spine: flank falls are
   `SIDE_FALL` in `render/ChargobDeathMotion.js`, gallop is `render/MountGait.js`; fleeing horses and planted
   weapons are visual only (`render/DeathEffects.js`).
 - Every live WebGL canvas calls `render/ContextRecovery.watchContextLoss` (screen off / GPU reset); anything
-  snapshotted from a canvas must be retaken on restore. Test with the `WEBGL_lose_context` extension.
+  snapshotted from a canvas must be retaken on restore. Test with the `WEBGL_lose_context` extension. A context that
+  never comes back auto-reloads only on the main menu with no battle built (`setAutoReloadCheck` in `main.js`).
+  Boot survives a refused context through `render/MenuBattleBoot.js`.
 - Static preview caches ES modules: refetch edited files with `cache: 'reload'`
   before trusting a reload.
 - Phone support must not change PC: gate JS with `input/TouchDevice.js`, scope CSS to
@@ -107,6 +117,23 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
 - Version lives in `config/Version.js`. Bump `balanceVersion` when stats,
   prices, difficulty or scoring change enough to make old scores incomparable.
 - Narrow places: `UnitMarch.waitingForCutOff` holds a march for cut-off men; herds file through (`sim/ChargobFile.js`).
+- Troll individuals (`mesh/TrollBody.js` `rollIndividual`) roll new traits LAST (currently `v.female` then
+  `v.lean`/`v.sway`), not with the other rolls: the file's own rule is append-only so existing seeds keep their
+  look. Female is narrower ribcage/shoulders, wider pelvis, lighter skull, PLUS explicit sagging breasts (grown
+  only); younglings stay sexless by design. `v.lean`/`v.sway` give each individual its own forward lean/sideways
+  tilt via a hip-pivoted `torso` subgroup — the team-colour mesh stays unpivoted at identity (see
+  `SoldierInstancer`'s flicker audit, which assumes a body's first mesh is at local origin), and legs are outside
+  the pivoted group so they keep walking/planting normally under a leaning torso.
+- Orc and chargob tier 0 (close-up) render the exact same smooth body as tier 1 — no flat-faceting. A faceted
+  close-up looked worse than the LOD one step further away, so `Facet.js`'s `facetModel` is no longer called by
+  either. Orc chest is two flat box "pec plates" (RaceBodies.js `orcSkinGeometry`) with a gap between them, not a
+  round dome: a smooth bulge catches two separate highlights under this scene's two-light rig and reads as a
+  bust regardless of how shallow it is; flat box faces don't.
+- Per-soldier +-5% size jitter lives in `render/SoldierModelComposer.js` `sizeJitter()`, applied to the whole
+  `group` (mount + rider together) from `SoldierMeshFactory.getSeed()`; undefined seed (icons/thumbnails) skips it.
+- Dwarf shield is the one race-specific shield shape (`mesh/ShieldBuilder.js` `createDwarfShield`): square plank
+  + a square ground-stake underneath. The root plant animation is `render/RootPlantMotion.js` (preview: `models-test.html`
+  `view.plantShield(i, t)`).
 - AI for hounds, herds, crew crossbows, short spears: `ai/SpecialUnitTactics.js`, `ai/ChargobDirector.js`.
 - `UnitPower` counts weapon matchups; undead swords halve spearwalls (`sim/UncannyApproach.js`).
 - Sword swing poses: `render/SwordSwing.js`. Morale neighbours use `SpatialGrid.buildTallies` team sums.
@@ -114,8 +141,15 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   Hobgoblin `displayName` includes the race (goblins' does not).
 - Officers stand mid back row (first soldier indices; `FormationGrid` row 0 is the back) and carry a sword whatever the
   unit has (`render/mesh/OfficerInsignia.js`: own helm, plate and pauldrons; gold fan crest + cloak = captain,
-  silver ridge + sash = lieutenant). Hobgoblin individual looks: `render/mesh/HobgoblinLook.js`; each wears one
+  silver ridge + sash = lieutenant). Goblin officers (common + elite) look exactly like a normal
+  soldier except: a skull pole (`mesh/OfficerSkullPole.js`: 1 skull = lieutenant, T with 3 =
+  captain) — strapped to the back if the unit has a shield (off-hand busy), held in the free hand
+  otherwise — and, captain only, a metal body plate (no helmet/crest/gorget/cloak/sash either
+  rank). A shielded goblin officer's shield also gets a painted emblem
+  (`ShieldBuilder.js createGoblinShield`, reusing `HobgoblinCrest.js` designs/colours), picked
+  deterministically from `unitType:rank`. Hobgoblin individual looks: `render/mesh/HobgoblinLook.js`; each wears one
   family crest (`HobgoblinCrest.js`: design, colour, place). Cuirass is full wrap (no open back).
+- Anything hanging in front of a body must follow its armour surface: dwarf beard is draped over the chest (`mesh/DwarfBeard.js`), lieutenant sash wraps the officer chest profile (`mesh/OfficerSash.js`). Officers show in `models-test.html?officer=lieutenant|captain`.
 - Campaign army race comes from the commander picked (`ARMY_RACE_OF_COMMANDER` in `CampaignFlow.js`); no army picker.
 - `experimental` AI tier (`AITierConfig.experimental`, spread of best_possible) holds opt-in AI ideas from `docs/ai-improvement-suggestions.md`; best_possible stays untouched. A/B it with the `aiArenaExperimental` scenario (`scenario.aiTierByTeamId`).
   Quick 5-game step + break timeline: `tools/battle-viewer.html`, then `runSeries()` from `tools/battle-analyse.js` (reload page first, start in a separate call). Cav guard rules: `FlankerBehavior._flankGuardOrder`.
@@ -127,6 +161,16 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
 `prtcls/protocols/*.prtcl` hold design specs, split by `!id` sections. Search
 for the section you need; `combat-ai.prtcl` is large. `architecture.prtcl`
 describes the early prototype, so check the code where they differ.
+
+## Token economy
+
+- When you read a source file in real depth (not a quick grep hit), add/update its entry in
+  `ARCHITECTURE.md` (root) — a few bullet lines: role, key exports, who calls it. Skip files
+  already covered unless they changed. This is so future sessions can skip re-reading it.
+- Each turn where you read a large file, look for one cohesive piece worth splitting into its
+  own file — not a hard rule, use judgment, only when it's low-risk and genuinely separable.
+- When you write new code or grow a file yourself, keep files small; if your own edit pushes a
+  file past a reasonable size, split it as part of the same change rather than leaving it for later.
 
 ## Keeping this file useful
 
@@ -141,4 +185,11 @@ about 100 lines.
 - Saga (experimental story campaign, "The Unburied"): `src/saga/`, own save key, reuses old campaign builders without editing them. Story bible `docs/saga-story.md`; chapter data `saga/chapters/ch1/` (fixed.js = chokepoints, pools.js = random nodes). Scripts are data (beats, choices, effects: see `SagaScript.js`). Flow `SagaFlow.js`, UI `SagaView.js`, battles `SagaBattle.js`. Map is free FTL-style travel: geography in `chapters/ch1/region.js`, 3D view `SagaMap3D.js` (draws on demand, no frame loop); the Tide front is `pos.x - gap * tideStep`. Console: `sagaFlow`. Enemy counts are scaled by `SagaConfig.enemyScale`.
 - Saga army: warband max 9, the rest is the Second Army (`fielded:false`, second fronts + one daily raid). Each Warlord battle adds throwaway slaves (`battle.slaves`, never in the roster).
 - Saga traps: a beat with `branch` never shows its own lines; `cond.not` takes a flag name string. The stake is the walking tribe (`folk`/`food`). Test scripts + economy with `tools/saga-fuzz.js` `fuzz()`. The Second Column uses `runAutoBattle` options `noStalemate`/`shouldStop` (the stalemate estimate wipes routed goblins). vs skeletons swords 1.5x, bows 0.6x, spears 0.7x.
+- A new soldier animation gets one entry in `render/AnimationCatalog.js` (how the sim triggers it, no per-unit rules);
+  the model viewer finds which units have it by measuring.
 - Battle sounds: files + license per file in `audio/SfxCatalog.js` (CC0 or CC-BY only; CC-BY needs credit, list in `sounds/CREDITS.txt`). Per-file on/off on `sfx-test.html` (setting `sfxDisabled`, `synth:<group>` = fallback).
+- Dwarf shield root (`UnitTypes.canRoot`, shielded dwarf melee types only): `Unit.rootIntent` is the player/AI toggle, `sim/RootSystem.js` derives `soldier.rootActive` fresh every tick from `formationRank === 0` + an intact shield — no separate "root ended" flag, so a shield breaking or the front-rank man dying (and `FormationReflow` promoting the next soldier) both resolve for free. Effects read `rootActive` directly: `effectiveMass` (`CombatConfig.root`), `MovementSystem`/`FacingSystem` (frozen in place), `CombatResolutionSystem`/`ProjectileSystem` (damage, attack speed). While `rootIntent` is on, `Unit` refuses move / formation / attack orders and `leaveBattle` (turning it on cancels the current one). AI toggles it via `ai/RootDirector.js`; `ai/SpecialUnitTactics.isRootedUnit` makes a rooted enemy a preferred (and, for cavalry, always-fair) target since it cannot turn to meet a flank.
+- `SoldierView.sync` returns early when a soldier's look is unchanged: any animation on a standing man must be part of that dirty check (stepped, like `render/IdleBreath.js`), or it never plays.
+- A look-only weapon on a shared combat type is `UnitTypes.weaponModel` (Orc Brute `battleAxe`, `mesh/BattleAxeBuilder.js`): `weaponType` stays 'sword' (stats, swing); officers still get a sword.
+- Thrown men are down for `knockedDownDurationTicks + getUpTicks` (`CombatConfig.charge`); the timer, not `state`, says so (routers too). Rise animation: `render/GetUpMotion.js`.
+- Gore (blood splatter on hit, blood pools under corpses) is render-only: `render/BloodEffects.js`, wired from `BattleRenderer` ('hit' events) and `DeathEffects` (death). Toggle: `showGore` (Settings → Gameplay), read via `GraphicsMode.showGore`.

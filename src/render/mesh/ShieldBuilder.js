@@ -18,8 +18,12 @@
 // shieldHp drops, so each soldier needs its own material to write to.
 import * as THREE from 'three';
 import { cachedGeometry } from './MeshCache.js';
-import { mergeColoredGeometries, paint } from './MeshMerge.js';
+import { mergeGeometries, mergeColoredGeometries, paint } from './MeshMerge.js';
 import { buildWarCrownShape } from './HeraldicShapes.js';
+// Goblin officer shields reuse the hobgoblin family-crest design/colour sets
+// (OfficerInsignia.js "various emblems" requirement) rather than inventing a
+// second emblem library.
+import { CREST_DESIGNS, CREST_COLOURS } from './HobgoblinCrest.js';
 // The Warlord's crest uses the same lightened team colour as the hood
 // and cape heraldry — one helper, one lightening constant, so the three
 // emblems cannot drift apart. One-way import: GoblinWarlordArmor does
@@ -82,32 +86,69 @@ export function createShield() {
   return new THREE.Mesh(geo, mat);
 }
 
-export function createGoblinShield() {
-  const geo = cachedGeometry('shield.goblinGeo', () => {
-    const g = new THREE.CylinderGeometry(
-      GOBLIN_SHIELD_RADIUS,
-      GOBLIN_SHIELD_RADIUS,
-      GOBLIN_SHIELD_THICKNESS,
-      GOBLIN_SHIELD_SEGMENTS
-    );
-    // CylinderGeometry's axis is +Y, which would leave the disc facing
-    // straight up. Rotating the GEOMETRY (not the mesh) around X lays it
-    // flat so the two disc faces point along ±Z — the shield's carrying
-    // direction — and SoldierView's rotation.y then aligns it with the
-    // soldier's facing.
-    //
-    // This rotation MUST be baked into the geometry, not applied to the
-    // mesh. SoldierView.sync writes shield.rotation every frame via
-    // rotation.set(0, facing, spin), which overwrites a mesh-level
-    // rotation.x on the first sync and would snap the goblin shield
-    // upright. The banner shield avoids this only because its extruded
-    // shape is already authored in the XY plane with its face normal
-    // along ±Z. Baking here gives the goblin shield the same contract.
-    g.rotateX(Math.PI / 2);
-    return g;
-  });
-  // Per-instance: SoldierView tints this toward black as shieldHp drops.
-  const mat = new THREE.MeshLambertMaterial({ color: GOBLIN_SHIELD_WOOD_COLOR });
+// CylinderGeometry's axis is +Y, which would leave the disc facing straight
+// up. Rotating the GEOMETRY (not the mesh) around X lays it flat so the two
+// disc faces point along ±Z — the shield's carrying direction — and
+// SoldierView's rotation.y then aligns it with the soldier's facing.
+//
+// This rotation MUST be baked into the geometry, not applied to the mesh.
+// SoldierView.sync writes shield.rotation every frame via rotation.set(0,
+// facing, spin), which overwrites a mesh-level rotation.x on the first sync
+// and would snap the goblin shield upright. The banner shield avoids this
+// only because its extruded shape is already authored in the XY plane with
+// its face normal along ±Z. Baking here gives the goblin shield the same
+// contract — and is also why the crest below (also extruded in XY) needs no
+// extra rotation of its own to land face-out on the disc.
+function buildGoblinShieldDiscGeometry() {
+  const g = new THREE.CylinderGeometry(
+    GOBLIN_SHIELD_RADIUS,
+    GOBLIN_SHIELD_RADIUS,
+    GOBLIN_SHIELD_THICKNESS,
+    GOBLIN_SHIELD_SEGMENTS
+  );
+  g.rotateX(Math.PI / 2);
+  return g;
+}
+
+// A goblin officer's shield (OfficerInsignia.js): the same crude disc, with
+// one of the hobgoblin family-crest designs painted on its face as a raised
+// applique, same technique as the Warlord shield's crest below. `crestSeed`
+// picks the design/colour deterministically (see goblinCrestIndices) so the
+// same officer role always shows the same emblem, but different roles vary.
+const GOBLIN_CREST_SIZE = 0.3;
+const GOBLIN_CREST_DEPTH = 0.012;
+
+function goblinCrestIndices(seed) {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+  return { designIdx: h % CREST_DESIGNS.length, colourIdx: (Math.floor(h / CREST_DESIGNS.length)) % CREST_COLOURS.length };
+}
+
+function buildGoblinOfficerShieldGeometry(designIdx, colourIdx) {
+  const disc = paint(buildGoblinShieldDiscGeometry(), GOBLIN_SHIELD_WOOD_COLOR);
+  const entries = [{ geometry: disc }];
+  for (const shape of CREST_DESIGNS[designIdx]()) {
+    const g = new THREE.ExtrudeGeometry(shape, { depth: GOBLIN_CREST_DEPTH, bevelEnabled: false, curveSegments: 3 });
+    g.scale(GOBLIN_CREST_SIZE, GOBLIN_CREST_SIZE, 1);
+    g.translate(0, 0, GOBLIN_SHIELD_THICKNESS / 2 + 0.001);
+    entries.push({ geometry: paint(g, CREST_COLOURS[colourIdx]) });
+  }
+  return mergeColoredGeometries(entries);
+}
+
+export function createGoblinShield(crestSeed) {
+  if (crestSeed == null) {
+    const geo = cachedGeometry('shield.goblinGeo', buildGoblinShieldDiscGeometry);
+    // Per-instance: SoldierView tints this toward black as shieldHp drops.
+    const mat = new THREE.MeshLambertMaterial({ color: GOBLIN_SHIELD_WOOD_COLOR });
+    return new THREE.Mesh(geo, mat);
+  }
+  const { designIdx, colourIdx } = goblinCrestIndices(String(crestSeed));
+  const geo = cachedGeometry(`shield.goblinCrestGeo.${designIdx}.${colourIdx}`, () =>
+    buildGoblinOfficerShieldGeometry(designIdx, colourIdx));
+  // White base + vertexColors, same contract as the Warlord shield: the
+  // HP tint multiplies the field and crest colours together.
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
   return new THREE.Mesh(geo, mat);
 }
 
@@ -165,6 +206,129 @@ function buildBannerShieldGeometry() {
   geo.translate(0, 0, -BANNER_DEPTH / 2);
 
   return geo;
+}
+
+// --- dwarf shield — iron-banded targe with a ground stake ------------------
+//
+// Square, flat-sided plank (no heraldic taper) with a square-post spike
+// jutting from the bottom edge, driven into the ground when the dwarf roots
+// (render/RootPlantMotion.js). Forged iron, not wood: a plain-color plate
+// read as painted wood once the colour went grey, so the "texture" is a
+// raised cross of riveted iron straps over a darker plate — the same
+// geometry-as-texture approach the hobgoblin crenellations and Warlord
+// shield crest use elsewhere in this file, rather than a UV image texture
+// (mergeGeometries/mergeColoredGeometries drop UVs on merge, so an image
+// map would not survive the merge anyway). vertexColors carries the plate
+// / strap / rivet / stake tones in one draw call, same contract as the
+// Warlord shield (white-base material, SoldierView's HP tint multiplies
+// the vertex colours together).
+//
+// Dimensions: 0.41 wide x 0.46 tall, squarer and shorter than the human
+// banner shield (0.46 x 0.62) — a dwarf's shield is built close and square,
+// not tall and tapered.
+
+const DWARF_SHIELD_HALF_W  = 0.205;
+const DWARF_SHIELD_TOP_Y   = 0.26;
+const DWARF_SHIELD_BOTTOM_Y = -0.2;
+const DWARF_SHIELD_DEPTH   = 0.04;
+const DWARF_SHIELD_BEVEL   = 0.009;
+const DWARF_SHIELD_CENTER_Y = (DWARF_SHIELD_TOP_Y + DWARF_SHIELD_BOTTOM_Y) / 2;
+
+// Cool slate-grey plate, lighter brushed-steel straps, bright polished
+// rivets, dark worn iron for the ground spike — four tones of the same
+// metal family rather than one flat colour.
+const DWARF_PLATE_IRON_COLOR = 0x5c6168;
+const DWARF_STRAP_IRON_COLOR = 0x8a8f96;
+const DWARF_RIVET_IRON_COLOR = 0x9aa0a8;
+const DWARF_STAKE_IRON_COLOR = 0x3f4247;
+
+// Raised strap cross. Sits just proud of the plate's front bevel, same
+// offset pattern as the Warlord shield's crest applique.
+const DWARF_STRAP_WIDTH  = 0.045;
+const DWARF_STRAP_DEPTH  = 0.012;
+const DWARF_STRAP_MARGIN = 0.03;   // inset from each plate edge
+const DWARF_RIVET_RADIUS = 0.022;
+const DWARF_RIVET_INSET  = 0.035;  // from plate edge / from centre
+
+// Square-post stake below the shield's bottom edge.
+const DWARF_STAKE_HALF   = 0.032;          // half-width of the square post
+const DWARF_STAKE_LENGTH = 0.16;
+const DWARF_STAKE_OVERLAP = 0.025;         // sinks into the shield body, no gap
+
+export function createDwarfShield() {
+  const geo = cachedGeometry('shield.dwarfGeo', buildDwarfShieldGeometry);
+  // Per-instance: SoldierView tints this toward black as shieldHp drops.
+  // White base so the tint multiplies the vertex colours uniformly, same
+  // contract as createWarlordShield.
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+  return new THREE.Mesh(geo, mat);
+}
+
+function buildDwarfShieldGeometry() {
+  const s = new THREE.Shape();
+  const W = DWARF_SHIELD_HALF_W, TOP = DWARF_SHIELD_TOP_Y, BOT = DWARF_SHIELD_BOTTOM_Y;
+  s.moveTo(-W, TOP);
+  s.lineTo(-W, BOT);
+  s.lineTo(W, BOT);
+  s.lineTo(W, TOP);
+  s.lineTo(-W, TOP);
+
+  const plate = new THREE.ExtrudeGeometry(s, {
+    depth: DWARF_SHIELD_DEPTH,
+    bevelEnabled: true,
+    bevelThickness: DWARF_SHIELD_BEVEL,
+    bevelSize: DWARF_SHIELD_BEVEL,
+    bevelSegments: 1,
+    curveSegments: 1
+  });
+  plate.translate(0, 0, -DWARF_SHIELD_DEPTH / 2);
+  paint(plate, DWARF_PLATE_IRON_COLOR);
+
+  const strapFrontZ = DWARF_SHIELD_DEPTH / 2 + DWARF_SHIELD_BEVEL + DWARF_STRAP_DEPTH / 2 - 0.002;
+  const CY = DWARF_SHIELD_CENTER_Y;
+
+  const strapV = new THREE.BoxGeometry(
+    DWARF_STRAP_WIDTH, (TOP - BOT) - 2 * DWARF_STRAP_MARGIN, DWARF_STRAP_DEPTH);
+  strapV.translate(0, CY, strapFrontZ);
+  paint(strapV, DWARF_STRAP_IRON_COLOR);
+
+  const strapH = new THREE.BoxGeometry(
+    2 * W - 2 * DWARF_STRAP_MARGIN, DWARF_STRAP_WIDTH, DWARF_STRAP_DEPTH);
+  strapH.translate(0, CY, strapFrontZ);
+  paint(strapH, DWARF_STRAP_IRON_COLOR);
+
+  // Rivets at the four strap ends plus one at the centre cross.
+  const rivetPositions = [
+    [0, TOP - DWARF_RIVET_INSET],
+    [0, BOT + DWARF_RIVET_INSET],
+    [-W + DWARF_RIVET_INSET, CY],
+    [W - DWARF_RIVET_INSET, CY],
+    [0, CY]
+  ];
+  const rivetParts = rivetPositions.map(([x, y]) => {
+    const r = new THREE.SphereGeometry(DWARF_RIVET_RADIUS, 6, 4);
+    r.translate(x, y, strapFrontZ + DWARF_STRAP_DEPTH / 2);
+    paint(r, DWARF_RIVET_IRON_COLOR);
+    return { geometry: r };
+  });
+
+  // Square pyramid (radialSegments: 4), rotated 45 degrees so it presents
+  // flat faces rather than an edge, apex flipped to point down and away
+  // from the shield face.
+  const stakeTopY = BOT + DWARF_STAKE_OVERLAP;
+  const stake = new THREE.ConeGeometry(DWARF_STAKE_HALF * Math.SQRT2, DWARF_STAKE_LENGTH, 4);
+  stake.rotateY(Math.PI / 4);
+  stake.rotateX(Math.PI);
+  stake.translate(0, stakeTopY - DWARF_STAKE_LENGTH / 2, 0);
+  paint(stake, DWARF_STAKE_IRON_COLOR);
+
+  return mergeColoredGeometries([
+    { geometry: plate },
+    { geometry: strapV },
+    { geometry: strapH },
+    ...rivetParts,
+    { geometry: stake }
+  ]);
 }
 
 createHobgoblinShield

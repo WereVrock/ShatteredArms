@@ -26,6 +26,13 @@ export function isHoundUnit(unit) {
   return !!unitTypeOf(unit)?.hounds && unit.companions.some(h => h.isAlive());
 }
 
+// True while this unit has a soldier currently braced by the dwarven shield
+// root (RootSystem.js): cannot walk or turn, so flanking it costs nothing
+// and the front arc is the one place NOT to hit it.
+export function isRootedUnit(unit) {
+  return unit.getAliveSoldiers().some(s => s.rootActive);
+}
+
 function isEngaged(unit) {
   return unit.getAliveSoldiers().some(s => s.isInMelee());
 }
@@ -53,6 +60,7 @@ export const SpecialUnitTactics = {
     if (mine.weaponType === 'sword' && !mine.chargob && isHoundUnit(enemy)) m *= W.swordVsHounds;
     if (isHoundUnit(unit) && isSpearmen(theirs) && !isEngaged(enemy)) m *= W.houndsVsSpear;
     if (isHoundUnit(unit) && theirs.weaponType === 'sword') m *= W.houndsVsSword;
+    if (isRootedUnit(enemy)) m *= W.vsRooted;
     return m;
   },
 
@@ -67,6 +75,7 @@ export const SpecialUnitTactics = {
   // Cavalry rules on top of FlankerBehavior's own. false = never initiate,
   // true = a fair target even while it stands free, null = no opinion.
   cavalryTarget(enemy) {
+    if (isRootedUnit(enemy)) return true;
     if (isLiveHerd(enemy)) return isEngaged(enemy) ? null : false;
     if (isShortSpearUnit(enemy)) return true;
     return null;

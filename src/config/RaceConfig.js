@@ -288,7 +288,15 @@ export const Races = {
       spear: 0.9,
       shortSpear: 0.9
     },
-    properties: []
+    properties: [],
+
+    // Dwarven shields are heavier and better braced: 50% more shield HP
+    // before breaking, and 20% better melee block odds (Soldier.js /
+    // ShieldBlockCalculator). The melee-only bonus does not apply to
+    // arrows — dwarf arrow resistance already lives in
+    // incomingDamageMultipliers.bow above.
+    shieldHpMultiplier: 1.5,
+    meleeBlockMultiplier: 1.2
   },
 
   // Orc: huge, strong and brittle in spirit. Hits very hard and soaks a lot,

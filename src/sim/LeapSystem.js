@@ -23,6 +23,7 @@ export class LeapSystem {
       if (!s.unitTypeDef.leapAttack) continue;
       if (s.leapStrikeTicks > 0) s.leapStrikeTicks--;
       if (s.leapCooldownTicks > 0) s.leapCooldownTicks--;
+      if (s.leapUntargetableTicks > 0) s.leapUntargetableTicks--;
       if (s.airborneTicksLeft > 0) continue;
       if (s.leaping) {
         s.leaping = false;
@@ -107,6 +108,7 @@ export class LeapSystem {
     s.throwPeakHeight = cfg.peakHeight;
     s.leaping = true;
     s.leapCooldownTicks = cfg.cooldownTicks;
+    s.leapUntargetableTicks = cfg.untargetableTicks;
     s.facing = Math.atan2(ux, uz);
     s.desiredFacing = s.facing;
     s.state = 'engaged';

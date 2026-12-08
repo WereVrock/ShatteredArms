@@ -1088,7 +1088,9 @@ export class UnitInfoPanel {
     const isSlaveClub = typeDef.bodyVariant === 'goblinSlave' || typeDef.clubWeapon === true;
     const weaponLabel = isSlaveClub
       ? 'Club'
-      : (WEAPON_NAMES[weaponKey] || weaponKey || '\u2014');
+      : typeDef.weaponModel === 'battleAxe'
+        ? 'Battle Axe'
+        : (WEAPON_NAMES[weaponKey] || weaponKey || '\u2014');
     const weaponTooltip = isSlaveClub
       ? (WEAPON_TOOLTIPS.club || '')
       : (WEAPON_TOOLTIPS[weaponKey] || '');

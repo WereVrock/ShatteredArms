@@ -104,6 +104,18 @@ export function isSwordsmen(unitTypeDef) {
   return unitHasClass(unitTypeDef, UnitClass.SWORDSMEN);
 }
 
+// Physical size category, orthogonal to tactical unitClasses (a troll is
+// SWORDSMEN-classed for AI purposes but also physically huge). Declared as
+// a per-type flag rather than a UnitClass because nothing about AI role
+// selection should key on it — only the defender-category damage table
+// (DefenderCategoryDamageModifiers.large) and anything else that cares
+// about raw bulk. Defensive on a missing unitTypeDef, matching the sibling
+// predicates in this module.
+export function isLarge(unitTypeDef) {
+  if (!unitTypeDef) return false;
+  return unitTypeDef.isLarge === true;
+}
+
 // Effective ranged range for a unit type. A type may declare its own
 // `rangedRange` (goblin archers field shorter-ranged volleys than human
 // archers); when the field is absent, the global CombatConfig.rangedRange

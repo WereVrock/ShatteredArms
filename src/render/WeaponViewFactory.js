@@ -14,7 +14,9 @@ import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 const RECT_SWORD_VARIANTS = new Set(['hobgoblin', 'skeleton', 'dwarf', 'orc']);
 
 export class WeaponViewFactory {
-static createForWeaponType(weaponType, bodyVariant, useClub = false, teamColor = undefined) {
+static createForWeaponType(weaponType, bodyVariant, useClub = false, teamColor = undefined, weaponModel = undefined) {
+    // A unit type's own look (UnitTypes `weaponModel`) on a shared combat type.
+    if (weaponModel === 'battleAxe') return SoldierMeshFactory.createBattleAxe();
     // The goblin family (goblin / goblinElite) shares the small-kit
     // weapon meshes. Elite is a cosmetic rank-up on the same frame, so
     // the same goblin spear / shortbow / crude sword apply.

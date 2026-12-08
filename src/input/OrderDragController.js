@@ -131,7 +131,10 @@ export class OrderDragController {
       this._lastRightDownScreenX = e.clientX;
       this._lastRightDownScreenY = e.clientY;
 
-      const rawSelection = Array.from(this.selectionController.selectedUnits);
+      // Rooted units take no walking orders (deployment drags still move them).
+      const deploying = !!(this.deploymentPhase && this.deploymentPhase.isActive());
+      const rawSelection = Array.from(this.selectionController.selectedUnits)
+        .filter(u => deploying || !u.rootIntent);
       if (rawSelection.length === 0) return;
 
       // Mirroring fix. The raw selection Set iterates in insertion order
@@ -871,7 +874,10 @@ _updateGhostPreview(selectedUnits) {
     }
   }
 
-  _issueGroupOrder(selectedUnits, x, z, facing, totalWidthUnits, directMarch = false) {
+  _issueGroupOrder(selection, x, z, facing, totalWidthUnits, directMarch = false) {
+    // Rooted units stay put and leave no gap in the line the others form.
+    const selectedUnits = selection.filter(u => !u.rootIntent);
+    if (selectedUnits.length === 0) return false;
     this._runIfDoubleClick(selectedUnits);
     const explicitFacing = facing !== undefined && facing !== null;
     // byPlayer: the unit itself decides if its discipline forces a direct march.
@@ -909,7 +915,9 @@ _updateGhostPreview(selectedUnits) {
     return true;
   }
 
-  _flashFormationCommit(selected, x, z, facing, totalWidthUnits) {
+  _flashFormationCommit(selection, x, z, facing, totalWidthUnits) {
+    const selected = selection.filter(u => !u.rootIntent);
+    if (selected.length === 0) return;
     const resolvedFacing = (facing !== undefined && facing !== null)
       ? facing
       : this._averageFacing(selected);

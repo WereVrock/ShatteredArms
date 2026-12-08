@@ -40,7 +40,7 @@ function throwSoldier(beast, v, tick) {
   v.airborneTicksLeft = ch.knockbackDurationTicks;
   v.airborneTotalTicks = ch.knockbackDurationTicks;
   v.throwPeakHeight = Math.min(ch.maxThrowHeight, speed * ch.throwHeightPerVelocity);
-  v.knockedDownTicksLeft = ch.knockedDownDurationTicks;
+  v.knockedDownTicksLeft = ch.knockedDownDurationTicks + ch.getUpTicks;
   v.staggerTicksLeft = 0;
   v.stateBeforeStagger = null;
   v.targetId = null;

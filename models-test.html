@@ -21,9 +21,14 @@
 <body>
 <div id="bar">
   <b>MODEL TEST</b>
-  <span>rows: riderlessBeast:hound / :chargob / :beast for beasts &middot; ?n=4 &amp; spacing=1 &amp; tiers=1,0 &amp; rows=blob,skeleton,goblin,goblinElite,hobgoblin,blob:horse,skeleton:horse &amp; helm=nasalHelm &amp; weapon=sword</span>
+  <span>rows: riderlessBeast:hound / :chargob / :beast for beasts &middot; ?n=4 &amp; spacing=1 &amp; tiers=1,0 &amp; rows=blob,skeleton,goblin,goblinElite,hobgoblin,blob:horse,skeleton:horse &amp; helm=nasalHelm &amp; weapon=sword &amp; model=battleAxe</span>
   <button id="front">front</button><button id="side">side</button><button id="top">top</button>
   <button id="head">head close-up</button>
+  <label>LOD: <select id="lod">
+    <option value="1,0">both</option>
+    <option value="1">1 (mid)</option>
+    <option value="0">0 (close-up)</option>
+  </select></label>
 </div>
 <div id="labels"></div>
 <script type="importmap">
@@ -34,6 +39,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js';
 import { SoldierMeshFactory } from './src/render/SoldierMeshFactory.js';
 import { SoldierModelComposer } from './src/render/SoldierModelComposer.js';
+import { rootPlantPose, applyRootShieldPose } from './src/render/RootPlantMotion.js';
 
 const q = new URLSearchParams(location.search);
 const tiers = (q.get('tiers') || '1,0').split(',').map(Number);
@@ -106,14 +112,14 @@ for (const r of rows) {
     const s = subjects[idx++];
     tiers.forEach((tier, ti) => {
       const def = {
-        weaponType: weapon, hasShield: shield, shieldSide: 'left',
+        weaponType: weapon, weaponModel: q.get('model') || undefined, hasShield: shield, shieldSide: 'left',
         helmetType: s.helm, unitClasses: [], mounted: !!s.mounted, mountType: s.mountType
       };
       SoldierMeshFactory.setTier(tier);
       SoldierMeshFactory.setSeed(s.seed);
       let model;
       try {
-        model = SoldierModelComposer.compose(def, i % 2 ? 'red' : 'blue', s.variant);
+        model = SoldierModelComposer.compose(def, i % 2 ? 'red' : 'blue', s.variant, null, q.get('officer'));
       } catch (e) {
         console.error('compose failed', s.variant, tier, e);
         return;
@@ -170,13 +176,43 @@ const view = {
     return `${s.variant} tier ${s.tier}`;
   },
   weapons(on = false) { spots.forEach((p) => { if (p.model.weapon) p.model.weapon.visible = on; }); },
-  shot() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png').length; }
+  shot() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png').length; },
+  // Dwarf shield root pose (render/RootPlantMotion.js). t: 0 carried .. 1
+  // planted. duration: play 0 -> t over N seconds instead of snapping.
+  plantShield(i = 0, t = 1, duration = 0) {
+    const shield = spots[i]?.model.shield;
+    if (!shield) return `spot ${i} has no shield`;
+    const base = shield.userData.carried ||= {
+      pos: shield.position.clone(), rot: shield.rotation.clone(), scale: shield.scale.clone()
+    };
+    const pose = (u) => {
+      shield.position.copy(base.pos); shield.rotation.copy(base.rot); shield.scale.copy(base.scale);
+      if (u > 0) applyRootShieldPose(shield, rootPlantPose(u), 0);
+    };
+    if (!duration) { pose(t); return `planted t=${t}`; }
+    const start = performance.now();
+    const step = () => {
+      const k = Math.min(1, (performance.now() - start) / (duration * 1000));
+      pose(k * t);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    step();
+    return `animating spot ${i}`;
+  }
 };
 window.view = view;
 document.getElementById('front').onclick = () => view.front();
 document.getElementById('side').onclick = () => view.side();
 document.getElementById('top').onclick = () => view.top();
 document.getElementById('head').onclick = () => view.head(0);
+const lodSelect = document.getElementById('lod');
+lodSelect.value = tiers.join(',');
+if (lodSelect.value === '') lodSelect.value = '1,0';
+lodSelect.onchange = () => {
+  const next = new URLSearchParams(location.search);
+  next.set('tiers', lodSelect.value);
+  location.search = next.toString();
+};
 
 const v3 = new THREE.Vector3();
 function frame() {

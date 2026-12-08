@@ -21,6 +21,14 @@ export const AIConfig = {
     houndsVsSword: 1.3,
     objectiveCrew: 0.65,
     objectiveHerd: 1.25,
+    // A rooted (dwarven shield-root) enemy cannot turn or walk: an easy
+    // target for anything that can get to its side or rear, so it draws
+    // melee and cavalry in preferentially. The front arc is still a bad
+    // idea (x3 mass, -30% damage taken) — this multiplier is deliberately
+    // about attractiveness, not about which arc the attacker approaches
+    // from; FlankerBehavior.cavalryTarget below is what actually lets
+    // cavalry treat it as fair game while unengaged.
+    vsRooted: 0.55,
     cavalryVsCrew: 0.7,
     // A crew weapon holds still while anything is within this share of range.
     crewHoldRangeShare: 0.95,
@@ -32,6 +40,23 @@ export const AIConfig = {
     goadAtOnce: 2,
     goadKeepShare: 0.5,
     goadLaneWidth: 6
+  },
+  // Dwarven shield root (RootDirector.js): when to brace a rootable unit's
+  // front rank instead of staying mobile. Any one condition is enough.
+  root: {
+    // Enemy cavalry within this range and roughly ahead of us (charge
+    // incoming) -> root to hold the line.
+    cavalryAlertRadius: 16,
+    cavalryFrontCos: 0.5,
+    // A mass-attack enemy (areaStrike, e.g. trolls) within this range of
+    // us -> root; the extra mass resists the fling/knockback.
+    massAttackAlertRadius: 10,
+    // Enemy unit within this range counts as "whoever we're fighting" for
+    // the stronger-enemy check below.
+    engagedRadius: 6,
+    // Root when the nearest engaged enemy's UnitPower exceeds ours by this
+    // ratio -> buy time / hold the line against a fight we are losing.
+    strongerEnemyRatio: 1.3
   },
   decisionIntervalTicks: 15,
   assessmentIntervalTicks: 15,

@@ -12,6 +12,8 @@
 // private-browsing mode, on quota-exceeded writes, or when disabled by
 // policy. In any of those cases the store degrades to in-memory-only —
 // settings still apply for the session, they just don't persist.
+import { VERSION } from '../../config/Version.js';
+
 const STORAGE_KEY = 'battle.settings.v1';
 
 // Named graphics-quality presets. Each maps a subset of setting keys to
@@ -38,9 +40,11 @@ const STORAGE_KEY = 'battle.settings.v1';
 //              the vanilla experience: everything visible, with the
 //              cheap perf guards already in place (no supersampling, no
 //              high-res shadow map).
+//   high     — medium plus the high-res shadow map and Close-up models
+//              near the camera (LOD still on).
 //   max      — every quality knob at its ceiling, supersampled render
 //              scale, full shadow range, full LOD distance, MSAA on,
-//              and LOD disabled so every soldier is Detailed at every
+//              and LOD disabled so every soldier is Close-up at every
 //              distance. For high-end hardware.
 //
 // instancedRendering is deliberately absent from every preset — including
@@ -97,6 +101,7 @@ const PRESETS = Object.freeze({
     grass: true,
     fieldEdge: true,
     fog: true,
+    waterEffects: true,
     lodEnabled: true,
     modelDetail: 1,          // Detailed at closest range
     minModelDetail: 4,       // Abstracted at distance
@@ -110,6 +115,25 @@ const PRESETS = Object.freeze({
     // null → "Custom") and left the perf shortcut silently enabled.
     cullDistantObstacles: false
   },
+  high: {
+    shadowQuality: 'high',
+    weatherQuality: 'full',
+    textureAnisotropy: 'max',
+    renderScale: 'auto',
+    groundTexture: true,
+    grass: true,
+    fieldEdge: true,
+    fog: true,
+    waterEffects: true,
+    lodEnabled: true,
+    modelDetail: 0,          // Close-up at closest range
+    minModelDetail: 4,       // Abstracted at distance
+    disableAnimations: false,
+    antialias: true,
+    soldierShadowRange: 'all',
+    lodDistanceScale: '1',
+    cullDistantObstacles: false
+  },
   max: {
     shadowQuality: 'high',
     weatherQuality: 'full',
@@ -119,8 +143,9 @@ const PRESETS = Object.freeze({
     grass: true,
     fieldEdge: true,
     fog: true,
+    waterEffects: true,
     lodEnabled: false,       // LOD off — every soldier stays at modelDetail
-    modelDetail: 1,          // Detailed
+    modelDetail: 0,          // Close-up
     minModelDetail: 4,       // unused when LOD is off; still a valid value
     disableAnimations: false,
     antialias: true,
@@ -382,14 +407,28 @@ const DEFAULTS = Object.freeze({
   // and the two low preset tiers turn it off as part of their perf
   // budget.
   antialias: true,
-  // Master switch for in-development features. The settings UI no longer
-  // surfaces it — the Test Features page was removed — and the champion
-  // system is gated by the compile-time CHAMPIONS_ENABLED flag in
-  // ChampionConfig.js instead. Kept as a key so a future test-gated
-  // feature has somewhere to hang; unused today.
+  // Master switch for experimental content: Saga (MainMenu), the elf /
+  // dwarf / orc / troll army races (UnitFamilies.ARMY_RACES — read by
+  // whatever army-race picker calls UnitFamilies.visibleArmyRaces) and the
+  // experimental AI tier (AITierConfig.experimental — see
+  // AITierConfig.visibleTierIds). The champion system is a separate,
+  // compile-time CHAMPIONS_ENABLED flag in ChampionConfig.js, not this.
   //
-  // Orthogonal to the graphics presets — no preset lists this key.
-  enableTestFeatures: false,
+  // Default follows VERSION.beta: on for a beta build (so beta testers see
+  // everything without digging through Settings), off for a real release
+  // (a fresh install then only sees the finished game). A player's own
+  // toggle is saved and always wins over this default on later loads.
+  //
+  // Toggled from Settings › Gameplay ("Experimental features"). Orthogonal
+  // to the graphics presets — no preset lists this key.
+  enableTestFeatures: VERSION.beta,
+  // Set once GraphicsBenchmarkScreen has run (picked a preset) or the
+  // player skipped it. Read at boot by main.js to decide whether to show
+  // that screen before the main menu; a manual "Re-run" button in Graphics
+  // settings calls it directly without touching this flag (it is already
+  // true by then). Orthogonal to the graphics presets — no preset lists
+  // this key, so applying one never resets it.
+  hasRunGraphicsBenchmark: false,
   // UI font size multiplier, stored as a string like the other select
   // settings. Applied by UiFontScale.js. Not part of any graphics preset.
   uiFontScale: '1',
@@ -415,7 +454,12 @@ const DEFAULTS = Object.freeze({
   sfxEnabled: true,
   sfxVolume: 0.6,
   // Sound files (SfxCatalog ids) or 'synth:<group>' fallbacks switched off on sfx-test.html.
-  sfxDisabled: []
+  sfxDisabled: [],
+  // Gore: blood splatter on a landed hit and blood pool decals under
+  // corpses (render/BloodEffects.js, read via GraphicsMode.showGore).
+  // Default on; a content toggle, not a quality one, so no preset lists
+  // this key.
+  showGore: true
 });
 
 export class SettingsStore {

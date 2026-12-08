@@ -104,9 +104,10 @@ const mirror = (p, s) => [p[0] * s, p[1], p[2]];
 // ---------------------------------------------------------------------------
 
 // Shoulder ball and a rounded deltoid cap: all that is left of the arm.
-function shoulderShapes(s, look) {
+// wScale narrows a female's shoulders without touching leg/arm thickness (limb).
+function shoulderShapes(s, look, wScale = 1) {
   const [x, y, z] = look.shoulder;
-  const r = look.limb;
+  const r = look.limb * wScale;
   return [
     ball([s * (x - 0.012), y, z], [0.06 * r, 0.052 * r, 0.056 * r], 0.055),
     ball([s * (x + 0.008 * r), y - 0.032 * r, z - 0.004], [0.044 * r, 0.046 * r, 0.046 * r], 0.045)
@@ -145,14 +146,18 @@ function spineFrames(look) {
 }
 
 // build: 0 hump right, 1 hump left, 2 one big central hump, 3 gaunt (no hump,
-// bony).
-function grownTrunk(build) {
+// bony). female: narrower ribcage/shoulders, wider pelvis, pinched waist -
+// bone structure only, same hunch and hump options as males.
+function grownTrunk(build, female) {
   const gaunt = build === 3;
-  const cage = gaunt ? [0.118, 0.1, 0.12] : [0.128, 0.108, 0.128];
+  const cageBase = gaunt ? [0.118, 0.1, 0.12] : [0.128, 0.108, 0.128];
+  const cage = female ? cageBase.map((r) => r * 0.88) : cageBase;
+  const pelvis = female ? [0.112, 0.07, 0.093] : [0.098, 0.07, 0.083];
+  const waistR = female ? [0.054, 0.046] : [0.062, 0.052];
   const shapes = [
-    ball([0, 0.56, -0.09], [0.098, 0.07, 0.083], 0.04),                  // pelvis
-    cone([0, 0.56, -0.095], [0, 0.69, -0.09], 0.062, 0.052, 0.035),      // wasted waist
-    cone([0, 0.69, -0.09], [0, 0.82, -0.035], 0.058, 0.1, 0.04),
+    ball([0, 0.56, -0.09], pelvis, 0.04),                                // pelvis
+    cone([0, 0.56, -0.095], [0, 0.69, -0.09], waistR[0], waistR[1], 0.035), // wasted waist
+    cone([0, 0.69, -0.09], [0, 0.82, -0.035], 0.058, female ? 0.088 : 0.1, 0.04),
     ball([0, 0.83, 0.045], cage, 0.045),                                 // ribcage
     cone([0, 0.87, 0.11], [0, 0.835, 0.3], 0.068, 0.045, 0.04),          // neck
     cone([0.045, 0.82, 0.13], [0.03, 0.795, 0.31], 0.017, 0.012, 0.014), // throat cords
@@ -167,27 +172,42 @@ function grownTrunk(build) {
   } else {
     shapes.push(ball([0, 0.89, -0.03], [0.075, 0.06, 0.08], 0.035));
   }
+  const wScale = female ? 0.86 : 1;
   for (const s of [-1, 1]) {
-    shapes.push(ball([s * 0.075, 0.585, -0.07], [0.036, 0.036, 0.045], 0.018));     // hip bone
+    shapes.push(ball([s * 0.075, 0.585, -0.07],
+      female ? [0.04, 0.038, 0.049] : [0.036, 0.036, 0.045], 0.018));             // hip bone
     shapes.push(ball([s * 0.083, 0.885, -0.055],
       gaunt ? [0.05, 0.068, 0.032] : [0.045, 0.062, 0.028], 0.016));               // shoulder blade
     shapes.push(cone([s * 0.025, 0.8, 0.17], [s * 0.15, 0.845, 0.1], 0.018, 0.016, 0.012)); // collar bone
     shapes.push(...ribs(s, [0, 0.83, 0.045], cage, gaunt ? 0.014 : 0.011));
-    shapes.push(...shoulderShapes(s, GROWN));
+    shapes.push(...shoulderShapes(s, GROWN, wScale));
   }
   for (const [y, z] of GROWN.spine) {
     shapes.push(ball([0, y, z], gaunt ? [0.02, 0.024, 0.028] : [0.017, 0.022, 0.024], 0.012)); // backbone
   }
+  if (female) {
+    // Sagging breasts: hanging low off the ribcage rather than sitting on
+    // it, which is what reads as "sagging" instead of a perky human bust.
+    // A longer, drooping lower cone off each ball sells the hang further.
+    for (const s of [-1, 1]) {
+      shapes.push(ball([s * 0.067, 0.735, 0.125], [0.052, 0.062, 0.048], 0.032));
+      shapes.push(cone([s * 0.067, 0.735, 0.14], [s * 0.078, 0.665, 0.1], 0.045, 0.018, 0.025));
+    }
+  }
   return shapes;
 }
 
-// build: 0 small hump right, 1 left, 2 none.
-function juvenileTrunk(build) {
+// build: 0 small hump right, 1 left, 2 none. female: same narrower-chest,
+// wider-pelvis bone difference as the adults, scaled down for the frame.
+function juvenileTrunk(build, female) {
+  const cageBase = [0.11, 0.095, 0.117];
+  const cage = female ? cageBase.map((r) => r * 0.9) : cageBase;
+  const pelvis = female ? [0.097, 0.063, 0.082] : [0.086, 0.063, 0.075];
   const shapes = [
-    ball([0, 0.56, -0.09], [0.086, 0.063, 0.075], 0.035),
-    cone([0, 0.555, -0.097], [0, 0.685, -0.1], 0.051, 0.044, 0.03),
-    cone([0, 0.685, -0.1], [0, 0.82, -0.04], 0.049, 0.088, 0.035),
-    ball([0, 0.82, 0.035], [0.11, 0.095, 0.117], 0.038),                  // ribcage
+    ball([0, 0.56, -0.09], pelvis, 0.035),
+    cone([0, 0.555, -0.097], [0, 0.685, -0.1], female ? 0.045 : 0.051, 0.044, 0.03),
+    cone([0, 0.685, -0.1], [0, 0.82, -0.04], 0.049, female ? 0.078 : 0.088, 0.035),
+    ball([0, 0.82, 0.035], cage, 0.038),                                 // ribcage
     cone([0, 0.855, 0.1], [0, 0.805, 0.305], 0.055, 0.037, 0.035),       // neck
     cone([0, 0.55, -0.135], [0, 0.505, -0.19], 0.022, 0.008, 0.018)      // tail nub, nearly gone
   ];
@@ -195,12 +215,14 @@ function juvenileTrunk(build) {
     const s = build === 0 ? 1 : -1;
     shapes.push(ball(mirror([0.03, 0.89, -0.03], s), [0.07, 0.06, 0.075], 0.035));
   }
+  const wScale = female ? 0.88 : 1;
   for (const s of [-1, 1]) {
-    shapes.push(ball([s * 0.068, 0.588, -0.075], [0.03, 0.033, 0.04], 0.015));
+    shapes.push(ball([s * 0.068, 0.588, -0.075],
+      female ? [0.034, 0.036, 0.044] : [0.03, 0.033, 0.04], 0.015));
     shapes.push(ball([s * 0.077, 0.88, -0.05], [0.036, 0.058, 0.029], 0.014));
     shapes.push(cone([s * 0.03, 0.81, 0.15], [s * 0.15, 0.835, 0.09], 0.02, 0.018, 0.014));
-    shapes.push(...ribs(s, [0, 0.82, 0.035], [0.11, 0.095, 0.117], 0.01));
-    shapes.push(...shoulderShapes(s, JUVENILE));
+    shapes.push(...ribs(s, [0, 0.82, 0.035], cage, 0.01));
+    shapes.push(...shoulderShapes(s, JUVENILE, wScale));
   }
   // Half blades: the youngling's saw-back wearing down into knobs.
   for (const { p, n } of spineFrames(JUVENILE)) {
@@ -238,10 +260,10 @@ function youngTrunk(build) {
   return shapes;
 }
 
-function trunkShapes(look, build) {
+function trunkShapes(look, build, female) {
   if (look === YOUNG) return youngTrunk(build);
-  if (look === JUVENILE) return juvenileTrunk(build);
-  return grownTrunk(build);
+  if (look === JUVENILE) return juvenileTrunk(build, female);
+  return grownTrunk(build, female);
 }
 
 // ---------------------------------------------------------------------------
@@ -279,19 +301,20 @@ function grownEar(s, kind) {
 
 function grownHead(v) {
   const [nose, nostrils] = GROWN_NOSES[v.nose]();
+  const f = v.female ? 0.9 : 1;
   const shapes = [
-    ball([0, 0.012, -0.012], [0.082, 0.082, 0.095], 0.03),               // cranium
-    ball([0, -0.022, 0.05], [0.062, 0.052, 0.062], 0.025),               // muzzle
+    ball([0, 0.012, -0.012], [0.082 * f, 0.082 * f, 0.095], 0.03),       // cranium
+    ball([0, -0.022, 0.05], [0.062 * f, 0.052, 0.062], 0.025),           // muzzle
     ...nose,
-    cone([0, -0.092, 0.1], [0, -0.1, 0.045], 0.026, 0.03, 0.02)          // chin
+    cone([0, -0.092, 0.1], [0, -0.1, 0.045], 0.026 * f, 0.03, 0.02)      // chin, lighter for females
   ];
   if (v.brow) shapes.push(ball([0, 0.045, 0.085], [0.03, 0.02, 0.02], 0.015));
   for (const s of [-1, 1]) {
     shapes.push(v.brow                                                    // brow
-      ? cone([s * 0.004, 0.034, 0.1], [s * 0.075, 0.04, 0.06], 0.027, 0.022, 0.016)
-      : cone([s * 0.004, 0.038, 0.095], [s * 0.07, 0.042, 0.062], 0.021, 0.019, 0.014));
+      ? cone([s * 0.004, 0.034, 0.1], [s * 0.075, 0.04, 0.06], 0.027 * f, 0.022, 0.016)
+      : cone([s * 0.004, 0.038, 0.095], [s * 0.07, 0.042, 0.062], 0.021 * f, 0.019, 0.014));
     shapes.push(ball([s * 0.058, -0.018, 0.058], [0.026, 0.02, 0.03], 0.016));                  // cheekbone
-    shapes.push(cone([s * 0.06, -0.025, -0.005], [s * 0.028, -0.094, 0.095], 0.026, 0.02, 0.016)); // jaw
+    shapes.push(cone([s * 0.06, -0.025, -0.005], [s * 0.028, -0.094, 0.095], 0.026 * f, 0.02, 0.016)); // jaw
     shapes.push(...grownEar(s, v.ears));
     shapes.push(cut(ball([s * 0.036, 0.008, 0.102], [0.023, 0.017, 0.026], 0.012)));            // socket
     shapes.push(cut(ball([s * 0.108, 0.008, -0.01], [0.022, 0.016, 0.022], 0.01)));             // ear bowl
@@ -304,10 +327,11 @@ function grownHead(v) {
 // Juvenile: smaller skull, the nose only starting to grow. Nose 0 straight,
 // 1 snub. Ears 0 swept back, 1 still buds.
 function juvenileHead(v) {
+  const f = v.female ? 0.92 : 1;
   const shapes = [
-    ball([0, 0.01, -0.015], [0.071, 0.068, 0.085], 0.028),               // cranium
-    ball([0, -0.022, 0.04], [0.055, 0.046, 0.058], 0.024),               // muzzle
-    cone([0, -0.083, 0.085], [0, -0.09, 0.035], 0.022, 0.026, 0.018)     // chin
+    ball([0, 0.01, -0.015], [0.071 * f, 0.068 * f, 0.085], 0.028),       // cranium
+    ball([0, -0.022, 0.04], [0.055 * f, 0.046, 0.058], 0.024),           // muzzle
+    cone([0, -0.083, 0.085], [0, -0.09, 0.035], 0.022 * f, 0.026, 0.018) // chin
   ];
   let nostrilY = -0.052, nostrilZ = 0.138;
   if (v.nose === 1) {
@@ -402,18 +426,19 @@ function hollows(base, spots) {
   };
 }
 
-function skinGeometry(look, build, tier) {
-  return cachedGeometry(`race.troll.${look.id}.skin.${build}.${tier}`, () =>
-    sculpt(trunkShapes(look, build), BODY_CELL[tier], skinPaint(look), { facet: tier === 0 }));
+function skinGeometry(look, build, female, tier) {
+  return cachedGeometry(`race.troll.${look.id}.skin.${build}.${female ? 1 : 0}.${tier}`, () =>
+    sculpt(trunkShapes(look, build, female), BODY_CELL[tier], skinPaint(look), { facet: tier === 0 }));
 }
 
 function headGeometry(look, v, tier) {
-  return cachedGeometry(`race.troll.${look.id}.head.${v.nose}${v.ears}${v.brow}.${tier}`, () => {
-    const g = sculpt(headShapes(look, v), HEAD_CELL[tier],
-      hollows(skinPaint(look, look.head), FACE[look.id].marks), { facet: tier === 0 });
-    g.translate(...look.head);
-    return g;
-  });
+  return cachedGeometry(
+    `race.troll.${look.id}.head.${v.nose}${v.ears}${v.brow}${v.female ? 1 : 0}.${tier}`, () => {
+      const g = sculpt(headShapes(look, v), HEAD_CELL[tier],
+        hollows(skinPaint(look, look.head), FACE[look.id].marks), { facet: tier === 0 });
+      g.translate(...look.head);
+      return g;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -622,9 +647,9 @@ function rags(entries, z, tilt, widths, top) {
 }
 
 // Must stay the body's first mesh (the instancer's body origin).
-function teamGeometry(look, build) {
-  return cachedGeometry(`race.troll.${look.id}.team.${build}`, () => {
-    const sdf = field(trunkShapes(look, build));
+function teamGeometry(look, build, female) {
+  return cachedGeometry(`race.troll.${look.id}.team.${build}.${female ? 1 : 0}`, () => {
+    const sdf = field(trunkShapes(look, build, female));
     const entries = [];
     const X = [1, 0, 0];
     const Z = [0, 0, 1];
@@ -768,6 +793,13 @@ function rollIndividual(look, roll) {
   v.spine = look.spines[roll(look.spines.length)];
   v.tusk = roll(3);
   v.horns = look !== YOUNG && roll(5) === 0;
+  v.female = look !== YOUNG && roll(2) === 0;
+  // Posture: a small individual lean (forward/back hunch) and sway
+  // (sideways lean), on top of the fixed hunch baked into the geometry.
+  // Applied as a rigid rotation of the torso about the hip (see
+  // createTrollBody), not a reshape, so it is cheap and uniform across ages.
+  v.lean = (roll(7) - 3) * 0.028;   // ~-0.084..0.084 rad
+  v.sway = (roll(7) - 3) * 0.022;   // ~-0.066..0.066 rad
   return v;
 }
 
@@ -780,11 +812,31 @@ export function createTrollBody(color, roll, tier = 1, age = 'grown') {
 
   const low = tier === 3;
   const body = new THREE.Group();
+
+  // Team mesh stays a direct, unpivoted child of `body` at identity
+  // position: the instancer's flicker audit (SoldierInstancer.js) assumes
+  // the first mesh it ever sees on a body is at local (0,0,0).
   const teamMat = new THREE.MeshLambertMaterial({ color });
-  body.add(new THREE.Mesh(teamGeometry(look, v.build), teamMat));
+  body.add(new THREE.Mesh(teamGeometry(look, v.build, v.female), teamMat));
+
+  // Skin, head and all spikes/hair/eyes/teeth sit in one subgroup, pivoted
+  // at the hip (see rollIndividual's v.lean/v.sway), so each individual's
+  // posture is one rigid rotation, not a reshape. Every torso part is
+  // authored in absolute body-space, so each mesh is shifted by -PIVOT and
+  // the group itself sits at +PIVOT: identity when lean/sway are 0, a bend
+  // about the hip otherwise. Legs are NOT in this group - they keep their
+  // own walk-cycle pivots and stay planted regardless of upper-body lean.
+  const PIVOT = [0, HIP_Y, HIP_Z];
+  const torso = new THREE.Group();
+  torso.position.set(...PIVOT);
+  torso.rotation.x = v.lean;
+  torso.rotation.z = v.sway;
+  body.add(torso);
+  const unpivot = (mesh) => { mesh.position.set(-PIVOT[0], -PIVOT[1], -PIVOT[2]); return mesh; };
+
   const skinMat = new THREE.MeshLambertMaterial({ color: v.skin, vertexColors: true });
-  body.add(new THREE.Mesh(skinGeometry(look, v.build, tier), skinMat));
-  body.add(new THREE.Mesh(headGeometry(look, v, tier), skinMat));
+  torso.add(unpivot(new THREE.Mesh(skinGeometry(look, v.build, v.female, tier), skinMat)));
+  torso.add(unpivot(new THREE.Mesh(headGeometry(look, v, tier), skinMat)));
   addBentLegs(body, skinMat, look, tier);
 
   const flat = (key, hex) => cachedMaterial(`race.troll.${key}`, () =>
@@ -793,7 +845,7 @@ export function createTrollBody(color, roll, tier = 1, age = 'grown') {
     if (!geometry) return;
     const mesh = new THREE.Mesh(geometry, material);
     mesh.userData.noShadow = true;
-    body.add(mesh);
+    torso.add(unpivot(mesh));
   };
   // Spikes, plates and hair change the outline: kept down to the low tier.
   detail(hornGeometry(look, v.spine, v.horns), flat('horn', 0x5e5646));

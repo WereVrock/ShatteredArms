@@ -59,6 +59,20 @@ const KNEE_SWING_RAD = 0.80;
 const RUN_LEG_SWING_RAD = 0.85;
 const RUN_KNEE_SWING_RAD = 1.10;
 
+// Deterministic per-soldier size jitter (+-5%), applied to the outer group so
+// it scales mount and rider together. Local mulberry32 + a distinct salt so
+// it never lands on the same draws as a body's own look rolls off the same
+// soldier seed (see e.g. RaceBodies.js rollFrom). undefined seed => no jitter,
+// so unseeded previews (icons, thumbnails) stay at the authored size.
+function sizeJitter(seed) {
+  if (seed === undefined || seed === null) return 1;
+  let h = (Math.imul((seed | 0) ^ 0x5ca1ab1e, 2654435761)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), h | 1);
+  h ^= h + Math.imul(h ^ (h >>> 7), h | 61);
+  const t = ((h ^ (h >>> 14)) >>> 0) / 4294967296;
+  return 0.95 + t * 0.1;
+}
+
 const SWORD_ARM_ANCHORS = {
   blob:          { shoulderX: 0.15, shoulderY: 0.85, shoulderZ: 0,    handX: 0.22, handY: 0.65, handZ: 0    },
   skeleton:      { shoulderX: 0.15, shoulderY: 0.85, shoulderZ: 0,    handX: 0.22, handY: 0.65, handZ: 0    },
@@ -91,6 +105,9 @@ const QUIVER_ANCHORS = {
   hobgoblin:     { x: -0.11, y: 0.50, z: -0.17, tiltZ: -0.45 },
   goblinWarlord: { x: -0.09, y: 0.44, z: -0.14, tiltZ: -0.45 }
 };
+
+// A crossbow is held in both hands: inward and a little lower than a bow.
+const CROSSBOW_GRIP_SHIFT = new THREE.Vector3(-0.07, -0.04, 0);
 
 const GOBLIN_WEAPON_SCALE = 0.7;
 // Crew-served megabow: the carrier's bow is drawn this much bigger.
@@ -466,7 +483,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     } else if (isSkeleton) {
       body = SoldierMeshFactory.createSkeletonBody(color, color);
     } else if (isGoblinElite) {
-      body = SoldierMeshFactory.createGoblinEliteBody(color);
+      body = SoldierMeshFactory.createGoblinEliteBody(color, !!officerRank);
     } else if (isGoblin) {
       body = SoldierMeshFactory.createGoblinBody(color);
     } else if (isGoblinSlave) {
@@ -524,7 +541,11 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       // team-coloured heraldry read it (today, the Warlord shield's
       // crest); every other shield ignores it. `color` is the same
       // team hex already in scope from getTeamColor() above.
-      shield = ShieldViewFactory.createForBodyVariant(bodyVariant, color);
+      // A goblin/goblinElite OFFICER's shield also gets a painted emblem:
+      // the seed is the unit role, not the soldier, so every captain or
+      // lieutenant of a given unit type shows the same emblem.
+      const officerCrestSeed = officerRank ? `${unitTypeDef.id}:${officerRank}` : undefined;
+      shield = ShieldViewFactory.createForBodyVariant(bodyVariant, color, officerCrestSeed);
       rider.add(shield);
     }
 
@@ -538,7 +559,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     // the weapon). crewRole is null for every non-crew caller.
     const crewShooter = crewRole === 'shooter';
     if (!isRiderless && !crewShooter) {
-      const useBeastScythe = unitTypeDef.mountType === 'beast';
+      const useBeastScythe = unitTypeDef.scytheWeapon === true;
       // A megabowman CARRIER gets the dedicated triple-prod arbalest,
       // not the standard bow. Distinguished by `rangedWeaponType ===
       // 'crossbow'` — the only ranged type currently set to that, and
@@ -547,11 +568,15 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       // discriminator.
       const useMegabow = crewRole === 'carrier'
         && unitTypeDef.rangedWeaponType === 'crossbow';
+      // A one-man crossbow (no crew): held level, nearer the body's centre.
+      const useCrossbow = unitTypeDef.rangedWeaponType === 'crossbow' && !unitTypeDef.crew;
       weapon = useBeastScythe
         ? SoldierMeshFactory.createSwordScythe()
         : useMegabow
           ? SoldierMeshFactory.createMegabow()
-          : WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, unitTypeDef.clubWeapon === true, color);
+          : useCrossbow
+            ? SoldierMeshFactory.createCrossbow()
+            : WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, unitTypeDef.clubWeapon === true, color, unitTypeDef.weaponModel);
       weapon.rotation.order = 'YXZ';
 
       if (!useBeastScythe && (unitTypeDef.weaponType === 'sword' || unitTypeDef.weaponType === 'giantClub')) {
@@ -579,6 +604,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
             ? CREW_CARRIER_BOW_ANCHOR
             : reachOut(BOW_ARM_ANCHORS[bodyVariant] || BOW_ARM_ANCHORS.blob));
         weapon.position.set(anchor.handX, anchor.handY, anchor.handZ);
+        if (useCrossbow) weapon.position.add(CROSSBOW_GRIP_SHIFT);
         weaponArm = new THREE.Group();
         weaponArm.position.set(anchor.shoulderX, anchor.shoulderY, anchor.shoulderZ);
         weapon.position.sub(weaponArm.position);
@@ -611,8 +637,12 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     }
 
     if (officerRank && !isRiderless && !isSkeleton && !isGoblinWarlord) {
-      body.add(createOfficerInsignia(officerRank, bodyVariant));
+      body.add(createOfficerInsignia(officerRank, bodyVariant, unitTypeDef.hasShield));
     }
+
+    // +-5% size variation per soldier, mount and rider together, so no two
+    // soldiers of the same type are pixel-identical.
+    group.scale.setScalar(sizeJitter(SoldierMeshFactory.getSeed()));
 
     group.traverse((obj) => {
       if (!obj.isMesh) return;

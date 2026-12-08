@@ -9,6 +9,7 @@ import { layoutBowString } from './mesh/BowBuilder.js';
 import { officerDefOf } from './mesh/OfficerInsignia.js';
 import { layoutMegabowDraw, layoutMegabowDeploy } from './mesh/MegabowBuilder.js';
 import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL, KNEEL_REAR_HIP_RAD } from './KneelPose.js';
+import { isDown, getUpProgress, bipedGetUpPose, mountFallProgress, resetMountLegs } from './GetUpMotion.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { isCavalry } from '../config/UnitClasses.js';
 import { GraphicsMode } from './GraphicsMode.js';
@@ -20,6 +21,9 @@ import {
   applyChargobDeathLegs,
   chargobDeathSeed
 } from './ChargobDeathMotion.js';
+import { ChargobAttackMotion, CHARGOB_ATTACK_DURATION } from './ChargobAttackMotion.js';
+import { idleBreathLevel, applyIdleBreath } from './IdleBreath.js';
+import { stepRootPlant, rootPlantPose, applyRootShieldPose } from './RootPlantMotion.js';
 import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
 import { LodTier } from './LodConfig.js';
 import { getTintedMaterial, quantizeTint } from './TintedMaterialCache.js';
@@ -30,8 +34,6 @@ import {
 const COMMAND_GESTURE_DURATION = 0.9;
 
 const ATTACK_ANIM_DURATION = 0.18;
-// Chargob beast attack: rears the head up, then slams it down and lunges.
-const CHARGOB_ATTACK_DURATION = 0.55;
 const BLOCK_FLASH_DURATION = 0.22;
 const DEATH_FALL_DURATION = 0.55;
 
@@ -263,8 +265,11 @@ export class SoldierView {
     this.flag.visible = false;
 
     this.group = new THREE.Group();
-    // Officers stand out: a captain a head taller, a lieutenant a little less.
-    if (soldier.officer) this.group.scale.setScalar(soldier.officer.rank === 'captain' ? 1.15 : 1.08);
+    // Officers no longer get an arbitrary scale bump — rank reads from gear
+    // (OfficerInsignia: gold fan crest + cloak for captain, silver ridge +
+    // sash for lieutenant), not from height. See the "biggest soldier
+    // becomes officer" note on campaign promotion for the intended source
+    // of any future size difference.
 
     this._currentModel = null;
     this._buildModel(this._tier);
@@ -272,13 +277,15 @@ export class SoldierView {
     scene.add(this.group);
 
     this.attackAnimTimeLeft = 0;
+    // Chargob gore runs on its own clock: a rider strikes at the same time.
+    this._goreTimeLeft = 0;
     this.blockFlashTimeLeft = 0;
     this.deathProgress = 0;
 
     // An officer fights with a sword whatever the unit carries (see OfficerInsignia).
     const def = soldier.officer ? officerDefOf(soldier.unitTypeDef) : soldier.unitTypeDef;
     this._clubWeapon = def.clubWeapon === true;
-    const beastMounted = def.mountType === 'beast';
+    const beastMounted = def.scytheWeapon === true;
     // A riderless mount has no weapon mesh (see SoldierModelComposer's
     // riderless branch). Every weapon-animation branch must be disabled
     // on a null weapon, or _applyWeaponPitch / _applyAttackAnim crash
@@ -441,6 +448,7 @@ export class SoldierView {
     this._horseLegs = (this.horseBase && this.horseBase.userData.horseLegs) || null;
     this._tailPivot = (this.horseBase && this.horseBase.userData.tailPivot) || null;
     this._isChargob = this.soldier.unitTypeDef.mountType === 'chargob';
+    this._chargobAttack = this._isChargob ? new ChargobAttackMotion() : null;
     // Mounts pitch (gallop) about their own side axis, not the world's.
     if (this.horseBase) this.horseBase.rotation.order = 'YXZ';
     this._fallShape = this.horseBase ? this._pickFallShape() : null;
@@ -519,11 +527,12 @@ export class SoldierView {
   }
 
 triggerAttackAnim() {
-    if (this._isChargob && !GraphicsMode.disableAnimations) {
-      this.attackAnimTimeLeft = CHARGOB_ATTACK_DURATION;
-      return;
-    }
     if (GraphicsMode.disableAnimations) return;
+    if (this._isChargob) {
+      this._goreTimeLeft = CHARGOB_ATTACK_DURATION;
+      this._chargobAttack.start();
+      if (!this.weapon) return;
+    }
     if (this._isShortSpear) {
       this.attackAnimTimeLeft = SHORT_SPEAR_THRUST_DURATION;
       return;
@@ -560,8 +569,14 @@ triggerAttackAnim() {
     this._swing = pickSwing(this._swing, running,
       (this.soldier.id | 0) * 31 + this._swingCount,
       this._clubWeapon);
-    this._swingDuration = SWORD_SWING_DURATION;
-    this.attackAnimTimeLeft = SWORD_SWING_DURATION;
+    // A slow attacker (attackSpeedMultiplier < 1 — giant trolls at 0.2) gets
+    // one long, heavy swing stretched to match, instead of the same snappy
+    // 0.34s cut everyone else uses after its long wind-up between blows.
+    // Never compressed below the base duration — faster-than-base attackers
+    // keep today's feel unchanged.
+    const speedMult = this.soldier.unitTypeDef.attackSpeedMultiplier ?? 1;
+    this._swingDuration = SWORD_SWING_DURATION * Math.max(1, 1 / speedMult);
+    this.attackAnimTimeLeft = this._swingDuration;
   }
 
   // The swing pose this frame will show (the clock itself advances in
@@ -628,8 +643,19 @@ triggerAttackAnim() {
     // transition back to rest. (Same reasoning for _walkAmplitude; either
     // one staying positive keeps the full sync running until both reach
     // zero.)
+    const rootPlanted = s.rootActive === true && s.hasShield && s.state !== 'dead';
+    const rootT = this._rootT || 0;
+
+    this._breathTime = (this._breathTime || 0) + deltaSeconds;
+    const breath = GraphicsMode.disableAnimations ? 0 : idleBreathLevel(
+      s, this._breathTime, s.id, this._tier, this.attackAnimTimeLeft > 0);
+
+    // _rise is null on a standing man; one more sync after he is up resets him.
+    const down = isDown(s);
     const animating =
-      (deltaSeconds > 0 && this.attackAnimTimeLeft > 0) ||
+      down || this._rise != null ||
+      rootT !== (rootPlanted ? 1 : 0) ||
+      (deltaSeconds > 0 && (this.attackAnimTimeLeft > 0 || this._goreTimeLeft > 0)) ||
       (deltaSeconds > 0 && this.blockFlashTimeLeft > 0) ||
       (deltaSeconds > 0 && s.state === 'dead' && this.deathProgress < 1) ||
       this._walkAmplitude > 0 ||
@@ -651,7 +677,8 @@ triggerAttackAnim() {
         hpBand === c.hpBand &&
         shieldBand === c.shieldBand &&
         drawBand === c.drawBand &&
-        raiseBand === c.raiseBand) {
+        raiseBand === c.raiseBand &&
+        breath === c.breath) {
       return;
     }
 
@@ -661,7 +688,7 @@ triggerAttackAnim() {
       this._syncCache = {
         x: NaN, z: NaN, facing: NaN,
         state: null, isRouting: false,
-        hpBand: -1, shieldBand: -1, drawBand: -1, raiseBand: -1
+        hpBand: -1, shieldBand: -1, drawBand: -1, raiseBand: -1, breath: 0
       };
     }
     const cache = this._syncCache;
@@ -674,6 +701,7 @@ triggerAttackAnim() {
     cache.shieldBand = shieldBand;
     cache.drawBand = drawBand;
     cache.raiseBand = raiseBand;
+    cache.breath = breath;
 
     if (s.state === 'dead' && this.deathProgress < 1) {
       const duration = this._fallShape && !this._riderOnly()
@@ -703,7 +731,18 @@ triggerAttackAnim() {
     const sink = airborneY > 0 ? 0
       : groundSinkAt(ActiveTerrain.get(), s.pos.x, s.pos.z) *
         (s.state === 'dead' ? 0.4 : this.soldier.unitTypeDef.mountType ? 1.25 : 1);
-    this.group.position.set(s.pos.x, groundY + airborneY - sink, s.pos.z);
+    this._rootT = s.state === 'dead' ? 0
+      : stepRootPlant(rootT, rootPlanted, deltaSeconds, GraphicsMode.disableAnimations);
+    const rootPose = this._rootT > 0 && this.shield ? rootPlantPose(this._rootT) : null;
+    this.group.position.set(s.pos.x,
+      groundY + airborneY - sink - (rootPose ? rootPose.crouch : 0), s.pos.z);
+
+    const wasDown = this._rise != null;
+    this._rise = !down ? null : GraphicsMode.disableAnimations ? 0
+      : getUpProgress(s, this._rise || 0, deltaSeconds);
+    if (wasDown && !down && this.horseBase) resetMountLegs(this._horseLegs);
+    const getUp = down && !this.horseBase ? bipedGetUpPose(this._rise) : null;
+    this._getUpStage = getUp ? getUp.legStage : -1;
 
     // Death / knockdown rotation. Mounted units (horses, hounds, beasts) are
     // quadrupeds: they never end up standing on nose or tail, they fall onto a
@@ -715,12 +754,14 @@ triggerAttackAnim() {
       let rotX = -Math.PI / 2 * this.deathProgress;
       if (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0) {
         const t = 1 - s.airborneTicksLeft / s.airborneTotalTicks;
-        // A thrown man tumbles; a leaper stays on his feet.
-        if (!s.leaping) rotX += Math.PI * 2 * t;
+        // A thrown man tumbles end over end for the whole flight. A
+        // leaper somersaults instead — one full forward flip timed to
+        // land exactly upright at t=1, same formula, same arc.
+        rotX += Math.PI * 2 * t;
       }
       this.group.rotation.x = rotX;
-      this.group.rotation.z =
-        (s.state === 'knockedDown' && s.airborneTicksLeft <= 0) ? Math.PI / 2 : 0;
+      this.group.rotation.z = getUp ? getUp.roll : 0;
+      if (getUp && getUp.drop > 0) this.group.position.y -= getUp.drop * this._kneelDrop();
     }
 
     // Facing of the parts under the group (mounted: the group already has it).
@@ -738,7 +779,9 @@ triggerAttackAnim() {
     // leaning into the direction of travel, not into world +Z. Smoothed
     // toward the target so a mid-march gait toggle eases instead of pops.
     this._updateRunLean(s, deltaSeconds);
-    this.body.rotation.x = this._runLean + swingLean;
+    this.body.rotation.x = this._runLean + swingLean + (rootPose ? rootPose.lean : 0)
+      + (getUp ? getUp.lean : 0);
+    applyIdleBreath(this.body, breath);
     // Riderless mounts have a null weapon (see SoldierModelComposer's
     // riderless branch). Skip the yaw reset for them.
     if (this.weapon) {
@@ -789,6 +832,7 @@ triggerAttackAnim() {
       this._applyShieldTint(tint);
 
       this._applyBlockFlash(deltaSeconds);
+      if (rootPose) applyRootShieldPose(this.shield, rootPose, shieldFacing, lateral);
     }
 
     const hpRatioExact = Math.max(0, s.hp / s.maxHp);
@@ -804,7 +848,12 @@ triggerAttackAnim() {
     this._updateWalkSpeed(s, deltaSeconds);
     this._applyWalkCycle(s, deltaSeconds);
     this._applyHorseWalkCycle(s, deltaSeconds);
+    if (this._isChargob) this._applyChargobAttack(deltaSeconds);
     if (this.horseBase && s.state === 'dead') this._applyMountDeath(s);
+    else if (this.horseBase && down) {
+      applySideFallLegs(this._horseLegs, mountFallProgress(this._rise),
+        this._houndDeathSide(), this._deathSeed());
+    }
     this._applyTail(s);
   }
 
@@ -856,8 +905,8 @@ triggerAttackAnim() {
       pose = this._isChargob
         ? chargobDeathPose(this.deathProgress, side, this._deathSeed())
         : sideFallPose(this.deathProgress, side, this._fallShape);
-    } else if (s.state === 'knockedDown' && s.airborneTicksLeft <= 0) {
-      pose = sideFallPose(1, side, this._fallShape);
+    } else if (isDown(s)) {
+      pose = sideFallPose(mountFallProgress(this._rise), side, this._fallShape);
     }
     if (!pose) {
       group.rotation.set(pitch, s.facing, 0);
@@ -982,7 +1031,7 @@ _maybeUpdateLod(cameraPos) {
   _updateRunLean(s, deltaSeconds) {
     let target = 0;
     if (s.gaitRunning && s.state !== 'dead'
-        && s.state !== 'knockedDown'
+        && !isDown(s)
         && s.airborneTicksLeft <= 0) {
       target = RUN_FORWARD_LEAN_RAD;
     }
@@ -1067,7 +1116,7 @@ _maybeUpdateLod(cameraPos) {
     const dt = deltaSeconds > 1e-4 ? deltaSeconds : 1e-4;
 
     const grounded = s.state !== 'dead'
-      && s.state !== 'knockedDown'
+      && !isDown(s)
       && s.airborneTicksLeft <= 0;
 
     const targetAmp = (grounded && this._walkSpeed > WALK_MIN_SPEED)
@@ -1166,7 +1215,7 @@ _maybeUpdateLod(cameraPos) {
     const dt = deltaSeconds > 1e-4 ? deltaSeconds : 1e-4;
 
     const grounded = s.state !== 'dead'
-      && s.state !== 'knockedDown'
+      && !isDown(s)
       && s.airborneTicksLeft <= 0;
 
     const targetAmp = (grounded && this._walkSpeed > WALK_MIN_SPEED)
@@ -1240,45 +1289,30 @@ _maybeUpdateLod(cameraPos) {
     }
   }
 
-// Chargob attack: the whole beast model rears its head up (pitch negative =
-  // nose up), then slams it down (pitch positive = nose down) while lunging
-  // forward, then returns. Works on horseBase; nothing else writes its
-  // rotation.x / position.z.
+// Chargob gore (ChargobAttackMotion). Runs after the walk cycle.
   _applyChargobAttack(deltaSeconds) {
     const base = this.horseBase;
     if (!base) {
-      this.attackAnimTimeLeft = 0;
+      this._goreTimeLeft = 0;
       return;
     }
-    if (GraphicsMode.disableAnimations || this.soldier.state === 'dead' || this.attackAnimTimeLeft <= 0) {
-      this.attackAnimTimeLeft = 0;
-      base.rotation.x = 0;
-      base.position.z = 0;
+    if (GraphicsMode.disableAnimations || this.soldier.state === 'dead' || this._goreTimeLeft <= 0) {
+      this._goreTimeLeft = 0;
+      this._chargobAttack.reset(base, this._horseLegs);
+      this.rider.position.z = 0;
       return;
     }
-    this.attackAnimTimeLeft = Math.max(0, this.attackAnimTimeLeft - deltaSeconds);
-    const p = 1 - this.attackAnimTimeLeft / CHARGOB_ATTACK_DURATION;
-
-    let pitch;
-    let lunge;
-    if (p < 0.30) {
-      const u = p / 0.30;
-      const e = u * (2 - u);
-      pitch = -0.20 * e;
-      lunge = -0.10 * e;
-    } else if (p < 0.55) {
-      const u = (p - 0.30) / 0.25;
-      const e = u * u;
-      pitch = -0.20 + 0.62 * e;
-      lunge = -0.10 + 0.45 * e;
-    } else {
-      const u = (p - 0.55) / 0.45;
-      const e = u * (2 - u);
-      pitch = 0.42 * (1 - e);
-      lunge = 0.35 * (1 - e);
-    }
-    base.rotation.x = pitch;
-    base.position.z = lunge;
+    this._goreTimeLeft = Math.max(0, this._goreTimeLeft - deltaSeconds);
+    const p = 1 - this._goreTimeLeft / CHARGOB_ATTACK_DURATION;
+    this._chargobAttack.apply(base, this._horseLegs, p);
+    // A rider's seat rides the pitching back.
+    const seat = base.userData.riderMountHeight ?? 0;
+    const pitch = base.rotation.x;
+    const hips = 0.3 * this.rider.scale.y;   // LegBuilder.LEG_HIP_Y
+    const sat = seat + hips;
+    this.rider.position.y = base.position.y + sat * Math.cos(pitch) - hips;
+    this.rider.position.z = base.position.z + sat * Math.sin(pitch);
+    this.body.rotation.x += pitch * 0.6;
   }
 
 _computeAirborneY(s) {
@@ -1289,10 +1323,7 @@ _computeAirborneY(s) {
   }
 
 _applyAttackAnim(deltaSeconds) {
-    if (this._isChargob) {
-      this._applyChargobAttack(deltaSeconds);
-      return;
-    }
+    // Chargobs have no weapon; their attack runs after the walk cycle.
     if (this._isBow || !this.weapon) return;
 
     if (GraphicsMode.disableAnimations) {
@@ -1354,7 +1385,7 @@ _applyAttackAnim(deltaSeconds) {
     // reaches SpearWall, but the explicit `hound` term keeps the contract
     // clean for any future hound-mounted polearm unit.
     const mountType = this.soldier.unitTypeDef.mountType;
-    if (mountType === 'beast' || mountType === 'hound') return false;
+    if (this.soldier.unitTypeDef.scytheWeapon || mountType === 'hound') return false;
     return SpearWall.isSpearRaised(this.soldier);
   }
 
@@ -1648,10 +1679,14 @@ _applyWeaponPitch(s) {
     layoutMegabowDraw(this.weapon, this._bowDrawProgress * drawVisible);
 
     // --- kneel drop: lowers the whole rider so the rear knee touches the ground ---
+    this.rider.position.y = -this._kneelDrop() * deploy;
+  }
+
+  // How far a kneeling body sinks so the rear knee touches the ground.
+  _kneelDrop() {
     const hip = this._legLeftPivot ? this._legLeftPivot.position.y : 0.21;
     const thigh = this._legLeftKnee ? -this._legLeftKnee.position.y : 0.105;
-    const drop = Math.max(0, hip - thigh * Math.cos(KNEEL_REAR_HIP_RAD));
-    this.rider.position.y = -drop * deploy;
+    return Math.max(0, hip - thigh * Math.cos(KNEEL_REAR_HIP_RAD));
   }
 
   _applyBlockFlash(deltaSeconds) {
@@ -1675,9 +1710,11 @@ _applyWeaponPitch(s) {
   // walk poses: poseCount + 1 + stage (see SoldierModelComposer).
   _kneelPoseIndex() {
     const d = this._megabowDeploy;
-    if (!(d > MEGABOW_CROUCH_FROM)) return -1;
+    const rising = this._getUpStage >= 0;
+    if (!rising && !(d > MEGABOW_CROUCH_FROM)) return -1;
     if (!this._staticLegsPoseGeometries || !(this._staticLegsPoseCount > 0)) return -1;
-    const stage = d >= MEGABOW_KNEEL_FROM ? KNEEL_STAGE_KNEEL : KNEEL_STAGE_CROUCH;
+    const stage = rising ? this._getUpStage
+      : d >= MEGABOW_KNEEL_FROM ? KNEEL_STAGE_KNEEL : KNEEL_STAGE_CROUCH;
     return this._staticLegsPoseCount + 1 + stage;
   }
 

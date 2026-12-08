@@ -119,6 +119,13 @@ const ICON_ABANDON = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidde
   <line x1="12" y1="3" x2="12" y2="21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2 3"/>
 </svg>`;
 
+// Dwarven shield root: a shield with a stake driven through it into the
+// ground.
+const ICON_ROOT = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  <path d="M12 3 L18 5.5 V11 C18 16 15 19 12 20.5 C9 19 6 16 6 11 V5.5 Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+  <line x1="12" y1="9" x2="12" y2="22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+</svg>`;
+
 // Units whose run switch is a button of their own: crew units (crew run
 // button) and chargob units until their beasts are abandoned (abandon button).
 function hasOwnRunSwitch(u) {
@@ -251,6 +258,7 @@ export class CommandBarView {
     this.onStop = null;
     this.onSetRun = null;
     this.onSetCrewDontWait = null;
+    this.onSetRootActive = null;
     this.onLeaveBattle = null;
 
     // Group FAW state — true when every selected ranged unit has
@@ -276,6 +284,11 @@ export class CommandBarView {
     this._lastCrewShown = false;
     this._lastCrewToggleDisabled = null;
     this._lastCrewToggleActive = null;
+
+    this._rootToggleActive = false;
+    this._lastRootShown = false;
+    this._lastRootToggleDisabled = null;
+    this._lastRootToggleActive = null;
 
     this._leaveArmedUntil = 0;
     this._leaveArmedKey = '';
@@ -335,6 +348,20 @@ export class CommandBarView {
     });
     this._crewBtn.style.display = 'none';
     this._crewBtn.disabled = true;
+
+    // Shield root (dwarves). Shown while a unit that can root is selected;
+    // toggles Unit.rootIntent (see RootSystem.js).
+    this._rootBtn = this._buildButton(
+      'Root: Off — the front rank braces in place, x3 mass and -30% damage taken, but cannot move, turn or swing quickly. Ends if the shield breaks.',
+      ICON_ROOT,
+      () => {
+        if (this._rootBtn.disabled) return;
+        this._setRootActive(!this._rootToggleActive);
+      }
+    );
+    this._rootBtn.style.display = 'none';
+    this._rootBtn.disabled = true;
+    this.root.appendChild(this._rootBtn);
 
     // Leave battle, any unit, two clicks (arm, then confirm).
     this._leaveBtn = this._buildButton('Leave battle', ICON_LEAVE, () => {
@@ -513,6 +540,7 @@ export class CommandBarView {
     }
 
     this._updateCrewButton(units);
+    this._updateRootButton(units);
     this._updateLeaveButton(units);
     this._updateHoundButton(units);
     this._updateChargeButton(units);
@@ -628,6 +656,47 @@ export class CommandBarView {
         ? 'Leave carrier: On — the shooters run ahead, the carriers follow on foot'
         : 'Leave carrier: Off — the whole unit moves at the carriers\' pace';
       this._lastCrewToggleActive = toggleActive;
+    }
+  }
+
+  // Shown while a selected unit can root (UnitTypes canRoot, dwarves with a
+  // shield). Active/on whenever every rootable selected unit currently has
+  // rootIntent set, mirroring the crew toggle's aggregate-state rule.
+  _updateRootButton(units) {
+    let canRootCount = 0;
+    let allActive = true;
+    for (const u of units) {
+      if (!u.canRoot || !u.canRoot()) continue;
+      canRootCount++;
+      if (!u.rootIntent) allActive = false;
+    }
+
+    const shown = canRootCount > 0;
+    const toggleActive = shown && allActive;
+    this._rootToggleActive = toggleActive;
+
+    if (shown !== this._lastRootShown) {
+      this._rootBtn.style.display = shown ? '' : 'none';
+      this._rootBtn.disabled = !shown;
+      this._lastRootShown = shown;
+      this._lastRootToggleDisabled = !shown;
+    }
+    if (toggleActive !== this._lastRootToggleActive) {
+      this._rootBtn.classList.toggle('run-on', toggleActive);
+      this._rootBtn.title = toggleActive
+        ? 'Root: On — the front rank is braced. Right-click or click again to stand down.'
+        : 'Root: Off — the front rank braces in place, x3 mass and -30% damage taken, but cannot move, turn or swing quickly. Ends if the shield breaks.';
+      this._lastRootToggleActive = toggleActive;
+    }
+  }
+
+  _setRootActive(newState) {
+    if (this.onSetRootActive) {
+      this.onSetRootActive(newState);
+      return;
+    }
+    for (const u of this._selected) {
+      if (u.canRoot && u.canRoot()) u.setRootActive(newState);
     }
   }
 

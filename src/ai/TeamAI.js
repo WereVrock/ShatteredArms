@@ -62,6 +62,7 @@ import { RunDirector } from './RunDirector.js';
 import { CrossingAdvance } from './CrossingAdvance.js';
 import { HoundDirector } from './HoundDirector.js';
 import { ChargobDirector } from './ChargobDirector.js';
+import { RootDirector } from './RootDirector.js';
 import { AIProfiler } from './AIProfiler.js';
 
 export class TeamAI {
@@ -415,6 +416,7 @@ tick() {
         const foes = this.allUnits.filter(u => u.teamId !== this.teamId);
         HoundDirector.update(this.teamUnits, foes);
         ChargobDirector.update(this.teamUnits, foes);
+        RootDirector.update(this.teamUnits, foes);
         AIProfiler.mark('unitLoop');
         AIProfiler.add('DECIDE total', _tD);
       }

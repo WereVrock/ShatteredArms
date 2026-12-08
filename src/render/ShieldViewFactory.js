@@ -15,16 +15,20 @@ export class ShieldViewFactory {
   // only by shields whose face carries team-coloured heraldry — today,
   // the Warlord shield's crest. Optional: the icon path omits it and
   // the Warlord shield's builder falls back to a neutral crest colour.
-static createForBodyVariant(bodyVariant, teamColorHex) {
+  // officerCrestSeed (goblin / goblinElite only): a stable per-officer-role
+  // string (see SoldierModelComposer) that gives a shielded goblin
+  // commander's shield a painted emblem instead of the plain disc.
+static createForBodyVariant(bodyVariant, teamColorHex, officerCrestSeed) {
     // The goblin family (goblin / goblinElite) shares the small round
     // crude shield — elite is the same body frame at a higher rank.
     if (bodyVariant === 'goblin' || bodyVariant === 'goblinElite') {
-      return SoldierMeshFactory.createGoblinShield();
+      return SoldierMeshFactory.createGoblinShield(officerCrestSeed);
     }
     if (bodyVariant === 'hobgoblin') return SoldierMeshFactory.createHobgoblinShield();
     if (bodyVariant === 'goblinWarlord') {
       return SoldierMeshFactory.createWarlordShield(teamColorHex);
     }
+    if (bodyVariant === 'dwarf') return SoldierMeshFactory.createDwarfShield();
     return SoldierMeshFactory.createShield();
   }
 }

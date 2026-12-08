@@ -46,12 +46,14 @@ import {
   createShield,
   createGoblinShield,
   createHobgoblinShield,
-  createWarlordShield
+  createWarlordShield,
+  createDwarfShield
 } from './mesh/ShieldBuilder.js';
 import { createSpear, createGoblinSpear } from './mesh/SpearBuilder.js';
 import { createShortSpear } from './mesh/ShortSpearBuilder.js';
 import { createBow, createGoblinShortbow } from './mesh/BowBuilder.js';
 import { createMegabow } from './mesh/MegabowBuilder.js';
+import { createCrossbow } from './mesh/CrossbowBuilder.js';
 import { createMegabowHarness } from './mesh/MegabowHarnessBuilder.js';
 import { createLance } from './mesh/LanceBuilder.js';
 import { createSword, createCrudeSword } from './mesh/SwordBuilder.js';
@@ -59,6 +61,7 @@ import { createSwordT0, createRectSwordT0 } from './mesh/SwordBuilderT0.js';
 import { createSkeletonBodyT0 } from './mesh/SkeletonBodyT0.js';
 import { rollSkeletonLook } from './mesh/SkeletonLook.js';
 import { createClub, createGiantClub } from './mesh/ClubBuilder.js';
+import { createBattleAxe } from './mesh/BattleAxeBuilder.js';
 import { createHorseBase } from './mesh/HorseBuilder.js';
 import { createSkeletonHorseBase } from './mesh/SkeletonHorseBuilder.js';
 import { createBeastMount, createCloseupBeastMount } from './mesh/BeastMountBuilder.js';
@@ -186,6 +189,7 @@ export const SoldierMeshFactory = {
   getTier() { return _currentTier; },
   // Soldier id (or any integer) the next human / goblin body is rolled from.
   setSeed(seed) { _currentSeed = (seed === undefined) ? null : seed; },
+  getSeed() { return _currentSeed; },
 
   createBlobBody: (color, helmetType) => _pickBlob(color, helmetType, seedArg()),
   // Elf / dwarf / orc: the human body reshaped for the race (see RaceBodies.js).
@@ -194,7 +198,7 @@ export const SoldierMeshFactory = {
   createGoblinBody: (color) => _pickGoblin(color, seedArg()),
   // The elite has one builder for every tier; far tiers just skip the small
   // gear (see GoblinEliteBodyBuilder).
-  createGoblinEliteBody: (color) => createGoblinEliteBody(color, seedArg(), _currentTier),
+  createGoblinEliteBody: (color, officer) => createGoblinEliteBody(color, seedArg(), _currentTier, officer),
   // Goblin slave: unique silhouette (collar, loincloth-only) with no
   // simplified variants. Falls through to detailed at every tier.
   // The seed picks skin, head, hump and scars; tier 0 has the faceted head.
@@ -224,6 +228,8 @@ export const SoldierMeshFactory = {
   // Hobgoblin and Warlord shields have only the detailed-tier builder.
   createHobgoblinShield: pick(createHobgoblinShield, createHobgoblinShield, createHobgoblinShield, createHobgoblinShield),
   createWarlordShield: pick(createWarlordShield, createWarlordShield, createWarlordShield, createWarlordShield),
+  // Only the detailed-tier builder exists; same shield at every LOD.
+  createDwarfShield: pick(createDwarfShield, createDwarfShield, createDwarfShield, createDwarfShield),
   createSpear: pick(createSpear, createMediumSpear, createSimpleSpear, createUltraSimpleSpear),
   // Short spear. Single-tier for now (same pattern as createClub).
   createShortSpear: pick(createShortSpear, createShortSpear, createShortSpear, createShortSpear),
@@ -232,6 +238,8 @@ export const SoldierMeshFactory = {
   createGoblinSpear: pick(createGoblinSpear, createMediumGoblinSpear, createSimpleGoblinSpear, createUltraSimpleGoblinSpear),
   createBow: pick(createBow, createMediumBow, createSimpleBow, createUltraSimpleBow),
   createGoblinShortbow: pick(createGoblinShortbow, createMediumGoblinShortbow, createSimpleGoblinShortbow, createUltraSimpleGoblinShortbow),
+  // Handheld crossbow (dwarf Thunderer). Already low-poly: one builder.
+  createCrossbow: pick(createCrossbow, createCrossbow, createCrossbow, createCrossbow),
   // Crew-served megabow (triple-prod arbalest). Only the detailed builder.
   createMegabow: pick(createMegabow, createMegabow, createMegabow, createMegabow),
   // Carrier's vest / rods / head hinge for the megabow. Single tier.
@@ -245,6 +253,7 @@ export const SoldierMeshFactory = {
   // Club: single-tier weapon, one merged mesh, already minimal.
   createClub: pick(createClub, createClub, createClub, createClub),
   createGiantClub: pick(createGiantClub, createGiantClub, createGiantClub, createGiantClub),
+  createBattleAxe: pick(createBattleAxe, createBattleAxe, createBattleAxe, createBattleAxe),
   createCrudeSword: pick(createCrudeSword, createMediumCrudeSword, createSimpleCrudeSword, createUltraSimpleCrudeSword),
   // The seed picks the individual's coat, markings and mane (see HorseBuilder).
   createHorseBase: (() => {

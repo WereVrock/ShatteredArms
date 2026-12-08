@@ -1,7 +1,7 @@
 import { CombatConfig, WeaponMatchup, SkeletonDamageModifiers, DefenderCategoryDamageModifiers } from '../config/CombatConfig.js';
 import { OfficerStats } from '../config/OfficerConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
-import { isCavalry } from '../config/UnitClasses.js';
+import { isCavalry, isLarge } from '../config/UnitClasses.js';
 import { raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { holdsOn } from './LastStand.js';
 import { Property } from '../config/Properties.js';
@@ -118,9 +118,13 @@ export class CombatResolutionSystem {
         }
       }
 
-      if (attacker.state === 'knockedDown') {
+      // The timer runs whatever the state says: a man who breaks while down
+      // still has to get up before he runs.
+      if (attacker.state === 'knockedDown' || attacker.knockedDownTicksLeft > 0) {
         attacker.knockedDownTicksLeft--;
-        if (attacker.knockedDownTicksLeft <= 0) attacker.state = 'idle';
+        if (attacker.knockedDownTicksLeft <= 0 && attacker.state === 'knockedDown') {
+          attacker.state = 'idle';
+        }
         continue;
       }
 
@@ -148,8 +152,18 @@ export class CombatResolutionSystem {
       }
 
       const defender = defenderId ? byId.get(defenderId) : null;
-      // Out of reach while he is in the air.
-      if (defender && defender.leaping && defender.isAlive()) continue;
+      // Out of reach while he is in the air. The leap-landing grace beat
+      // (CombatConfig.leap.untargetableTicks) blocks a NEW ordinary attack
+      // the same way, but a charge (fast-moving attacker, same speed test
+      // _resolveAttack uses for isCharging below) still lands — only a
+      // charge, an arrow already in flight, or an area strike may hit him
+      // during that beat; see TargetingSystem for the "no new acquisition"
+      // half of this rule.
+      if (defender && defender.isAlive()) {
+        if (defender.leaping) continue;
+        if (defender.leapUntargetableTicks > 0 &&
+            attacker.currentSpeed < toSimSpeed(CombatConfig.charge.speedThreshold)) continue;
+      }
       if (!defender || !defender.isAlive()) {
         if (isPassingAttack) {
           // Contact ended — target died or was removed. Clear the
@@ -361,7 +375,9 @@ const baseSpeedMult = frontalVsSpearman
     const shortSpearMult = shortSpearIntoWall
       ? CombatConfig.shortSpear.frontalWallAttackSpeedMult
       : 1;
-    const speedMult = baseSpeedMult * championSpeedMult * fatigueSpeedMult * shortSpearMult;
+    // Rooted (dwarven shield root): swings half as often while planted.
+    const rootSpeedMult = attacker.rootActive ? CombatConfig.root.attackSpeedMult : 1;
+    const speedMult = baseSpeedMult * championSpeedMult * fatigueSpeedMult * shortSpearMult * rootSpeedMult;
     attacker.attackCooldownTicks = Math.max(
       1,
       Math.round(CombatConfig.baseMeleeCooldownTicks / speedMult)
@@ -480,7 +496,7 @@ const baseSpeedMult = frontalVsSpearman
       - CombatConfig.fatigue.drainPerBlockAttempt * defender.fatigueDrainMultiplier);
 
     let blockChance = ShieldBlockCalculator.computeBlockChance(
-      defender, attacker.pos, attacker.unitTypeDef.weaponType
+      defender, attacker.pos, attacker.unitTypeDef.weaponType, true
     );
     if (isCharging) {
       blockChance *= (1 - chargeCfg.blockChancePenaltyWhileCharging);
@@ -537,6 +553,9 @@ const baseSpeedMult = frontalVsSpearman
       damage *= raceIncomingMult;
     }
 
+    // Rooted (dwarven shield root): -30% damage taken while planted.
+    if (defender.rootActive) damage *= CombatConfig.root.damageTakenMult;
+
     // Skeleton-vs-weapon-type damage modifier. The per-type flag
     // noSwordSpecialistBonuses skips this branch entirely — a club
     // does not shatter bone the way a sword blade does. See the
@@ -567,9 +586,11 @@ const baseSpeedMult = frontalVsSpearman
       damage *= CombatConfig.shortSpear.slowCavalryDamageMult;
     }
 
-    const defenderCategory = isCavalry(defender.unitTypeDef) ? 'cavalry' : null;
-    if (defenderCategory) {
-      const catMods = DefenderCategoryDamageModifiers[defenderCategory];
+    const defenderCategories = [];
+    if (isCavalry(defender.unitTypeDef)) defenderCategories.push('cavalry');
+    if (isLarge(defender.unitTypeDef)) defenderCategories.push('large');
+    for (const category of defenderCategories) {
+      const catMods = DefenderCategoryDamageModifiers[category];
       if (catMods) {
         const mod = catMods[attacker.unitTypeDef.weaponType];
         if (mod !== undefined) damage *= mod;
@@ -617,7 +638,7 @@ const baseSpeedMult = frontalVsSpearman
       this._applyThrow(attacker, defender);
 
       defender.state = 'knockedDown';
-      defender.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks;
+      defender.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks + chargeCfg.getUpTicks;
       this.events.push({ type: 'knockdown', attackerId: attacker.id, defenderId: defender.id });
     }
 
@@ -833,12 +854,12 @@ const baseSpeedMult = frontalVsSpearman
 
     for (const victim of victims) {
       const ratio = mass / victim.effectiveMass;
-      const blocked = rand() < ShieldBlockCalculator.computeBlockChance(victim, attacker.pos, weaponType);
+      const blocked = rand() < ShieldBlockCalculator.computeBlockChance(victim, attacker.pos, weaponType, true);
 
       if (ratio >= chargeCfg.minMassRatioForKnockback) {
         this._applyFling(attacker, victim, blocked ? ratio * 0.5 : ratio);
         victim.state = 'knockedDown';
-        victim.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks;
+        victim.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks + chargeCfg.getUpTicks;
         this.events.push({ type: 'knockdown', attackerId: attacker.id, defenderId: victim.id });
       } else {
         this._applyNudge(attacker, victim,
@@ -860,6 +881,7 @@ const baseSpeedMult = frontalVsSpearman
       const incoming = victim.unitTypeDef.incomingDamageMultipliers
         ?? raceOfSoldier(victim).incomingDamageMultipliers;
       damage *= incoming[weaponType] ?? 1;
+      if (victim.rootActive) damage *= CombatConfig.root.damageTakenMult;
       if (victim.isUndead) damage *= SkeletonDamageModifiers[weaponType] ?? 1;
       if (victim.combatMods?.damageTakenFlat) {
         damage = Math.max(1, damage - victim.combatMods.damageTakenFlat);
@@ -1226,7 +1248,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
     if (ratio >= chargeCfg.minMassRatioForKnockback) {
       this._applyBlastThrow(origin, target, blastMass);
       target.state = 'knockedDown';
-      target.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks;
+      target.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks + chargeCfg.getUpTicks;
       this.events.push({
         type: 'knockdown',
         attackerId: champion.id,

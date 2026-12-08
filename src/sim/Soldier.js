@@ -83,6 +83,12 @@ export class Soldier {
     // front. Not read by any sim system — pure render-side hint.
     this.formationRank = 0;
 
+    // Shield root (dwarves): recomputed every tick by RootSystem from the
+    // unit's rootIntent, this soldier's formationRank and its shield state.
+    // Read by Soldier.effectiveMass, MovementSystem, FacingSystem and
+    // CombatResolutionSystem.
+    this.rootActive = false;
+
     this.state = 'idle';
     this.targetId = null;
     // Transient contact target for passing attacks. Set each tick by
@@ -140,7 +146,9 @@ export class Soldier {
 
     this.hasShield = unitTypeDef.hasShield;
     this.shieldSide = unitTypeDef.shieldSide;
-    this.shieldHp = unitTypeDef.hasShield ? CombatConfig.shieldMaxHp : 0;
+    this.shieldHp = unitTypeDef.hasShield
+      ? CombatConfig.shieldMaxHp * (raceOf(unitTypeDef).shieldHpMultiplier ?? 1.0)
+      : 0;
 
     this.fatigue = 100;
 
@@ -155,6 +163,11 @@ export class Soldier {
     this.throwPeakHeight = 0;
     // Leap attack (LeapSystem): in the air by his own jump, not thrown.
     this.leaping = false;
+    // Ticks remaining in the "cannot be newly targeted" window that starts
+    // the moment a leapAttack soldier jumps (CombatConfig.leap.untargetableTicks).
+    // Independent of `leaping` (which only covers the flight itself) so the
+    // grace period can outlast the jump. See LeapSystem.update.
+    this.leapUntargetableTicks = 0;
     this.leapCooldownTicks = 0;
     this.leapStrikeTicks = 0;
     // Orc Last Stand (see LastStand.js).
@@ -545,6 +558,7 @@ get effectiveMass() {
       mass *= this._thrallMassMultiplier;
     }
     if (this.chargeActive) mass *= CombatConfig.chargob.chargeMassMult;
+    if (this.rootActive) mass *= CombatConfig.root.massMult;
     return mass;
   }
 

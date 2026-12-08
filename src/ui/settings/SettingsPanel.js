@@ -22,8 +22,14 @@ import { SettingsStore } from './SettingsStore.js';
 import { UiFontScale } from './UiFontScale.js';
 
 export class SettingsPanel {
-  constructor() {
+  // onRunGraphicsBenchmark: optional callback for the "Re-run device test"
+  // row on the Graphics page. Kept as an injected callback rather than an
+  // import of GraphicsBenchmarkScreen itself — that screen builds a real
+  // three.js scene (FormationFactory, SoldierView), which this class is
+  // deliberately kept ignorant of (see file header).
+  constructor({ onRunGraphicsBenchmark } = {}) {
     this._panel = null;
+    this._onRunGraphicsBenchmark = onRunGraphicsBenchmark || null;
 
     // Toggle-row references. Non-null only while the graphics page is
     // mounted; nulled when returning to the root page so _syncFromStore
@@ -39,6 +45,7 @@ export class SettingsPanel {
     this._fieldEdgeToggle = null;
     this._fogToggle = null;
     this._doubleClickToggle = null;
+    this._experimentalToggle = null;
     this._presetSelect = null;
     this._fpsToggle = null;
     this._lodToggle = null;
@@ -54,6 +61,7 @@ export class SettingsPanel {
     this._cullDistantObstaclesToggle = null;
     this._musicEnabledToggle = null;
     this._musicVolumeRow = null;
+    this._goreToggle = null;
 
     // Page listeners. Fired with the page name on every page transition:
     //   'root'      — top-level category list
@@ -217,6 +225,15 @@ _showGraphics() {
     // at which point the preset select flips to 'Custom' on the next sync.
     this._presetSelect = this._buildPresetRow();
     this._panel.appendChild(this._presetSelect);
+
+    if (this._onRunGraphicsBenchmark) {
+      const benchmarkRow = this._buildNavRow(
+        'Re-run device test', () => this._onRunGraphicsBenchmark());
+      benchmarkRow.title =
+        'Measure this device\'s rendering speed again and set the preset ' +
+        'above to match. Runs the same quick check shown on first launch.';
+      this._panel.appendChild(benchmarkRow);
+    }
 
     // --- Scene -------------------------------------------------------
     this._panel.appendChild(this._buildSectionHeader('Scene'));
@@ -447,6 +464,26 @@ _showGameplay() {
     );
     this._panel.appendChild(this._doubleClickToggle);
 
+    // Master switch for in-development content: Saga, the elf/dwarf/orc/
+    // troll army races, and the experimental AI tier. Off by default —
+    // see SettingsStore.enableTestFeatures. A restart (or a trip back to
+    // the main menu) is enough to pick the change up everywhere; nothing
+    // here needs a page reload.
+    this._experimentalToggle = this._buildToggleRow(
+      'Experimental features',
+      'enableTestFeatures'
+    );
+    this._experimentalToggle.title =
+      'Shows Saga, the elf / dwarf / orc / troll armies, and the ' +
+      'experimental AI tier. These are unfinished and may be unbalanced ' +
+      'or buggy.';
+    this._panel.appendChild(this._experimentalToggle);
+
+    this._goreToggle = this._buildToggleRow('Gore and blood', 'showGore');
+    this._goreToggle.title =
+      'Blood splatter on a landed hit and blood pools under the fallen.';
+    this._panel.appendChild(this._goreToggle);
+
     // "Formation drag: start from current shape" (the virtual-cursor
     // drag setting) was removed because the feature was buggy in
     // practice — the drag preview could drift from the actual footprint
@@ -621,10 +658,12 @@ _showGameplay() {
     );
     this._panel.appendChild(this._musicVolumeRow);
 
-    this._panel.appendChild(this._buildToggleRow('Battle sounds', 'sfxEnabled'));
-    this._panel.appendChild(this._buildSliderRow(
+    this._sfxEnabledToggle = this._buildToggleRow('Battle sounds', 'sfxEnabled');
+    this._panel.appendChild(this._sfxEnabledToggle);
+    this._sfxVolumeRow = this._buildSliderRow(
       'Sound volume', 'sfxVolume', { min: 0, max: 1, step: 0.05 }
-    ));
+    );
+    this._panel.appendChild(this._sfxVolumeRow);
 
     // Re-sync whenever the Music toggle changes so the volume slider
     // disables / re-enables at once. The store subscription would catch
@@ -651,6 +690,7 @@ _showGameplay() {
     this._fieldEdgeToggle = null;
     this._fogToggle = null;
     this._doubleClickToggle = null;
+    this._experimentalToggle = null;
     this._presetSelect = null;
     this._fpsToggle = null;
     this._lodToggle = null;
@@ -664,6 +704,7 @@ _showGameplay() {
     this._legacyBannersToggle = null;
     this._waterEffectsToggle = null;
     this._cullDistantObstaclesToggle = null;
+    this._goreToggle = null;
     this._moraleBarToggle = null;
     this._fatigueBarToggle = null;
     this._unitFlagsToggle = null;
@@ -679,6 +720,8 @@ _showGameplay() {
     this._animRateSelect = null;
     this._musicEnabledToggle = null;
     this._musicVolumeRow = null;
+    this._sfxEnabledToggle = null;
+    this._sfxVolumeRow = null;
   }
 
   // --- builders -------------------------------------------------------------
@@ -749,7 +792,7 @@ _showGameplay() {
       justifyContent: 'space-between',
       alignItems: 'center',
       width: '100%',
-      padding: '10px 0',
+      padding: '10px 6px',
       border: 'none',
       borderBottom: '1px solid #2a2f3a',
       background: 'transparent',
@@ -785,7 +828,7 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '10px 0',
+      padding: '10px 6px',
       borderBottom: '1px solid #2a2f3a',
       cursor: 'pointer',
       userSelect: 'none'
@@ -824,7 +867,7 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '10px 0',
+      padding: '10px 6px',
       borderBottom: '1px solid #2a2f3a',
       cursor: 'pointer',
       userSelect: 'none'
@@ -863,7 +906,7 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '10px 0',
+      padding: '10px 6px',
       borderBottom: '1px solid #2a2f3a',
       cursor: 'pointer',
       userSelect: 'none'
@@ -949,7 +992,7 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '10px 0',
+      padding: '10px 6px',
       borderBottom: '1px solid #2a2f3a',
       cursor: 'pointer',
       userSelect: 'none'
@@ -965,6 +1008,7 @@ _showGameplay() {
       { value: 'ultraLow', label: 'Ultra low' },
       { value: 'low',      label: 'Low' },
       { value: 'medium',   label: 'Medium' },
+      { value: 'high',     label: 'High' },
       { value: 'max',      label: 'Max' }
     ]);
     select.addEventListener('change', () => {
@@ -993,7 +1037,7 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '10px 0',
+      padding: '10px 6px',
       borderBottom: '1px solid #2a2f3a',
       gap: '8px',
       flexWrap: 'wrap'
@@ -1008,7 +1052,13 @@ _showGameplay() {
     Object.assign(controls.style, {
       display: 'flex',
       gap: '6px',
-      alignItems: 'center'
+      alignItems: 'center',
+      // The row's own flexWrap lets this whole block drop onto its own
+      // line under the "Shadows" label when space is tight; without this,
+      // the browser instead shrinks the two <select>s below their text's
+      // natural width and the option label gets silently clipped (e.g.
+      // "Everything visible" reading as "Everything visit").
+      flexShrink: '0'
     });
 
     // Quality select. 'None' turns the shadow pass off; any other value
@@ -1020,6 +1070,12 @@ _showGameplay() {
       { value: 'low',    label: 'Low' },
       { value: 'none',   label: 'None' }
     ]);
+    // Override the generic ".mt-root select { max-width: 55% }" rule —
+    // with TWO selects sharing one row that cap bites well before either
+    // reaches its content width, and (unlike max-width) flex-shrink alone
+    // can't widen a box back out past it.
+    qualitySelect.style.maxWidth = 'none';
+    qualitySelect.style.flexShrink = '0';
     qualitySelect.addEventListener('change', () => {
       SettingsStore.set('shadowQuality', qualitySelect.value);
     });
@@ -1035,6 +1091,8 @@ _showGameplay() {
       { value: '40',  label: '40 units' },
       { value: '25',  label: '25 units' }
     ]);
+    rangeSelect.style.maxWidth = 'none';
+    rangeSelect.style.flexShrink = '0';
     rangeSelect.title =
       'Soldiers farther than this from the camera focus stop casting ' +
       'shadows. Faster in huge battles.';
@@ -1085,9 +1143,11 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '10px 0',
+      padding: '10px 6px',
       cursor: 'pointer',
-      userSelect: 'none'
+      userSelect: 'none',
+      flexWrap: 'wrap',
+      gap: '8px'
     });
 
     const lodText = document.createElement('span');
@@ -1123,6 +1183,11 @@ _showGameplay() {
       { value: '0.7', label: 'Reduced' },
       { value: '0.5', label: 'Minimal' }
     ]);
+    // Same ".mt-root select { max-width: 55% }" clipping as the Shadows
+    // row's selects (see that row's comment) — this one sits in a row with
+    // a checkbox ahead of it, which eats into the same budget.
+    distanceSelect.style.maxWidth = 'none';
+    distanceSelect.style.flexShrink = '0';
     distanceSelect.title =
       'How far from the camera soldiers keep their high-detail models. ' +
       'Only matters while Level of Detail is on.';
@@ -1225,7 +1290,7 @@ _showGameplay() {
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      padding: '8px 0 8px 18px',
+      padding: '8px 6px 8px 18px',
       cursor: 'pointer',
       userSelect: 'none'
     });
@@ -1336,6 +1401,8 @@ _showGameplay() {
     }
     if (this._disableAnimationsToggle) this._disableAnimationsToggle._checkbox.checked = !!s.disableAnimations;
     if (this._doubleClickToggle)   this._doubleClickToggle._checkbox.checked   = !!s.doubleClickDirectMarch;
+    if (this._experimentalToggle)  this._experimentalToggle._checkbox.checked  = !!s.enableTestFeatures;
+    if (this._goreToggle)          this._goreToggle._checkbox.checked          = s.showGore !== false;
     if (this._powerScaleToggle)    this._powerScaleToggle._checkbox.checked    = !!s.showPowerScale;
     if (this._powerSwordsToggle)   this._powerSwordsToggle._checkbox.checked   = !!s.showPowerSwords;
     if (this._bannerSizeSelect)    this._bannerSizeSelect._select.value        = s.bannerSize || 'small';
@@ -1354,6 +1421,12 @@ _showGameplay() {
     if (this._shadowRefreshToggle) this._shadowRefreshToggle._checkbox.checked = s.reducedShadowRefresh !== false;
     if (this._spearChecksToggle) this._spearChecksToggle._checkbox.checked = s.reducedSpearChecks !== false;
     if (this._hudRefreshToggle) this._hudRefreshToggle._checkbox.checked = s.reducedHudRefresh !== false;
+    if (this._sfxEnabledToggle) this._sfxEnabledToggle._checkbox.checked = s.sfxEnabled !== false;
+    if (this._sfxVolumeRow) {
+      const vol = typeof s.sfxVolume === 'number' ? s.sfxVolume : 0.6;
+      this._sfxVolumeRow._slider.value = String(vol);
+      this._sfxVolumeRow._readout.textContent = Math.round(vol * 100) + '%';
+    }
     if (this._musicEnabledToggle) {
       this._musicEnabledToggle._checkbox.checked = s.musicEnabled !== false;
     }

@@ -10,8 +10,12 @@ import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { tierForDistance, tierForDistanceWithHysteresis } from './LodConfig.js';
 
 export class GraphicsMode {
+  // Set by the model viewer: it exists to show animations, whatever the
+  // player turned off for battles.
+  static forceAnimations = false;
+
   static get disableAnimations() {
-    return !!SettingsStore.get().disableAnimations;
+    return !GraphicsMode.forceAnimations && !!SettingsStore.get().disableAnimations;
   }
 
   // Optional detail-distance multiplier from the Graphics page. 1 (the
@@ -24,6 +28,10 @@ export class GraphicsMode {
 
   static get lodEnabled() {
     return !!SettingsStore.get().lodEnabled;
+  }
+
+  static get showGore() {
+    return SettingsStore.get().showGore !== false;
   }
 
   // The most detailed tier the player allows. 1 = Detailed. Lower number =

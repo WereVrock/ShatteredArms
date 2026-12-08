@@ -25,6 +25,8 @@ import { BiomeVisuals } from '../config/BiomeVisuals.js';
 import { PerfProbe } from './PerfProbe.js';
 import { GroundFxView } from './GroundFxView.js';
 import { DeathEffects } from './DeathEffects.js';
+import { BloodSplatterView } from './BloodEffects.js';
+import { GraphicsMode } from './GraphicsMode.js';
 
 // Owns SoldierViews, active projectiles, short-lived effect views, and
 // per-unit range circles, drives per-frame sync from sim state, and
@@ -38,6 +40,14 @@ const SELECTION_RING_CAPACITY = 512;
 // sun's 90x90 shadow frustum (half-extent 45, corner ~64), so letting them
 // cast only adds shadow-pass draws. Caps the user's soldierShadowRange too.
 const SHADOW_CASTER_RANGE = 66;
+
+// Blood splatter on a landed hit (see BloodEffects.js). Hits land far more
+// often than shield breaks, so unlike ShieldBreakView this is both
+// rate-limited (BLOOD_SPLATTER_CHANCE) and capped (MAX_BLOOD_SPLATTERS) —
+// a battle with hundreds of soldiers engaged can land dozens of hits a
+// tick, and every splatter is its own draw call.
+const MAX_BLOOD_SPLATTERS = 50;
+const BLOOD_SPLATTER_CHANCE = 0.55;
 
 // If main.js has not reported a sim tick for this long, the renderer falls
 // back to refreshing shadows every moving frame (guest mirrors, other hosts).
@@ -56,6 +66,7 @@ export class BattleRenderer {
     this.projectileViews = new Map();
     this._projectileViewPool = [];
     this.shieldBreaks = [];
+    this.bloodSplatters = [];
     this.rangeCircles = new Map();
 
     this.debugPathLine = new PathLineView(sceneSetup.scene);
@@ -222,6 +233,11 @@ setPlayerTeamId(teamId) {
     this._syncProjectileViews(projectiles);
 
     this.shieldBreaks = this.shieldBreaks.filter(effect => {
+      const alive = effect.update(deltaSeconds);
+      if (!alive) effect.dispose();
+      return alive;
+    });
+    this.bloodSplatters = this.bloodSplatters.filter(effect => {
       const alive = effect.update(deltaSeconds);
       if (!alive) effect.dispose();
       return alive;
@@ -462,6 +478,9 @@ setPlayerTeamId(teamId) {
     if (event.type === 'shieldBreak') {
       this._spawnShieldBreak(event.defenderId);
     }
+    if (event.type === 'hit') {
+      this._spawnBloodSplatter(event.attackerId, event.defenderId);
+    }
   }
 
   _applyRangedEvent(event) {
@@ -478,6 +497,35 @@ setPlayerTeamId(teamId) {
     if (event.type === 'shieldBreak') {
       this._spawnShieldBreak(event.defenderId);
     }
+    if (event.type === 'hit') {
+      this._spawnBloodSplatter(event.attackerId, event.defenderId);
+    }
+  }
+
+  _spawnBloodSplatter(attackerId, defenderId) {
+    if (!GraphicsMode.showGore) return;
+    if (this.bloodSplatters.length >= MAX_BLOOD_SPLATTERS) return;
+    if (Math.random() > BLOOD_SPLATTER_CHANCE) return;
+    const defenderView = this.views.get(defenderId);
+    if (!defenderView) return;
+    const dPos = defenderView.soldier.pos;
+
+    let dirX, dirZ;
+    const attackerView = attackerId != null ? this.views.get(attackerId) : null;
+    if (attackerView) {
+      const aPos = attackerView.soldier.pos;
+      dirX = dPos.x - aPos.x;
+      dirZ = dPos.z - aPos.z;
+      const len = Math.sqrt(dirX * dirX + dirZ * dirZ) || 1;
+      dirX /= len; dirZ /= len;
+    } else {
+      const angle = Math.random() * Math.PI * 2;
+      dirX = Math.sin(angle); dirZ = Math.cos(angle);
+    }
+
+    this.bloodSplatters.push(
+      new BloodSplatterView(dPos.x, dPos.z, dirX, dirZ, this.sceneSetup.scene)
+    );
   }
 
   _spawnShieldBreak(defenderId) {

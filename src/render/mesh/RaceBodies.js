@@ -15,7 +15,6 @@
 // Same seed => same soldier at every tier. Only the race ids below use this
 // file; Soldier.bodyVariant equals the race id (see UnitTypes.customRaceOf).
 import * as THREE from 'three';
-import { facetModel } from './Facet.js';
 import { HelmetFactory } from '../HelmetFactory.js';
 import { createBlobBody } from './BlobBodyBuilder.js';
 import { createMediumHumanBody } from './MediumHumanBody.js';
@@ -25,7 +24,7 @@ import { addLegs } from './LegBuilder.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import { templateMaterial } from './HumanLook.js';
-import { HUMAN_BLOCKY_FACE_SCALE_X } from './BlockyHead.js';
+import { dwarfBeardGeometry } from './DwarfBeard.js';
 import { createTrollBody } from './TrollBody.js';
 
 const HEAD_Y = 1.02;
@@ -118,27 +117,6 @@ function elfEars(helmeted) {
   return mergeGeometries([earEntry(1, 0.17, 0.03, helmeted), earEntry(-1, 0.17, 0.03, helmeted)]);
 }
 
-// Big dwarf beard: full chin beard, moustache, sideburns, two braids.
-// masked: under a full-face helm only the part hanging below it exists.
-function dwarfBeard(masked) {
-  const braid = (x) => part(ellipsoid(0.026, 0.085, 0.026), x, -0.34, 0.14, -0.1);
-  if (masked) {
-    return mergeGeometries([
-      part(ellipsoid(0.115, 0.1, 0.065), 0, -0.275, 0.115, -0.08),
-      braid(0.06),
-      braid(-0.06)
-    ]);
-  }
-  return mergeGeometries([
-    part(ellipsoid(0.125, 0.175, 0.075), 0, -0.15, 0.105, -0.08),
-    part(ellipsoid(0.105, 0.032, 0.045), 0, -0.072, 0.15),
-    part(ellipsoid(0.04, 0.09, 0.09), 0.125, -0.07, 0.02),
-    part(ellipsoid(0.04, 0.09, 0.09), -0.125, -0.07, 0.02),
-    braid(0.06),
-    braid(-0.06)
-  ]);
-}
-
 function featureMesh(geometry, material) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.y = HEAD_Y;
@@ -179,7 +157,7 @@ function legGeometry(radius, height) {
     new THREE.CylinderGeometry(radius, radius, height, 6));
 }
 
-function createReshapedHuman(race, color, helmetType, seed, tier) {
+function createReshapedHuman(race, color, helmetType, seed, tier, officer) {
   const look = RACE_LOOKS[race];
   const body = buildHuman(tier, color, helmetType, seed);
   const roll = rollFrom(seed);
@@ -214,12 +192,7 @@ function createReshapedHuman(race, color, helmetType, seed, tier) {
     } else {
       const blocky = tier === 0;
       const masked = helmetType === 'bandedHelm';
-      const beard = cachedGeometry(`race.dwarf.beard.${blocky}.${masked}`, () => {
-        const g = dwarfBeard(masked);
-        g.translate(0, 0, 0.03);          // rests ON the barrel chest
-        if (blocky) g.scale(HUMAN_BLOCKY_FACE_SCALE_X, 1, 1);
-        return g;
-      });
+      const beard = dwarfBeardGeometry(look, blocky, masked, officer);
       body.add(featureMesh(beard, hairMat || templateMaterial(hairHex)));
     }
   }
@@ -262,27 +235,24 @@ function orcTrunk(segments) {
   return g;
 }
 
-function orcArms(entries, w, h) {
-  for (const side of [-1, 1]) {
-    const shoulder = [side * 0.285, 0.81, 0];
-    const elbow = [side * 0.355, 0.63, -0.02];
-    const fist = [side * 0.34, 0.58, 0.10];
-    entries.push(part(ellipsoid(0.11, 0.105, 0.11, w, h), ...shoulder));
-    entries.push(limb(shoulder, elbow, 0.082, 0.062, w));
-    entries.push(limb(elbow, fist, 0.066, 0.045, w));
-    entries.push(part(ellipsoid(0.062, 0.062, 0.062, w, h), ...fist));
-  }
-}
-
-// Trunk, arms, head and face in one mesh, so the skin tints as one.
+// Trunk, head and face in one mesh, so the skin tints as one. Orcs are
+// armless (weapons float at SWORD_ARM_ANCHORS, same scheme as trolls).
 function orcSkinGeometry(helmetType) {
   const helmeted = !!helmetType;
   const head = RACE_LOOKS.orc.head;
   return cachedGeometry(`race.orc.skin.${helmetType || 'bare'}`, () => {
     const entries = [
       { geometry: orcTrunk(14) },
-      part(ellipsoid(0.115, 0.085, 0.055), 0.095, 0.765, 0.158),   // chest
-      part(ellipsoid(0.115, 0.085, 0.055), -0.095, 0.765, 0.158),
+      // Chest: flat rectangular pec plates, not round mounds - a dome
+      // catches two separate highlights under this scene's two-light rig
+      // and reads as a bust no matter how shallow it is. Flat box faces
+      // don't. A visible gap between the two boxes shows the trunk surface
+      // receding between them (a sternum line), and the single centered
+      // ab bump below (not a second left/right pair) keeps the torso from
+      // repeating the paired-mounds shape lower down.
+      part(new THREE.BoxGeometry(0.1, 0.085, 0.05), 0.072, 0.775, 0.165, -0.08, 0, -0.18),
+      part(new THREE.BoxGeometry(0.1, 0.085, 0.05), -0.072, 0.775, 0.165, -0.08, 0, 0.18),
+      part(new THREE.BoxGeometry(0.155, 0.05, 0.04), 0, 0.695, 0.168, -0.05),
       part(ellipsoid(0.16 * head, 0.16, 0.16 * head, 12, 9), 0, HEAD_Y, 0),
       part(ellipsoid(0.115, 0.052, 0.095), 0, HEAD_Y - 0.1, 0.085)  // jaw
     ];
@@ -293,7 +263,6 @@ function orcSkinGeometry(helmetType) {
       ear.matrix.premultiply(new THREE.Matrix4().makeTranslation(side * 0.022, HEAD_Y, 0));
       entries.push(ear);
     }
-    orcArms(entries, 7, 6);
     return mergeGeometries(entries);
   });
 }
@@ -430,7 +399,6 @@ function createOrcBody(color, seed, tier, officer) {
         { geometry: orcTrunk(7) },
         part(ellipsoid(0.18, 0.16, 0.18, 6, 5), 0, HEAD_Y, 0)
       ];
-      orcArms(entries, 5, 4);
       return mergeGeometries(entries);
     })
     : orcSkinGeometry(helmetFor);
@@ -465,9 +433,9 @@ function createOrcBody(color, seed, tier, officer) {
     body.add(helmet);
   }
 
-  // Tier 0: the same orc cut into flat facets (the chiselled close-up style
-  // of the trolls and beasts).
-  if (tier === 0) facetModel(body);
+  // Tier 0 is the close-up camera: it gets the same smooth body as tier 1.
+  // Flat-faceting an already-smooth body here just made the closest camera
+  // distance look worse than the one further out.
 
   body.userData.baseMaterial = teamMat;
   body.userData.skinMaterial = skinMat;
@@ -505,5 +473,5 @@ function createUltraOrcBody(color, seed, officer) {
 export function createRaceBody(race, color, helmetType, seed, tier = 1, officer = false) {
   if (race === 'orc') return createOrcBody(color, seed, tier, officer);
   if (race.startsWith('troll')) return createTrollBody(color, rollFrom(seed), tier, TROLL_AGE[race]);
-  return createReshapedHuman(race, color, officer ? null : helmetType, seed, tier);
+  return createReshapedHuman(race, color, officer ? null : helmetType, seed, tier, officer);
 }

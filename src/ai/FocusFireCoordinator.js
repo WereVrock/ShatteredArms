@@ -14,7 +14,10 @@
 // concentrates fire without adding a second competing targeting system.
 import { isCrewUnit } from './SpecialUnitTactics.js';
 import { AIConfig } from '../config/AIConfig.js';
+import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
 import { getRangedRange } from '../config/UnitClasses.js';
+import { raceHasProperty, raceOfSoldier } from '../config/RaceConfig.js';
+import { Property } from '../config/Properties.js';
 import { WeightedSelect } from './WeightedSelect.js';
 import { unitTypeOf } from './behaviorUtils.js';
 import { ArrowLanes } from './ArrowLanes.js';
@@ -222,6 +225,17 @@ export class FocusFireCoordinator {
       if (open.length > 0) pool = open;
     }
 
+    // A unit that heals itself (Property.REGENERATION — trolls) is only
+    // worth focusing if our committed archers can actually out-damage its
+    // regen; otherwise the volley just ticks its HP back up between shots
+    // and the arrows are wasted. Drop such targets from the pool when a
+    // non-regenerating alternative exists, so the team either commits
+    // enough archer units to a troll to matter or leaves it alone rather
+    // than nibbling at it for free. If nothing else is reachable, it stays
+    // in the pool — no target is better than a wasted one.
+    const worthwhile = pool.filter(e => !this._regenOutpacesFire(archerUnits, e));
+    if (worthwhile.length > 0) pool = worthwhile;
+
     // Tier handicap: some tiers prefer the simplest possible target
     // picker — nearest by archer centroid, no wounded/unshielded
     // preference at all. Short-circuits before the wounded-tier logic
@@ -363,6 +377,37 @@ export class FocusFireCoordinator {
     let n = 0;
     for (const s of unit.officers || []) if (s.isAlive() && !s.isRiderlessMount) n++;
     return n;
+  }
+
+  // True when `enemy`'s self-heal (RaceConfig.regeneration) would roughly
+  // keep pace with or outrun the rough sustained DPS our archer units
+  // could put on it. Rough on purpose — this is a "is it worth bothering"
+  // gate, not a damage simulation. Non-regenerating targets always read
+  // false (nothing to outpace).
+  static _regenOutpacesFire(archerUnits, enemy) {
+    const soldiers = enemy.getAliveSoldiers();
+    if (soldiers.length === 0) return false;
+    const sample = soldiers[0];
+    if (!raceHasProperty(sample.unitTypeDef, Property.REGENERATION)) return false;
+    const regenCfg = raceOfSoldier(sample).regeneration;
+    if (!regenCfg) return false;
+    const regenPerSecondPerSoldier = (sample.maxHp * regenCfg.fraction) / regenCfg.seconds;
+    const totalRegenPerSecond = regenPerSecondPerSoldier * soldiers.length;
+
+    let totalDps = 0;
+    for (const a of archerUnits) {
+      if (a.isDefeated()) continue;
+      const typeDef = unitTypeOf(a);
+      const matchup = WeaponMatchup[typeDef.rangedWeaponType || typeDef.weaponType];
+      if (!matchup) continue;
+      const cooldownTicks = typeDef.rangedCooldownTicks ?? CombatConfig.rangedCooldownTicks;
+      const secondsPerShot = cooldownTicks / CombatConfig.tickRateHz;
+      const shooters = a.getAliveSoldiers().length;
+      totalDps += (matchup.damage * shooters) / secondsPerShot;
+    }
+    // Require a clear margin (1.3x), not a razor-thin edge, so the AI
+    // commits only when it can genuinely make the HP bar move.
+    return totalDps < totalRegenPerSecond * 1.3;
   }
 
   static _avgHpFraction(unit) {

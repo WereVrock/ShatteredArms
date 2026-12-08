@@ -65,6 +65,9 @@ export class HostController {
         case 'crewDontWait':
           unit.setCrewDontWait(!!p.value);
           break;
+        case 'root':
+          if (unit.canRoot && unit.canRoot()) unit.setRootActive(!!p.value);
+          break;
         case 'leaveBattle':
           unit.leaveBattle();
           break;

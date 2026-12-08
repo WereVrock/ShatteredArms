@@ -49,6 +49,8 @@ export class FacingSystem {
 
     for (const soldier of allSoldiers) {
       if (!soldier.isAlive()) continue;
+      // Rooted (dwarven shield root, RootSystem.js): cannot turn at all.
+      if (soldier.rootActive) continue;
 
       this._resolveDesiredFacing(soldier, byId, unitsById);
       this._updateSpearHandling(soldier);

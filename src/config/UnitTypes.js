@@ -414,6 +414,28 @@ const goblinShortSpearmanNoShield = withoutShield(
   'bandedHelm'
 );
 
+// Short-spear counterpart to goblinSlave, driven ahead of a troll clan the
+// same way the swordsman slave is — same "no bonuses, no shield, half HP,
+// WORTHLESS" contract, built from goblinShortSpearman instead of the
+// swordsman so it keeps the short spear's own weapon rules (no wall/brace,
+// anti-bogged-cavalry bonus). See goblinSlave above for the full rationale;
+// not repeated here.
+const goblinSlaveShortSpearman = {
+  ...goblinShortSpearman,
+  id: 'goblinSlaveShortSpearman',
+  displayName: 'Slave Spearman',
+  baseHp: shortSpearman.baseHp / 2,
+  hasShield: false,
+  shieldSide: null,
+  helmetType: null,
+  bodyVariant: 'goblinSlave',
+  campaignPlayerAvailable: false,
+  campaignAvailable: false,
+  description: 'Low health and morale — driven ahead with a short spear to soak the first blows.',
+  extraProperties: [Property.WORTHLESS],
+  excludesProperties: [Property.EXPENDABLE],
+};
+
 // Goblin archer. Short-ranged and loose by design: the race fields twice
 // the bodies per unit, so each arrow is cheaper and lands wider, and the
 // shorter range forces the swarm to close before it can shoot — the same
@@ -553,6 +575,7 @@ const hobgoblinSwordsman = {
   displayName: 'Hobgoblin Beast Rider',
   race: 'hobgoblin',
   bodyVariant: 'hobgoblin',
+  campaignPlayerAvailable: false,
 
   // --- mount movement ---
   // The beast is faster than a foot soldier and slower than a horse.
@@ -588,6 +611,8 @@ const hobgoblinSwordsman = {
   // changes are a separate pass.
   mounted: true,
   mountType: 'beast',
+  // A mounted rider fights with the sword scythe, not the plain sword.
+  scytheWeapon: true,
 
   // Formation spacing widened from the infantry default (0.7) to match
   // the horse's, since a beast's body is wider than a foot soldier's
@@ -614,6 +639,8 @@ function hobgoblinOf(base, id, displayName, description) {
     bodyVariant: 'hobgoblin',
     discipline: 'high',
     spriteColor: '#6a8a3a',
+    // Campaign enemies field hobgoblins; the player is never offered them.
+    campaignPlayerAvailable: false,
     description
   };
 }
@@ -624,10 +651,13 @@ const hobgoblinSpearman = hobgoblinOf(spearman, 'hobgoblinSpearman', 'Hobgoblin 
   'Disciplined spear wall that is slow to break. Fights dirty: stronger on the flank, weaker head-on.');
 const hobgoblinShortSpearman = hobgoblinOf(shortSpearman, 'hobgoblinShortSpearman', 'Hobgoblin Short Spearman',
   'Steady line infantry, deadly to bogged cavalry. Cannot brace. Fights dirty.');
-// Arrows never read DIRTY_FIGHTING (see goblinArcher).
+// Handheld crossbow: heavy bolts, slow reload (same draw as the dwarf
+// Thunderer), human range and aim. Bolts never read DIRTY_FIGHTING.
 const hobgoblinArcher = {
-  ...hobgoblinOf(archer, 'hobgoblinArcher', 'Hobgoblin Archer',
-    'Steady bowman with human range and aim. Holds his ground longer than other archers.'),
+  ...hobgoblinOf(archer, 'hobgoblinArcher', 'Hobgoblin Crossbowman',
+    'Steady crossbowman with human range and aim. Slow to reload, but every bolt hits hard. Holds his ground longer than other shooters.'),
+  rangedWeaponType: 'crossbow',
+  rangedCooldownTicks: 80,
   excludesProperties: [Property.DIRTY_FIGHTING]
 };
 
@@ -867,6 +897,9 @@ const elfSpearmanNoShield = withoutShield(elfSpearman, 'elfSpearmanNoShield', 'G
 const elfArcher = customRaceOf(archer, 'elf', 'elfArcher', 'Ranger', ELF_MASS, {
   discipline: 'high',
   rangedRange: 26.0,
+  // Faster draw than a human archer's default 35 ticks (CombatConfig.
+  // rangedCooldownTicks) — the quickest hands of any archer in the game.
+  rangedCooldownTicks: 26,
   // Never misses: each arrow follows its man (ProjectileSystem), so the
   // scatter number is only for show. A quarter of blockable arrows get
   // through the shield.
@@ -887,27 +920,40 @@ const elfHorsemen = customRaceOf(horsemen, 'elf', 'elfHorsemen', 'Silver Rider',
 
 // --- Dwarves: slow, armoured, stubborn --------------------------------------
 const DWARF_MASS = 1.3;
+// Dwarves lumber even more than their walk pace suggests: a weaker running
+// burst than other infantry (walk speed is unaffected — see Gait.js, the
+// walk gait is normalised to a fixed pace regardless of this multiplier).
+const DWARF_RUN_MULT = RunConfig.infantryRunMult * 0.8;
 
 const dwarfWarrior = customRaceOf(swordsman, 'dwarf', 'dwarfWarrior', 'Ironguard', DWARF_MASS, {
   discipline: 'high',
   attackSpeedMultiplier: 1.0,
   baseHp: 46,
   helmetType: 'nasalHelm',
-  description: 'Mailed dwarf with sword and shield. Slow, but arrows and blades barely hurt him and he does not break. Fewer soldiers per unit.'
+  runSpeedMult: DWARF_RUN_MULT,
+  // Shield root (RootSystem.js): the front-rank man can plant his shield
+  // and brace — x3 mass, -30% damage taken, but cannot walk or turn and
+  // swings at half speed. Only while his shield holds.
+  canRoot: true,
+  description: 'Mailed dwarf with sword and shield. Slow, but arrows and blades barely hurt him and he does not break. Fewer soldiers per unit. Can root the front rank in place to brace against a charge.'
 });
 const dwarfWarriorNoShield = withoutShield(dwarfWarrior, 'dwarfWarriorNoShield', 'Ironguard (No Shield)', 'nasalHelm');
 
 const dwarfSpearman = customRaceOf(spearman, 'dwarf', 'dwarfSpearman', 'Stonewall Spearman', DWARF_MASS, {
   discipline: 'high',
   helmetType: 'conicalHelm',
-  description: 'Immovable long spearman. A slow, armoured spear wall that braces against cavalry and shrugs off arrows.'
+  runSpeedMult: DWARF_RUN_MULT,
+  canRoot: true,
+  description: 'Immovable long spearman. A slow, armoured spear wall that braces against cavalry and shrugs off arrows. Can root the front rank in place to brace against a charge.'
 });
 const dwarfSpearmanNoShield = withoutShield(dwarfSpearman, 'dwarfSpearmanNoShield', 'Stonewall Spearman (No Shield)', 'roundCap');
 
 const dwarfShortSpearman = customRaceOf(shortSpearman, 'dwarf', 'dwarfShortSpearman', 'Delver', DWARF_MASS, {
   discipline: 'high',
   helmetType: 'nasalHelm',
-  description: 'Stocky short spearman. Cannot brace, but is hard to kill and deadly to cavalry that has bogged down.'
+  runSpeedMult: DWARF_RUN_MULT,
+  canRoot: true,
+  description: 'Stocky short spearman. Cannot brace, but is hard to kill and deadly to cavalry that has bogged down. Can root the front rank in place to brace against a charge.'
 });
 const dwarfShortSpearmanNoShield = withoutShield(dwarfShortSpearman, 'dwarfShortSpearmanNoShield', 'Delver (No Shield)', 'roundCap');
 
@@ -919,6 +965,7 @@ const dwarfCrossbowman = customRaceOf(archer, 'dwarf', 'dwarfCrossbowman', 'Thun
   rangedCooldownTicks: 80,
   baseUnitSize: 10,
   helmetType: 'conicalHelm',
+  runSpeedMult: DWARF_RUN_MULT,
   description: 'Heavy crossbow. Slow to reload, but every bolt hits hard and punches through armour. Slow and helpless in melee.'
 });
 
@@ -962,18 +1009,38 @@ const orcBrute = customRaceOf(swordsman, 'orc', 'orcBrute', 'Orc Brute', ORC_MAS
   hasShield: false,
   shieldSide: null,
   helmetType: 'bandedHelm',
+  // Look only: fights and swings as a swordsman.
+  weaponModel: 'battleAxe',
   raceModifiers: { damageMult: 1.25, maxMoraleAdd: 0.1 },
   baseUnitSize: 10,
-  description: 'Orc champion of the horde. No shield, a huge blade and great strength; the steadiest and most dangerous of the orcs.'
+  description: 'Orc champion of the horde. No shield, a huge double-bladed axe and great strength; the steadiest and most dangerous of the orcs.'
 });
 
-const orcBeastRider = customRaceOf(hobgoblinSwordsman, 'orc', 'orcBeastRider', 'Orc Beast Rider', 1, {
-  displayName: 'Orc Beast Rider',
+// Orc on a chargob: one soldier is beast and rider together. Mass and HP are
+// the two added up, the beast sets the pace and carries its spear weakness.
+const orcBeastRider = customRaceOf(hobgoblinSwordsman, 'orc', 'orcBeastRider', 'Orc Chargob Rider', 1, {
+  displayName: 'Orc Chargob Rider',
   discipline: 'low',
-  baseMoveSpeed: 2.0,
-  baseUnitSize: 10,
+  mountType: 'chargob',
+  mass: goblinChargobBeast.mass + swordsman.mass * ORC_MASS,   // 5.0
+  // x orc hpMultiplier 1.65 = ~470: the beast's 400 plus an orc's 69.
+  baseHp: 284,
+  // x orc moveSpeedMultiplier 0.9 = the beast's walk.
+  baseMoveSpeed: goblinChargobBeast.baseMoveSpeed / 0.9,
+  runSpeedMult: goblinChargobBeast.runSpeedMult,
+  // One blow for blade and tusks: fewer, heavier hits than an orc warrior.
+  attackSpeedMultiplier: 1.0,
+  raceModifiers: { damageMult: 1.7 },
+  // The beast does the legwork.
+  fatigueDrainMultiplier: 0.6,
+  incomingDamageMultipliers: { spear: 1.5, shortSpear: 1.5 },
+  collisionRadius: goblinChargobBeast.collisionRadius,
+  formationSpacing: 1.8,
+  preferredRows: 1,
+  baseUnitSize: 5,
   helmetType: 'nasalHelm',
-  description: 'Orc on a war beast. Quicker and heavier than foot soldiers, but no charging cavalry.'
+  // No officers (none in OfficerConfig): one death must not shatter so few.
+  description: 'Orc astride a chargob. Few, huge and very hard to kill, hitting with blade and tusks at once. Slow, no charging cavalry, and weak to spears.'
 });
 delete orcBeastRider.excludesProperties;
 delete orcBeastRider.championBodyVariant;
@@ -985,6 +1052,8 @@ delete orcBeastRider.championBodyVariant;
 // bodyVariant differs per age: it picks the height of the model.
 const trollAdult = customRaceOf(swordsman, 'troll', 'troll', 'Troll', 1, {
   weaponType: 'giantClub',
+  // Both spear lengths get the anti-large bonus (DefenderCategoryDamageModifiers.large).
+  isLarge: true,
   // The body weighs twice what the club strikes with.
   mass: 12,
   areaStrike: { mass: 6, radius: 1.4 },
@@ -1008,6 +1077,7 @@ const trollAdult = customRaceOf(swordsman, 'troll', 'troll', 'Troll', 1, {
 
 const trollJuvenile = customRaceOf(swordsman, 'troll', 'trollJuvenile', 'Troll Juvenile', 1, {
   bodyVariant: 'trollJuvenile',
+  isLarge: true,
   mass: 2.2,
   clubWeapon: true,
   noSwordSpecialistBonuses: true,
@@ -1051,6 +1121,7 @@ export const UnitTypes = {
   eliteGoblinSwordsman,
   eliteGoblinSwordsmanNoShield,
   goblinSlave,
+  goblinSlaveShortSpearman,
 
   goblinSpearman,
   goblinSpearmanNoShield,

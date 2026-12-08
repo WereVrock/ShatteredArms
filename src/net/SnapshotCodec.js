@@ -47,6 +47,7 @@ export class SnapshotCodec {
         otx: u.orderTarget ? r3(u.orderTarget.x) : null,
         otz: u.orderTarget ? r3(u.orderTarget.z) : null,
         ft: u.focusTargetUnitId || null,
+        rt: u.rootIntent ? 1 : undefined,
         ai: u.aiFocusTargetUnitId || null,
         s: u.soldiers.concat(u.companions).map(s => ({
           i: s.id,
@@ -64,11 +65,13 @@ export class SnapshotCodec {
           sw: s.spearWallIntegrity < 1 ? r3(s.spearWallIntegrity) : undefined,
           sb: s.spearWallBroken ? 1 : undefined,
           ab: s.airborneTicksLeft,
+          kd: s.knockedDownTicksLeft > 0 ? s.knockedDownTicksLeft : undefined,
           lp: s.leaping ? 1 : undefined,
           ac: s.attackCooldownTicks,
           bd: s.bowDrawMaxTicks || undefined,
           pn: s.panic > 0 ? r3(s.panic) : undefined,
-          cd: s.chargeActive ? 1 : undefined
+          cd: s.chargeActive ? 1 : undefined,
+          ra: s.rootActive ? 1 : undefined
         }))
       }))
     });
@@ -113,6 +116,7 @@ static decode(json, unitsById) {
       unit.hasActiveOrder = !!ud.h;
       unit.orderTarget = ud.otx !== null ? { x: ud.otx, z: ud.otz } : null;
       unit.focusTargetUnitId = ud.ft;
+      unit.rootIntent = ud.rt === 1;
       unit.aiFocusTargetUnitId = ud.ai;
       // unit.selected is deliberately NOT applied here — it is the local
       // peer's own input state, owned by SelectionController, and the
@@ -140,6 +144,7 @@ static decode(json, unitsById) {
         soldier.spearWallTarget = soldier.spearWallIntegrity;
         soldier.spearWallBroken = sd.sb === 1;
         soldier.airborneTicksLeft = sd.ab;
+        soldier.knockedDownTicksLeft = sd.kd ?? 0;
         soldier.leaping = sd.lp === 1;
         if (soldier.leaping) {
           soldier.airborneTotalTicks = CombatConfig.leap.durationTicks;
@@ -149,6 +154,7 @@ static decode(json, unitsById) {
         if (sd.bd) soldier.bowDrawMaxTicks = sd.bd;
         soldier.panic = sd.pn ?? 0;
         soldier.chargeActive = sd.cd === 1;
+        soldier.rootActive = sd.ra === 1;
         soldier.beastDetached = sd.cd === 1;
       }
     }

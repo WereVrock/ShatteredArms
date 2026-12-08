@@ -5,6 +5,12 @@
 //   Captain:    polished steel with gold trim, a big gold fan crest that trails
 //               down the back of the neck, a purple cloak, a gold gorget.
 //   Lieutenant: plain steel, a low silver ridge crest, an ivory sash.
+// Goblins (common and elite) look exactly like a normal soldier of their unit
+// except for: a skull-pole rank marker (OfficerSkullPole.js — strapped to the
+// back if the unit carries a shield, held in the free hand otherwise), and,
+// for a captain only, a metal body plate. No helmet, crest, gorget, cloak or
+// sash. A shielded goblin officer's shield also carries a varied emblem
+// (ShieldBuilder.js createGoblinShield) instead of a plain disc.
 // Both fight with a sword whatever the unit carries (officerDefOf), so the
 // weapon never hides the rank. Colours avoid the team reds and blues.
 //
@@ -13,13 +19,15 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, paint, partMatrix } from './MeshMerge.js';
+import { addSash } from './OfficerSash.js';
+import { addSkullPole } from './OfficerSkullPole.js';
 
 const STEEL = 0xa4a6b2;
 const STEEL_DARK = 0x7c7e8a;
 const GOLD = 0xd8b030;
 const SILVER = 0xdfe3e8;
-const IVORY = 0xe8e0c8;
 const CLOAK = 0x5a2a6e;
+const CREST_LIGHT = 0xf0cf50;
 
 // Body-space fit per body variant. Chest points are [radius, y] BEFORE the
 // chest tilt; tilt rotates the upper body about the waist like the body does.
@@ -30,17 +38,19 @@ const FITS = {
     shoulderX: 0.20, shoulderY: 0.85, pauldronR: 0.09, collarY: 0.905, collarR: 0.125,
     tilt: 0, waistY: 0.46, backZ: -0.205, frontZ: 0.20
   },
-  // Elite goblins already wear their own helm, pauldrons and collar: the officer
-  // only adds a crest, a cloak and a sash on top (addon), so the two kits never
-  // fight over the same space.
+  // Elite goblins already wear their own pauldrons and collar: the officer only
+  // adds a pole and a cloak or sash on top (addon), so the two kits never fight
+  // over the same space.
   elite: {
-    addon: true, helmTop: 0.125,
+    addon: true, skullPole: true,
     k: 0.66, headY: 0.72, headZ: 0.125, domeR: 0.185,
-    chest: [[0.135, 0.40], [0.145, 0.50], [0.135, 0.60], [0.105, 0.66]],
+    // Slimmer than the goblin plate: the sash lies on the elite's own shirt.
+    chest: [[0.114, 0.40], [0.112, 0.46], [0.105, 0.52], [0.096, 0.59], [0.09, 0.62]],
     shoulderX: 0.145, shoulderY: 0.60, pauldronR: 0.06, collarY: 0.66, collarR: 0.09,
     tilt: 0.40, waistY: 0.40, backZ: -0.15, frontZ: 0.14
   },
   goblin: {
+    skullPole: true,
     k: 0.66, headY: 0.72, headZ: 0.125, domeR: 0.185,
     chest: [[0.135, 0.40], [0.145, 0.50], [0.135, 0.60], [0.105, 0.66]],
     shoulderX: 0.145, shoulderY: 0.60, pauldronR: 0.06, collarY: 0.66, collarR: 0.09,
@@ -79,6 +89,9 @@ FITS.orc = {
   bare: true
 };
 
+// The dwarf officer's plate, for the beard that has to lie on it (DwarfBeard.js).
+export const DWARF_OFFICER_CHEST = { profile: FITS.dwarf.chest, depth: FITS.dwarf.depth };
+
 function fitFor(bodyVariant) {
   if (bodyVariant === 'elf' || bodyVariant === 'dwarf' || bodyVariant === 'orc') return FITS[bodyVariant];
   if (bodyVariant === 'hobgoblin') return FITS.hobgoblin;
@@ -87,12 +100,8 @@ function fitFor(bodyVariant) {
   return FITS.human;
 }
 
-function buildKit(rank, f) {
+function buildKit(rank, f, heldInHand) {
   const captain = rank === 'captain';
-  // Elite goblins wear black iron: their crest is black too, whatever the rank.
-  const CREST_A = f.addon ? 0x17171a : 0xf0cf50;
-  const CREST_B = f.addon ? 0x26262b : GOLD;
-  const RIDGE = f.addon ? 0x1d1d21 : SILVER;
   const entries = [];
   const tiltM = new THREE.Matrix4()
     .makeTranslation(0, f.waistY, 0)
@@ -105,54 +114,15 @@ function buildKit(rank, f) {
     entries.push({ geometry: paint(geo, hex), matrix: onChest ? tiltM.clone().multiply(m) : m });
   };
 
-  // ---- helmet ------------------------------------------------------------
-  const domeR = f.domeR * (captain ? 1.04 : 1.0);
-  const theta = Math.PI * 0.42;
-  const domeY = f.headY - 0.02;
-  const rimY = domeY + domeR * Math.cos(theta);
-  const rimR = domeR * Math.sin(theta);
-  // An addon kit sits on the wearer's own helm instead of replacing it.
-  const topY = f.addon ? f.headY + f.helmTop : domeY + domeR;
-  if (f.addon) {
-  } else {
-    add(new THREE.SphereGeometry(domeR, 12, 8, 0, Math.PI * 2, 0, theta),
-      captain ? STEEL : STEEL_DARK, [0, domeY, f.headZ]);
-    add(new THREE.CylinderGeometry(rimR * 1.02, rimR * 1.02, 0.034 * f.k + 0.01, 12, 1, true),
-      captain ? GOLD : STEEL, [0, rimY - 0.005, f.headZ]);
-    for (const side of [-1, 1]) {   // cheek guards
-      add(new THREE.BoxGeometry(0.03 * f.k + 0.01, 0.10 * f.k, 0.10 * f.k),
-        captain ? STEEL : STEEL_DARK, [side * rimR * 0.97, rimY - 0.05 * f.k, f.headZ + 0.035 * f.k]);
-    }
+  if (f.skullPole) {
+    addSkullPole(add, captain, heldInHand);
+    // Goblin and goblin-elite commanders otherwise look exactly like a
+    // normal soldier: no helmet crest, gorget, cloak or sash. The only
+    // other mark of rank is a captain's own metal body armour.
+    if (captain) addPlate(add, f, captain);
+    return mergeColoredGeometries(entries);
   }
-
-  if (captain) {
-    // Big gold fan crest from brow to nape, then a plume down the back of the neck.
-    const steps = 9;
-    const len = 0.44 * f.k;
-    for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1);
-      const h = (0.07 + 0.30 * Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * t)), 0.8)) * f.k;
-      add(new THREE.BoxGeometry(0.05 * f.k + 0.01, h, len / steps * 1.15),
-        i % 2 ? CREST_B : CREST_A,
-        [0, topY + h / 2 - 0.02 * f.k, f.headZ + len / 2 - t * len, -0.18 + 0.36 * t * 0]);
-    }
-    add(new THREE.BoxGeometry(0.07 * f.k, 0.04 * f.k, len * 0.8), f.addon ? CREST_B : STEEL, [0, topY - 0.005, f.headZ]);
-    for (let i = 0; i < 4; i++) {
-      add(new THREE.BoxGeometry(0.05 * f.k, 0.09 * f.k, 0.045 * f.k),
-        i % 2 ? CREST_B : CREST_A,
-        [0, topY - (0.06 + i * 0.085) * f.k, f.headZ - len / 2 - 0.03 * f.k - i * 0.012 * f.k]);
-    }
-  } else {
-    // Low silver ridge.
-    const steps = 5;
-    const len = 0.26 * f.k;
-    for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1);
-      const h = (0.04 + 0.05 * Math.sin(Math.PI * t)) * f.k;
-      add(new THREE.BoxGeometry(0.035 * f.k + 0.008, h, len / steps * 1.1),
-        RIDGE, [0, topY + h / 2 - 0.015 * f.k, f.headZ + len / 2 - t * len]);
-    }
-  }
+  addHelm(add, f, captain);
 
   // ---- breastplate and shoulders (not for an addon kit) -------------------
   if (!f.addon && !f.bare) addPlate(add, f, captain);
@@ -169,13 +139,57 @@ function buildKit(rank, f) {
         [side * (f.shoulderX + 0.02), f.shoulderY + 0.02, 0], true);
     }
   } else {
-    // Ivory sash from the right shoulder to the left hip, over the plate.
-    const mid = f.chest[Math.floor(f.chest.length / 2)];
-    add(new THREE.BoxGeometry(0.06 * f.k + 0.01, 0.50 * f.k, 0.018), IVORY,
-      [0, mid[1] + 0.01, mid[0] + 0.012, 0, 0, 0.62], true);
+    addSash(add, f);   // ivory, right shoulder to left hip, over the plate
   }
 
   return mergeColoredGeometries(entries);
+}
+
+// Helmet and crest, for every officer without a skull pole.
+function addHelm(add, f, captain) {
+  const domeR = f.domeR * (captain ? 1.04 : 1.0);
+  const theta = Math.PI * 0.42;
+  const domeY = f.headY - 0.02;
+  const rimY = domeY + domeR * Math.cos(theta);
+  const rimR = domeR * Math.sin(theta);
+  const topY = domeY + domeR;
+  add(new THREE.SphereGeometry(domeR, 12, 8, 0, Math.PI * 2, 0, theta),
+    captain ? STEEL : STEEL_DARK, [0, domeY, f.headZ]);
+  add(new THREE.CylinderGeometry(rimR * 1.02, rimR * 1.02, 0.034 * f.k + 0.01, 12, 1, true),
+    captain ? GOLD : STEEL, [0, rimY - 0.005, f.headZ]);
+  for (const side of [-1, 1]) {   // cheek guards
+    add(new THREE.BoxGeometry(0.03 * f.k + 0.01, 0.10 * f.k, 0.10 * f.k),
+      captain ? STEEL : STEEL_DARK, [side * rimR * 0.97, rimY - 0.05 * f.k, f.headZ + 0.035 * f.k]);
+  }
+
+  if (captain) {
+    // Big gold fan crest from brow to nape, then a plume down the back of the neck.
+    const steps = 9;
+    const len = 0.44 * f.k;
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const h = (0.07 + 0.30 * Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * t)), 0.8)) * f.k;
+      add(new THREE.BoxGeometry(0.05 * f.k + 0.01, h, len / steps * 1.15),
+        i % 2 ? GOLD : CREST_LIGHT,
+        [0, topY + h / 2 - 0.02 * f.k, f.headZ + len / 2 - t * len, -0.18 + 0.36 * t * 0]);
+    }
+    add(new THREE.BoxGeometry(0.07 * f.k, 0.04 * f.k, len * 0.8), STEEL, [0, topY - 0.005, f.headZ]);
+    for (let i = 0; i < 4; i++) {
+      add(new THREE.BoxGeometry(0.05 * f.k, 0.09 * f.k, 0.045 * f.k),
+        i % 2 ? GOLD : CREST_LIGHT,
+        [0, topY - (0.06 + i * 0.085) * f.k, f.headZ - len / 2 - 0.03 * f.k - i * 0.012 * f.k]);
+    }
+  } else {
+    // Low silver ridge.
+    const steps = 5;
+    const len = 0.26 * f.k;
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const h = (0.04 + 0.05 * Math.sin(Math.PI * t)) * f.k;
+      add(new THREE.BoxGeometry(0.035 * f.k + 0.008, h, len / steps * 1.1),
+        SILVER, [0, topY + h / 2 - 0.015 * f.k, f.headZ + len / 2 - t * len]);
+    }
+  }
 }
 
 // A draped cape: a curved sheet pinned at the shoulders, wrapped round the back,
@@ -251,10 +265,14 @@ function addPlate(add, f, captain) {
 }
 
 // Insignia group in body space for `rank` ('captain' | 'lieutenant').
-export function createOfficerInsignia(rank, bodyVariant) {
+// `hasShield` only matters for a goblin/goblin-elite kit (f.skullPole): with
+// a shield the off-hand is busy, so the trophy pole stays strapped to the
+// back as before; without one it moves into the free hand.
+export function createOfficerInsignia(rank, bodyVariant, hasShield = false) {
   const f = fitFor(bodyVariant);
   const variantKey = Object.keys(FITS).find(k => FITS[k] === f);
-  const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}`, () => buildKit(rank, f));
+  const heldInHand = !!f.skullPole && !hasShield;
+  const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}.${heldInHand}`, () => buildKit(rank, f, heldInHand));
   const material = cachedMaterial('officer.kitMat', () =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   const group = new THREE.Group();
@@ -267,12 +285,12 @@ export function createOfficerInsignia(rank, bodyVariant) {
 // of a type shares one object. Only what the model and animation read changes.
 const _officerDefs = new WeakMap();
 export function officerDefOf(typeDef) {
-  if (!typeDef || (typeDef.weaponType === 'sword' && !typeDef.clubWeapon && !typeDef.rangedWeaponType)) {
+  if (!typeDef || (typeDef.weaponType === 'sword' && !typeDef.clubWeapon && !typeDef.weaponModel && !typeDef.rangedWeaponType)) {
     return typeDef;
   }
   let def = _officerDefs.get(typeDef);
   if (!def) {
-    def = { ...typeDef, weaponType: 'sword', clubWeapon: false, rangedWeaponType: undefined };
+    def = { ...typeDef, weaponType: 'sword', clubWeapon: false, weaponModel: undefined, rangedWeaponType: undefined };
     _officerDefs.set(typeDef, def);
   }
   return def;

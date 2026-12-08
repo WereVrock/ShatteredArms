@@ -29,6 +29,7 @@
 
 import { raceSupportsUndead } from '../config/RaceConfig.js';
 import { UnitTypes } from '../config/UnitTypes.js';
+import { SettingsStore } from '../ui/settings/SettingsStore.js';
 
 const FAMILIES = {
   spear:    { shielded: 'spearman',   unshielded: 'spearmanNoShield' },
@@ -118,7 +119,12 @@ const ORC_TYPE_IDS = [
 const TROLL_TYPE_IDS = [
   'troll',
   'trollJuvenile',
-  'trollYoungling'
+  'trollYoungling',
+  // Goblin slaves driven ahead of the clan — cheap bodies to soak the
+  // first blows while the trolls close. Not goblin-army units: they only
+  // enter the pool through the troll army filter below.
+  'goblinSlave',
+  'goblinSlaveShortSpearman'
 ];
 
 // Army race selection (campaign start and Custom Battle palette). Limits what
@@ -159,17 +165,30 @@ export const ARMY_RACES = [
   {
     id: 'orc',
     name: 'Orcs',
-    description: 'Orc horde: huge, strong and badly disciplined. Warriors, spearmen, archers, brutes and beast riders.'
+    description: 'Orc horde: huge, strong and badly disciplined. Warriors, spearmen, archers, brutes and chargob riders.'
   },
   {
     id: 'troll',
     name: 'Trolls',
-    description: 'Troll clan: few, huge and regenerating. Club-swinging giants, and the young they drive ahead of them.'
+    description: 'Troll clan: few, huge and regenerating. Club-swinging giants, the young they drive ahead of them, and goblin slaves driven ahead of all of them.'
   }
 ];
 
 export function armyRaceId(id) {
   return ARMY_RACES.some(r => r.id === id) ? id : 'free';
+}
+
+// ARMY_RACES entries worth showing in a picker: elf/dwarf/orc/troll are
+// experimental content, hidden until the player opts in (Settings ›
+// Gameplay › Experimental features — same gate as Saga and the
+// experimental AI tier; see ChampionConfig.areChampionsEnabled for the
+// established pattern). 'free' still includes every race once picked —
+// only the DEDICATED single-race entries are gated.
+const EXPERIMENTAL_ARMY_RACE_IDS = new Set(['elf', 'dwarf', 'orc', 'troll']);
+
+export function visibleArmyRaces() {
+  if (SettingsStore.get().enableTestFeatures === true) return ARMY_RACES;
+  return ARMY_RACES.filter(r => !EXPERIMENTAL_ARMY_RACE_IDS.has(r.id));
 }
 
 function isEliteGoblin(typeId) {

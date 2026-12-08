@@ -121,7 +121,18 @@ function giantClubLayer() {
   `;
 }
 
+// Orc Brute's double-bitted battle axe.
+function battleAxeLayer() {
+  return `
+    <rect x="32" y="12" width="8" height="80" fill="#4a3018"/>
+    <path d="M 33 22 L 8 12 Q -2 32 8 52 L 33 42 Z" fill="#c0c0c0"/>
+    <path d="M 39 22 L 64 12 Q 74 32 64 52 L 39 42 Z" fill="#c0c0c0"/>
+    <rect x="30" y="20" width="12" height="24" fill="#6a6a70"/>
+  `;
+}
+
 const WEAPON_LAYERS = {
+  battleAxe: battleAxeLayer,
   giantClub: giantClubLayer,
   sword: swordLayer,
   spear: spearLayer,
@@ -315,7 +326,7 @@ export function unitIconSvg(unitTypeDef, isUndead) {
     ? clubLayer
     : ((unitTypeDef && unitTypeDef.rangedWeaponType === 'crossbow')
         ? crossbowLayer
-        : (WEAPON_LAYERS[weaponType] || spearLayer));
+        : (WEAPON_LAYERS[unitTypeDef?.weaponModel || weaponType] || spearLayer));
   parts.push(weaponBuilder());
 
   if (unitTypeDef && unitTypeDef.race === 'goblin') {

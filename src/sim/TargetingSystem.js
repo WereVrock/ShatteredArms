@@ -192,6 +192,7 @@ export class TargetingSystem {
       const searchRadiusSq = searchRadius * searchRadius;
       const currentTarget = soldier.targetId ? byId.get(soldier.targetId) : null;
       const targetStillValid = currentTarget && currentTarget.isAlive() &&
+        !(currentTarget.leapUntargetableTicks > 0) &&
         this._distsq(soldier, currentTarget) <= searchRadiusSq;
 
       // Cooldown fast-path: if this soldier is marching, has no current
@@ -430,6 +431,10 @@ _findNearestEnemy(soldier, searchRadius) {
     for (const other of candidates) {
       if (other.teamId === soldier.teamId) continue;
       if (!other.isAlive()) continue;
+      // Mid-leap or in the grace beat after landing: no new attack may be
+      // aimed at him (CombatConfig.leap.untargetableTicks). Already-locked
+      // targets are dropped by the targetStillValid check above, not here.
+      if (other.leapUntargetableTicks > 0) continue;
 
       const dx = other.pos.x - soldier.pos.x;
       const dz = other.pos.z - soldier.pos.z;

@@ -17,6 +17,7 @@ import { RoutingExtractionSystem } from './RoutingExtractionSystem.js';
 import { BloodThrallSystem } from './BloodThrallSystem.js';
 import { OrphanedMountSystem } from './OrphanedMountSystem.js';
 import { SpearWallSystem } from './SpearWallSystem.js';
+import { RootSystem } from './RootSystem.js';
 import { LeapSystem } from './LeapSystem.js';
 import { HoundSystem } from './HoundSystem.js';
 import { ChargobSystem } from './ChargobSystem.js';
@@ -84,6 +85,7 @@ export class BattleSimulation {
     // (only while terrain exists); read through SpearWall.js by movement,
     // formation layout, combat and the cavalry AI.
     this.spearWallSystem = new SpearWallSystem();
+    this.rootSystem = new RootSystem();
     this.leapSystem = new LeapSystem(this.spatialGrid);
     // Goblin hounds (unit.companions). Runs before TargetingSystem.
     this.houndSystem = new HoundSystem(this.spatialGrid);
@@ -232,6 +234,11 @@ getAllSoldiers() {
       unit.update(this.deltaSeconds, this.unitsById, this.terrain);
     }
     if (prof) prof.mark('unitUpdate');
+
+    // Reads this tick's formationRank (just written above), so a man who
+    // died this tick and was replaced at rank 0 roots immediately, and a
+    // broken shield drops him out just as fast.
+    this.rootSystem.update(this.units);
 
     this.spatialGrid.rebuild(allSoldiers);
     // Same positions as the grid: lets targeting skip scans that cannot hit.

@@ -11,6 +11,7 @@ import { LodTier } from './LodConfig.js';
 import { getTeamColor } from './TeamColors.js';
 import { GraphicsMode } from './GraphicsMode.js';
 import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
+import { BloodPoolInstancer } from './BloodEffects.js';
 
 const HORSE_FLEE_CHANCE = 0.15;
 
@@ -35,7 +36,7 @@ class PlantedWeapon {
     const type = soldier.unitTypeDef;
     const variant = soldier.bodyVariant;
     SoldierMeshFactory.setTier(tier);
-    const weapon = WeaponViewFactory.createForWeaponType(type.weaponType, variant, false, getTeamColor(soldier.teamId));
+    const weapon = WeaponViewFactory.createForWeaponType(type.weaponType, variant, false, getTeamColor(soldier.teamId), type.weaponModel);
     SoldierMeshFactory.setTier(LodTier.DETAILED);
     if (variant === 'goblin' || variant === 'goblinElite') {
       weapon.scale.setScalar(GOBLIN_WEAPON_SCALE);
@@ -195,6 +196,7 @@ export class DeathEffects {
     this.instancer = instancer;
     this.props = new Set();
     this._planted = [];
+    this._bloodPool = new BloodPoolInstancer(scene);
   }
 
   // Call for every soldier view before its sync.
@@ -207,6 +209,13 @@ export class DeathEffects {
     }
     if (view.deathHandled) return;
     view.deathHandled = true;
+
+    // A static decal, not an animation — spawn it even when
+    // disableAnimations is on (that flag is a perf knob for per-frame
+    // motion, not a reason to drop gore the player asked to see).
+    if (GraphicsMode.showGore) {
+      this._bloodPool.spawn(s.pos.x, ActiveTerrain.heightAt(s.pos.x, s.pos.z), s.pos.z);
+    }
     if (GraphicsMode.disableAnimations) return;
 
     const type = s.unitTypeDef;
@@ -219,7 +228,7 @@ export class DeathEffects {
     }
 
     const chance = STICK_CHANCE[type.weaponType];
-    if (chance && view.weapon && type.mountType !== 'beast' && !type.clubWeapon
+    if (chance && view.weapon && !type.scytheWeapon && !type.clubWeapon
         && s.bodyVariant !== 'goblinSlave' && Math.random() < chance
         && !this._inWater(s)) {
       view.weaponDropped = true;

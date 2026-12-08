@@ -203,3 +203,318 @@ html.touch-ui:has(#mainMenu:not(.hidden)) .touch-orient {
     pointer-events: none;
   }
 }
+
+/* --- custom battle setup ---------------------------------------------- */
+/* CustomBattleSetup.js is built for a mouse: 18px steppers, hover-only
+   mirror-button feedback, and three dropdown rows laid out as plain
+   inline labels. None of that is unusable on a phone, just cramped and
+   fiddly — so this section only enlarges tap targets and re-flows rows,
+   it never changes what the screen does. Several targets (the AI-tier
+   buttons, the mirror button, the three <select> rows) carry their
+   sizing as an inline style.cssText from JS, which beats a plain
+   selector of equal weight; those rules need !important here. */
+
+/* Bigger tap targets everywhere on this screen, not just under the
+   narrow-portrait layout below — a tablet in landscape still has thumbs,
+   and none of these sizes hurt a wider touch screen. */
+html.touch-ui .custom-role-btn,
+html.touch-ui .custom-mirror-btn,
+html.touch-ui .custom-fill-btn,
+html.touch-ui .custom-add-btn {
+  min-height: 34px;
+  padding: 6px 12px !important;
+  font-size: 12px !important;
+}
+
+html.touch-ui .ai-tier-picker button.ai-tier-btn {
+  min-height: 30px;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+}
+
+html.touch-ui .size-stepper-btn {
+  width: 30px;
+  height: 30px;
+  font-size: 16px;
+}
+
+/* Room for the bigger remove button below, so it never overlaps the
+   unit name. */
+html.touch-ui .custom-team-unit {
+  padding: 6px 30px 6px 6px;
+}
+html.touch-ui .custom-team-unit-remove {
+  top: 0;
+  right: 0;
+  padding: 6px 9px;
+  font-size: 18px;
+}
+
+/* The race / biome / ruin rows are a bare <label> with a span and a
+   <select> inline — fine on a mouse, but the select is too narrow to
+   read or tap reliably on a phone. Give the row its own line and let
+   the select take the rest of the width. */
+html.touch-ui .custom-biome-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+html.touch-ui .custom-biome-row select {
+  flex: 1 1 160px;
+  min-height: 32px !important;
+  font-size: 13px !important;
+  padding: 5px 8px !important;
+}
+
+@media (orientation: portrait) and (max-width: 700px) {
+  /* Use nearly the full screen width — the panel's PC sizing (40px of
+     margin, a 1400px cap) is tuned for a desktop window, not a phone. */
+  html.touch-ui .custom-battle-panel {
+    width: calc(100vw - 16px);
+    max-width: 100%;
+    max-height: calc(100vh - 16px);
+    padding: 4px 8px;
+  }
+
+  /* The PC layout gives each team strip and the palette a flex-shared
+     slice of the panel height and scrolls the roster INSIDE that slice
+     (see the comment on .custom-battle-panel in style.css). On a short
+     phone screen the bigger touch buttons below mean a team's header
+     alone can exceed its slice; a flex item shrunk past its content's
+     height just overflows past its own box (nothing here clips it),
+     painting over whatever section follows. Simpler and safer on a
+     phone: let every section take its natural height and scroll the
+     WHOLE panel as one list instead of three nested scrollers. */
+  html.touch-ui .custom-team-strip,
+  html.touch-ui .custom-palette-section {
+    flex: 0 0 auto;
+    min-height: 0;
+    padding: 6px 8px;
+  }
+  html.touch-ui .custom-team-units,
+  html.touch-ui .custom-palette {
+    overflow: visible;
+    max-height: none;
+  }
+
+  /* One roster tile per row: at 208px fixed width the stepper and
+     remove button are workable on a mouse but too close together for a
+     thumb. Full width gives every control its own room. */
+  html.touch-ui .custom-team-unit {
+    flex: 1 1 100%;
+  }
+
+  /* Two palette cards per row instead of however many 110px cards fit —
+     a card that is mostly the +Blue/+Red buttons needs more than 110px
+     of thumb room. */
+  html.touch-ui .custom-palette-card {
+    flex: 1 1 calc(50% - 6px);
+    width: auto;
+  }
+
+  /* Stacked, full-width action buttons: Start / Reset / Back side by
+     side at this width leaves each one a sliver. */
+  html.touch-ui .custom-actions {
+    flex-direction: column;
+  }
+  html.touch-ui .custom-actions button {
+    /* .custom-back carries flex: 0 0 140px !important from style.css — a
+       sane WIDTH basis in the desktop row layout, but taken as a HEIGHT
+       basis once .custom-actions above switches to a column, which blew
+       the Back button up into most of the screen. Same !important
+       weight is needed to win over that rule. */
+    flex: 0 0 auto !important;
+    width: 100%;
+    min-height: 40px;
+    font-size: 14px;
+  }
+}
+
+/* --- custom battle setup: mobile 3-tab layout ---------------------------
+   CustomBattleSetup renders a completely different layout on a touch
+   device (see _buildMobileLayout): three tabs, Red / Blue / Settings.
+   Red and Blue are ONLY the Added/Available card split for that team —
+   every pixel goes to cards, nothing else. Settings holds everything
+   that isn't a per-card add target: both teams' headers (role, mirror,
+   fill, AI tier), race/biome/ruin, and Start/Reset/Back. Unconditional
+   on html.touch-ui (not gated to narrow portrait, unlike the rest of
+   this section) because the split itself — not just the tap target
+   sizes — is the point on a thumb-driven screen, tablets included. */
+
+html.touch-ui .custom-mobile-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 4px;
+}
+
+html.touch-ui .custom-mobile-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+/* flex: 1 1 0 (not ...50%) so the row splits evenly across however many
+   tabs there are — three now, not pinned to a two-tab width. */
+html.touch-ui .custom-mobile-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 7px 2px;
+  min-height: 32px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 0.2px;
+  border-radius: 5px;
+  border: 1px solid #3a4a5e;
+  background: rgba(0, 0, 0, 0.35);
+  color: #9ab;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.touch-ui .custom-mobile-tab-red { border-color: #993d3d; }
+html.touch-ui .custom-mobile-tab-blue { border-color: #3d6b99; }
+html.touch-ui .custom-mobile-tab-red.active {
+  background: linear-gradient(180deg, rgba(153, 61, 61, 0.4) 0%, rgba(48, 24, 24, 0.9) 100%);
+  border-color: #c96a6a;
+  color: #fff0f0;
+}
+html.touch-ui .custom-mobile-tab-blue.active {
+  background: linear-gradient(180deg, rgba(61, 107, 153, 0.4) 0%, rgba(24, 34, 48, 0.9) 100%);
+  border-color: #6a9ac9;
+  color: #f0f6ff;
+}
+html.touch-ui .custom-mobile-tab-settings.active {
+  background: linear-gradient(180deg, rgba(120, 120, 120, 0.4) 0%, rgba(40, 40, 40, 0.9) 100%);
+  border-color: #aaa;
+  color: #fff;
+}
+
+/* --- Settings tab: everything else, scrolling as one list. ------------- */
+
+html.touch-ui .custom-mobile-settings {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+/* Both team headers live here now (no unit list under either — that's
+   the Red/Blue tab's job), so each only needs its own content height. */
+html.touch-ui .custom-mobile-settings > .custom-team-strip {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin: 0;
+}
+
+/* --- Red/Blue tabs: Added/Available split, as compact as possible. ----- */
+
+html.touch-ui .custom-mobile-split {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 4px;
+}
+
+html.touch-ui .custom-mobile-pane {
+  flex: 1 1 50%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #3a4a5e;
+  border-radius: 5px;
+  padding: 1px 4px 4px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.2);
+  overflow: hidden;
+}
+
+/* Small, uppercase label instead of the desktop palette title — just
+   enough to tell the two panes apart, not a whole line of chrome. */
+html.touch-ui .custom-mobile-pane-title {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: #789;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin: 2px 0;
+}
+
+/* !important: these elements also carry .custom-team-units /
+   .custom-palette for tile/card styling, and the narrow-portrait rule
+   above sets THOSE classes to overflow: visible (appropriate for the
+   desktop two-strips layout, which scrolls the whole panel instead) —
+   wrong here, where each half must scroll inside its own fixed pane. */
+html.touch-ui .custom-mobile-added-units,
+html.touch-ui .custom-mobile-available-cards {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto !important;
+  max-height: none;
+  gap: 4px !important;
+}
+
+/* Compact roster tile: smaller icon and tighter padding than the
+   desktop/narrow-portrait default, so more rows fit — the stepper
+   buttons keep their touch-friendly size (set elsewhere), only the
+   surrounding chrome shrinks. */
+html.touch-ui .custom-mobile-added-units .custom-team-unit {
+  flex: 1 1 100%;
+  padding: 3px 26px 3px 4px;
+  gap: 4px;
+}
+html.touch-ui .custom-mobile-added-units .custom-team-unit-icon {
+  flex-basis: 26px;
+  width: 26px;
+  height: 26px;
+}
+
+/* Three cards per row instead of two: with no +Blue/+Red button row to
+   fit, a narrower card is still comfortably tappable, and the whole
+   point of this tab is showing as many as possible. calc() accounts for
+   two 4px gaps across three columns. */
+html.touch-ui .custom-mobile-palette-card {
+  cursor: pointer;
+  /* content-box would push padding/border outside this flex-basis,
+     overflowing the row and forcing fewer columns than intended — see
+     the long-form explanation this replaced in git history. */
+  box-sizing: border-box;
+  flex: 1 1 calc(33.333% - 4px) !important;
+  width: auto !important;
+  padding: 3px 3px !important;
+  gap: 1px !important;
+}
+html.touch-ui .custom-mobile-palette-card .custom-palette-icon {
+  width: 24px;
+  height: 24px;
+}
+html.touch-ui .custom-mobile-palette-card .custom-palette-name {
+  font-size: 9px;
+  min-height: 0;
+  line-height: 1.15;
+}
+
+/* The power/soldier badge row (PowerBadge.js) is always the first child
+   when present (inserted before the icon) and sets its own inline
+   styles, so only an !important override beats it. At 3-per-row this
+   card is too narrow for the desktop badge size — shrink the row itself
+   and, via the extra specificity of the nested selector, the two badge
+   divs inside it (selected positionally: PowerBadge.js gives them no
+   class to hook). */
+html.touch-ui .custom-mobile-palette-card > div:first-child {
+  gap: 2px !important;
+  margin: 2px 0 !important;
+}
+html.touch-ui .custom-mobile-palette-card > div:first-child > div {
+  font-size: 8px !important;
+  padding: 0 3px !important;
+  letter-spacing: 0 !important;
+}

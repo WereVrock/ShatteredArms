@@ -51,7 +51,6 @@
 // Geometries and materials are cached (MeshCache.js): never dispose them.
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
-import { facetModel } from './Facet.js';
 import {
   mergeGeometries,
   mergeColoredGeometries,
@@ -69,8 +68,8 @@ const SIZE_SPREAD = 0.08;
 // Per-instance, per-axis spread on top of that.
 const AXIS_SPREAD = 0.04;
 
-// Riderless, so only a placeholder for the composer's rider.position.y line.
-const RIDER_MOUNT_HEIGHT = 0.85;
+// Seat of a rider (orc chargob rider); unused by the riderless beasts.
+const RIDER_MOUNT_HEIGHT = 0.6;
 
 const LEG_TOP_Y = 0.36;
 const LEG_LENGTH = 0.36;
@@ -203,10 +202,6 @@ const DETAIL = {
   }
 };
 
-// Tier 0: the detailed beast at a mid ring count, then cut into facets.
-DETAIL.closeup = {
-  ...DETAIL.detailed, key: 'c', sub: 2, radial: 12, sw: 8, sh: 6, tubeRadial: 6, legSeg: 8
-};
 
 // =========================================================================
 // small helpers
@@ -1188,15 +1183,24 @@ function buildChargob(d, teamColor, seed) {
     s * (1 + (info.ay * 2 - 1) * AXIS_SPREAD),
     s * (1 + (info.az * 2 - 1) * AXIS_SPREAD)
   );
-  group.userData.riderMountHeight = RIDER_MOUNT_HEIGHT;
+  group.userData.riderMountHeight = RIDER_MOUNT_HEIGHT * group.scale.y / CHARGOB_SCALE;
+  // Rider leg pose over the broad barrel (SoldierView._applyWalkCycle).
+  group.userData.riderThighOutRad     = 1.05;
+  group.userData.riderThighOutX       = 0.11;
+  group.userData.riderThighForwardZ   = 0.06;
+  group.userData.riderThighForwardRad = 0.70;
+  group.userData.riderShinBackRad     = 0.75;
   return group;
 }
 
 // `seed` is the soldier id handed over by SoldierMeshFactory; it selects the
 // variant and the per-instance numbers, so a beast keeps its look across LOD
 // tiers.
+// Tier 0 is the close-up camera, so it gets the full smooth detailed build,
+// same as tier 1 - flat-faceting an already-smooth sculpted body just made
+// the closest camera distance look worse than the one further out.
 export function createCloseupChargobBeast(teamColor, seed) {
-  return facetModel(buildChargob(DETAIL.closeup, teamColor, seed));
+  return buildChargob(DETAIL.detailed, teamColor, seed);
 }
 
 export function createChargobBeast(teamColor, seed) {

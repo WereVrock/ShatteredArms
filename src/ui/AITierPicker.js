@@ -32,6 +32,7 @@
 // pattern.
 
 import { AITierPreference } from '../config/AITierPreference.js';
+import { SettingsStore } from './settings/SettingsStore.js';
 
 const OPTIONS = [
   {
@@ -104,7 +105,14 @@ export class AITierPicker {
     const padH  = this._compact ? '10px' : '16px';
     const fontSize = this._compact ? '11px' : '12px';
 
-    for (const opt of OPTIONS) {
+    // The experimental tier is untested-ideas territory — hidden behind
+    // Settings › Gameplay › Experimental features, same gate as Saga and
+    // the non-human army races (SettingsStore.enableTestFeatures).
+    const visibleOptions = SettingsStore.get().enableTestFeatures === true
+      ? OPTIONS
+      : OPTIONS.filter(opt => opt.id !== 'experimental');
+
+    for (const opt of visibleOptions) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ai-tier-btn';

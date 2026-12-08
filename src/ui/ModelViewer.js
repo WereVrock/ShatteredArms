@@ -7,30 +7,19 @@ import * as THREE from 'three';
 import { FormationFactory } from '../sim/FormationFactory.js';
 import { SoldierView } from '../render/SoldierView.js';
 import { UnitTypes } from '../config/UnitTypes.js';
-import { Gait } from '../sim/Gait.js';
+import { ANIMATIONS, detectAnimations, playAnimation, moveSpeedOf, resetPose } from '../render/AnimationCatalog.js';
 import { raceOf, raceSupportsUndead } from '../config/RaceConfig.js';
 import { watchContextLoss } from '../render/ContextRecovery.js';
 import { ContactShadowView } from '../render/ContactShadowView.js';
+import { GraphicsMode } from '../render/GraphicsMode.js';
+import { LOD_TIER_NAMES } from '../render/LodConfig.js';
+import { ModelViewerSession } from './ModelViewerSession.js';
 
 const LIGHT_GAIN = (parseInt(THREE.REVISION, 10) >= 155) ? Math.PI : 1;
 const FACING = Math.PI / 2;            // +X
 const SPACING = 0.9;
 const TILE = 4;                        // ground checker tile (world units)
 const WRAP = TILE * 10;                // seamless wrap distance for walking
-
-const ANIMATIONS = [
-  { id: 'idle', label: 'Idle' },
-  { id: 'walk', label: 'Walk' },
-  { id: 'run', label: 'Run' },
-  { id: 'attack', label: 'Attack (loop)' },
-  { id: 'block', label: 'Block (shield flash)' },
-  { id: 'command', label: 'Officer command (sword)' },
-  { id: 'ranged', label: 'Bow / crossbow draw' },
-  { id: 'spear', label: 'Spear raised' },
-  { id: 'rout', label: 'Routing (flag)' },
-  { id: 'knocked', label: 'Knocked down' },
-  { id: 'death', label: 'Death (loop)' }
-];
 
 const FORMATIONS = [
   { id: 1, label: '1 soldier' },
@@ -95,8 +84,12 @@ export class ModelViewer {
       unitId: first.key + (first.undead ? ':u' : ''),
       team: 'blue',
       formation: 1,
-      anim: 'idle'
+      anim: 'idle',
+      tier: GraphicsMode.modelDetail
     };
+    // After a reload, pick up where the viewer was (unless that race is gone).
+    const saved = ModelViewerSession.load();
+    if (saved && this._races.some(r => r.id === saved.raceId)) Object.assign(this._state, saved);
     this._available = ANIMATIONS;
     this._views = [];
     this._soldiers = [];
@@ -104,10 +97,10 @@ export class ModelViewer {
     this._unit = null;
     this._anchor = { x: 0, z: 0 };
     this._cam = { az: 0.9, el: 0.28, dist: 6, target: 1.0 };
-    this._clock = 0;
-    this._attackTimer = 0;
-    this._deathTimer = 0;
+    this._animTime = 0;
+    this._animPrev = -1;
     this._last = performance.now();
+    GraphicsMode.forceAnimations = true;
 
     this._buildDom();
     this._buildScene();
@@ -126,6 +119,8 @@ export class ModelViewer {
     this._renderer.dispose();
     this._root.remove();
     this._root = null;
+    GraphicsMode.forceAnimations = false;
+    ModelViewerSession.clear();
     if (this._onClose) this._onClose();
   }
 
@@ -184,6 +179,9 @@ export class ModelViewer {
       (v) => { this._state.formation = Number(v); this._rebuildUnit(); });
     select('Team', [{ id: 'blue', label: 'Blue' }, { id: 'red', label: 'Red' }], this._state.team,
       (v) => { this._state.team = v; this._rebuildUnit(); });
+    const tierOptions = Object.entries(LOD_TIER_NAMES).map(([id, label]) => ({ id: Number(id), label }));
+    select('LOD', tierOptions, this._state.tier,
+      (v) => { this._state.tier = Number(v); this._rebuildUnit(); });
 
     const zoom = document.createElement('label');
     zoom.style.cssText = 'display:flex;flex-direction:column;gap:2px';
@@ -227,19 +225,69 @@ export class ModelViewer {
     document.body.appendChild(root);
     this._root = root;
 
-    // Orbit controls (mouse and touch via pointer events).
-    let drag = null;
+    // Orbit controls (mouse and touch via pointer events). A single
+    // pointer orbits, as before; a second one down switches to pinch-zoom
+    // (both pointers tracked in `pointers`, keyed by pointerId — Pointer
+    // Events fire independently per finger, there's no built-in gesture).
+    const pointers = new Map(); // pointerId -> {x, y}
+    let dragPointerId = null;
+    let pinchStartDist = 0;
+    let pinchStartCamDist = 1;
+
+    const pinchDistance = () => {
+      const [a, b] = pointers.values();
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+
     this._canvas.addEventListener('pointerdown', (e) => {
-      drag = { x: e.clientX, y: e.clientY };
-      this._canvas.setPointerCapture(e.pointerId);
+      // Capture is best-effort: losing it just means a drag can end early
+      // if the finger leaves the canvas, not that tracking should abort.
+      try { this._canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) {
+        dragPointerId = e.pointerId;
+      } else if (pointers.size === 2) {
+        // A second finger always starts a fresh pinch, even mid-drag.
+        dragPointerId = null;
+        pinchStartDist = pinchDistance();
+        pinchStartCamDist = this._cam.dist;
+      }
     });
     this._canvas.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      this._cam.az -= (e.clientX - drag.x) * 0.008;
-      this._cam.el = Math.max(-0.1, Math.min(1.45, this._cam.el + (e.clientY - drag.y) * 0.006));
-      drag.x = e.clientX; drag.y = e.clientY;
+      if (!pointers.has(e.pointerId)) return;
+
+      if (pointers.size >= 2) {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pinchStartDist > 0) {
+          const d = pinchDistance();
+          // Fingers moving apart (d grows) zooms in (dist shrinks), the
+          // same sense a map or photo app pinch uses.
+          this._cam.dist = Math.max(1.5, Math.min(40, pinchStartCamDist * (pinchStartDist / d)));
+          this._zoomInput.value = String(this._cam.dist);
+        }
+        return;
+      }
+
+      if (dragPointerId !== e.pointerId) return;
+      const prev = pointers.get(e.pointerId);
+      this._cam.az -= (e.clientX - prev.x) * 0.008;
+      this._cam.el = Math.max(-0.1, Math.min(1.45, this._cam.el + (e.clientY - prev.y) * 0.006));
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     });
-    const end = () => { drag = null; };
+    const end = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size === 1) {
+        // One finger remains: resume orbiting from ITS current position,
+        // not wherever it was when the pinch started — otherwise lifting
+        // the other finger snaps the view toward that stale delta.
+        const [[id, pos]] = pointers;
+        dragPointerId = id;
+        pointers.set(id, pos);
+      } else {
+        dragPointerId = null;
+      }
+      pinchStartDist = 0;
+    };
     this._canvas.addEventListener('pointerup', end);
     this._canvas.addEventListener('pointercancel', end);
     this._canvas.addEventListener('wheel', (e) => {
@@ -323,18 +371,9 @@ export class ModelViewer {
     sel.value = this._state.unitId;
   }
 
-  // Only the animations this unit can actually play.
-  _refreshAnimOptions() {
-    const views = this._views;
-    const can = {
-      block: this._soldiers.some(s => s.hasShield),
-      command: views.some(v => v._isSword),
-      ranged: views.some(v => v._isBow),
-      spear: views.some(v => v.soldier.unitTypeDef.weaponType === 'spear' &&
-        !v.soldier.unitTypeDef.mountType),
-      rout: !this._current.undead
-    };
-    this._available = ANIMATIONS.filter(a => can[a.id] !== false);
+  // Lists what a scan of this unit found it can play.
+  _refreshAnimOptions(found) {
+    this._available = found;
     const sel = this._animSel;
     sel.innerHTML = '';
     for (const a of this._available) {
@@ -355,7 +394,7 @@ export class ModelViewer {
     let count = this._state.formation;
     if (count === 0) count = (def.preferredRows ? def.preferredRows * 6 : 24);
 
-    const unit = FormationFactory.createUnitWithCount({
+    const makeUnit = () => FormationFactory.createUnitWithCount({
       id: 'model-view',
       teamId: this._state.team,
       unitTypeDef: def,
@@ -366,6 +405,7 @@ export class ModelViewer {
       spacing: SPACING,
       isUndead: entry.undead
     });
+    const unit = makeUnit();
     this._unit = unit;
 
     const list = unit.soldiers.slice();
@@ -380,6 +420,7 @@ export class ModelViewer {
       radius = Math.max(radius, Math.hypot(off.x, off.z));
       const view = new SoldierView(s, this._scene);
       view._maybeUpdateLod = () => {};
+      if (this._state.tier !== view._tier) view._buildModel(this._state.tier);
       this._views.push(view);
       this._soldiers.push(s);
       this._offsets.push(off);
@@ -388,34 +429,22 @@ export class ModelViewer {
     }
     this._cam.dist = Math.max(4.5, radius * 2.4 + 3.5);
     this._zoomInput.value = String(this._cam.dist);
-    this._refreshAnimOptions();
+    this._refreshAnimOptions(detectAnimations(makeUnit(), this._state.tier));
     this._applyAnim();
   }
 
   _applyAnim() {
-    const a = this._state.anim;
-    this._attackTimer = 0;
-    this._deathTimer = 0;
-    this._moveSpeed = 0;
+    this._anim = ANIMATIONS.find(a => a.id === this._state.anim) || ANIMATIONS[0];
+    this._animTime = 0;
+    this._animPrev = -1;
     for (let i = 0; i < this._soldiers.length; i++) {
       const s = this._soldiers[i];
-      const view = this._views[i];
-      s.state = 'idle';
-      s.isRouting = false;
-      s.spearRaiseAmount = 0;
-      s.gaitRunning = false;
+      resetPose(s);
       s.facing = FACING;
-      view.setAimTarget(s.pos.x + 20, s.pos.z);
+      this._views[i].setAimTarget(s.pos.x + 20, s.pos.z);
     }
-    if (a === 'walk') this._moveSpeed = 1;
-    if (a === 'run') {
-      this._moveSpeed = 1;
-      for (const s of this._soldiers) s.gaitRunning = true;
-    }
-    if (a === 'spear') for (const s of this._soldiers) s.spearRaiseAmount = 1;
-    if (a === 'rout') for (const s of this._soldiers) s.isRouting = true;
-    if (a === 'knocked') for (const s of this._soldiers) s.state = 'knockedDown';
-    if (a === 'ranged') for (const s of this._soldiers) s.bowDrawMaxTicks = 45;
+    // Every selection change ends up here.
+    ModelViewerSession.save(this._state);
   }
 
   // --- frame -------------------------------------------------------------
@@ -425,20 +454,16 @@ export class ModelViewer {
     this._raf = requestAnimationFrame((t) => this._frame(t));
     const dt = Math.min(0.1, (now - this._last) / 1000);
     this._last = now;
-    this._clock += dt;
     this._step(dt);
     this._placeCamera();
     this._renderer.render(this._scene, this._camera);
   }
 
   _step(dt) {
-    const a = this._state.anim;
     const soldiers = this._soldiers;
+    const speed = moveSpeedOf(this._anim, soldiers[0]);
 
-    if (this._moveSpeed > 0 && soldiers.length) {
-      const run = a === 'run';
-      const base = soldiers[0].effectiveMoveSpeed || 1.5;
-      const speed = run ? base * Gait.runSpeedMult(soldiers[0].unitTypeDef) : base;
+    if (speed > 0) {
       this._anchor.x += speed * dt;
       if (this._anchor.x > WRAP) {
         const d = WRAP * 2;
@@ -453,31 +478,9 @@ export class ModelViewer {
       s.pos.z = this._anchor.z + this._offsets[i].z;
     }
 
-    if (a === 'attack' || a === 'block' || a === 'command') {
-      this._attackTimer -= dt;
-      if (this._attackTimer <= 0) {
-        this._attackTimer = a === 'command' ? 2.4 : 1.1;
-        for (let i = 0; i < this._views.length; i++) {
-          const v = this._views[i];
-          if (a === 'attack') v.triggerAttackAnim();
-          else if (a === 'block') v.triggerBlockFlash();
-          else v.triggerCommandGesture();
-        }
-      }
-    } else if (a === 'ranged') {
-      // One draw cycle: cooldown counts down while the string is drawn, then resets.
-      const cycle = 45;
-      const phase = (this._clock * 15) % (cycle + 10);
-      for (const s of soldiers) {
-        s.state = 'ranged';
-        s.attackCooldownTicks = phase < cycle ? Math.max(1, cycle - phase) : 0;
-      }
-    } else if (a === 'death') {
-      this._deathTimer += dt;
-      const dead = this._deathTimer > 0.6 && this._deathTimer < 4.2;
-      for (const s of soldiers) s.state = dead ? 'dead' : 'idle';
-      if (this._deathTimer >= 4.2) this._deathTimer = 0;
-    }
+    playAnimation(this._anim, soldiers, this._views, this._animPrev, this._animTime);
+    this._animPrev = this._animTime;
+    this._animTime += dt;
 
     for (const v of this._views) {
       v.sync(this._camera.position, EMPTY, dt);

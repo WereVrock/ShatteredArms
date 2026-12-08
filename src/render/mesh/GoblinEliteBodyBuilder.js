@@ -103,7 +103,7 @@ const HUMP_LOCAL_Z = -0.030;
 
 // seed: any integer (SoldierMeshFactory passes the soldier id). Omit for a
 // random look.
-export function createGoblinEliteBody(color, seed, tier = 1) {
+export function createGoblinEliteBody(color, seed, tier = 1, officer = false) {
   // Tier 3 and 4 (far): helm, shirt and rags stay, small gear and tusks go.
   const lite = tier >= 3;
   const look = rollGoblinLook(seed);
@@ -121,11 +121,12 @@ export function createGoblinEliteBody(color, seed, tier = 1) {
   const trimMat = templateMaterial(elite.trimColor, true);
 
   // Lower torso first (instancer audit), then the head group. The elite gets
-  // no random head cloth: the helm takes its place.
+  // no random head cloth: the helm takes its place. Officers go bare-headed
+  // (their rank is the skull pole, OfficerSkullPole.js).
   addLowerTorso(group, mat);
   const { head } = addGoblinHead(
-    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false, blocky: tier === 0, brow: false });
-  addEliteHelm(head, elite, helmMat, trimMat, tier === 0 ? 0.76 : 1);
+    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false, blocky: tier === 0, brow: officer });
+  if (!officer) addEliteHelm(head, elite, helmMat, trimMat, tier === 0 ? 0.76 : 1);
   if (elite.tusks !== 'none') {
     addEliteTusks(head, elite, templateMaterial(ELITE_TUSK_COLOR));
   }

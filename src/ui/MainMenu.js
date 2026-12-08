@@ -18,6 +18,8 @@ import { brandMarkSvg } from './BrandMark.js';
 import { createMenuCard, createMenuButton } from './MenuCard.js';
 import { MusicManager } from '../audio/MusicManager.js';
 import { showCredits } from './CreditsView.js';
+import { SettingsStore } from './settings/SettingsStore.js';
+import { VERSION } from '../config/Version.js';
 
 export class MainMenu {
   constructor(rootElement, { onScenarios, onCampaign, onSaga, onCustomBattle, onSettings, onMultiplayer, onHighScores, onModelView }) {
@@ -80,6 +82,31 @@ export class MainMenu {
       'text-shadow': '0 2px 4px rgba(0,0,0,0.8)'
     });
     brandPanel.appendChild(title);
+
+    // The whole game is beta, not any one feature — the stamp sits right
+    // under the game's own title, not on a menu card. Only shown while
+    // VERSION.beta is true (see Version.js; deploy.bat clears it for
+    // the deployed build).
+    if (VERSION.beta) {
+      const betaStamp = document.createElement('div');
+      betaStamp.textContent = 'BETA';
+      this._forceStyle(betaStamp, {
+        'display': 'inline-block',
+        'margin': '4px 0 0',
+        'padding': '0px 8px',
+        'font-size': '12px',
+        'font-weight': 'bold',
+        'letter-spacing': '0.2em',
+        'color': '#c0392b',
+        'border': '2px solid #c0392b',
+        'border-radius': '3px',
+        'transform': 'rotate(-9deg)',
+        'opacity': '0.8',
+        'pointer-events': 'none',
+        'text-shadow': 'none'
+      });
+      brandPanel.appendChild(betaStamp);
+    }
 
     const sub = document.createElement('p');
     sub.className = 'menu-subtitle menu-brand-subtitle';
@@ -147,35 +174,18 @@ export class MainMenu {
         'display': 'block'
       });
       list.appendChild(card);
+      return card;
     };
 
-    // BETA section: temporary tools, to be removed.
-    if (this.onModelView) {
-      const head = document.createElement('div');
-      head.textContent = 'BETA';
-      this._forceStyle(head, {
-        'margin': '8px 0 0',
-        'padding': '0 2px',
-        'font-size': '13px',
-        'font-weight': 'bold',
-        'letter-spacing': '0.2em',
-        'color': '#d8b878',
-        'border-bottom': '1px solid rgba(176,136,72,0.5)',
-        'text-shadow': '0 1px 2px rgba(0,0,0,0.8)'
-      });
-      list.appendChild(head);
-      pushCard({
-        name: 'Model View',
-        description: 'Pick any unit and animation and look at the model.',
-        onClick: () => this.onModelView()
-      });
-    }
     pushCard({
       name: 'Campaign',
       description: 'Fight a series of battles. Your army carries over between battles.',
       onClick: () => this.onCampaign()
     });
-    if (this.onSaga) {
+    // Experimental features (Saga, the non-human armies, the experimental
+    // AI tier) are hidden until the player opts in from Settings ›
+    // Gameplay — see SettingsStore.enableTestFeatures.
+    if (this.onSaga && SettingsStore.get().enableTestFeatures === true) {
       pushCard({
         name: 'Saga (Experimental)',
         description: 'The Unburied: a story campaign. Branching road, choices, deadlines, a necromancer behind you.',
@@ -206,6 +216,14 @@ export class MainMenu {
         name: 'High Scores',
         description: 'Top campaign scores for the current balance version.',
         onClick: () => this.onHighScores()
+      });
+    }
+    // Temporary tool, to be removed. Kept last in the list.
+    if (this.onModelView) {
+      pushCard({
+        name: 'Model View',
+        description: 'Pick any unit and animation and look at the model.',
+        onClick: () => this.onModelView()
       });
     }
     panel.appendChild(list);

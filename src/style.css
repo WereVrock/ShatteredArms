@@ -1445,7 +1445,7 @@ input, textarea {
 .menu-card, .champ-btn, .amv-btn, .cheat-btn, .profile-action, .profile-btn,
 .campaign-exit-option, .campaign-exit-cancel, .mp-btn, .lm-tab,
 .amv-split-btn, .amv-menu-item, .army-bar-tool-btn, .size-stepper-btn,
-.custom-add-btn, .custom-role-btn, .custom-mirror-btn, .champ-node,
+.custom-add-btn, .custom-role-btn, .custom-mirror-btn, .custom-fill-btn, .champ-node,
 .ai-tier-picker button, .mt-root button {
   background: linear-gradient(180deg, #2a2218 0%, #1a140e 100%) !important;
   border: 1px solid #6a4a1e !important;
@@ -1460,7 +1460,7 @@ input, textarea {
 .campaign-exit-cancel:hover, .mp-btn:hover, .lm-tab:hover,
 .amv-split-btn:hover, .amv-menu-item:hover, .army-bar-tool-btn:hover,
 .size-stepper-btn:hover:not(:disabled), .custom-add-btn:hover,
-.custom-role-btn:hover, .custom-mirror-btn:hover:not(:disabled),
+.custom-role-btn:hover, .custom-mirror-btn:hover:not(:disabled), .custom-fill-btn:hover:not(:disabled),
 .champ-node:hover:not(:disabled), .ai-tier-picker button:hover,
 .mt-root button:hover:not(:disabled) {
   background: linear-gradient(180deg, #3a2e20 0%, #22180e 100%) !important;
