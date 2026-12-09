@@ -1,14 +1,20 @@
-// TODO (not used right now): seeding does not work properly yet. Headless
-// runs with the same seed still gave different battles (same seed: 'blue 836',
-// then 'null 1200'), even though no Math.random call is left in sim/ or ai/
-// during a run. Something else carries state or randomness between runs.
-// Nothing calls seedRng() at the moment, so rand() / aiRand() are plain
-// Math.random and the game is unchanged. Look into it later if a replayable
-// battle is ever needed. A/B testing does not need it (use many unseeded games).
 // Optional seeded randomness. Unseeded, both streams are plain Math.random,
-// so the normal game is unchanged. Headless A/B runs call seedRng(seed) so a
-// match can be replayed. The AI has its own stream, so an AI change does not
-// shift the sim's dice and A/B results stay comparable.
+// so the normal game is unchanged. Headless replay runs call seedRng(seed) so
+// a match can be reproduced. The AI has its own stream, so an AI change does
+// not shift the sim's dice and A/B results stay comparable.
+//
+// A seeded run was found to still diverge between repeats ("same seed: blue
+// 836, then null 1200") even with no stray Math.random left in sim/ or ai/.
+// The missing piece was never in this file: Soldier.js hands out ids from a
+// module-level counter that is never reset between runs, and a good dozen
+// sim systems (MovementSystem, RouterSteering, SlotSteering,
+// SoldierPathFollower, WaterDetour, FacingSystem, ChargobFile, ...) stagger
+// per-soldier work with `(tick + soldier.id) % N`-style checks. Two runs in
+// the same page session hand out different absolute ids, which shifts every
+// one of those stagger patterns and cascades into a different battle, with
+// the RNG streams themselves fully deterministic throughout. Fixed by
+// HeadlessRunner.runScenario calling Soldier.js's resetSoldierIdCounter()
+// alongside seedRng() whenever options.seed is passed — see there.
 function mulberry32(a) {
   return function () {
     a |= 0; a = (a + 0x6D2B79F5) | 0;

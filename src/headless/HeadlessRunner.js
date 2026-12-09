@@ -24,6 +24,8 @@ import { BattleAI } from '../ai/BattleAI.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { BatchLogger } from '../logging/BatchLogger.js';
+import { seedRng, unseedRng } from '../sim/Rng.js';
+import { resetSoldierIdCounter } from '../sim/Soldier.js';
 
 const DEFAULT_MAX_TICKS = 1200;
 const DEFAULT_SNAPSHOT_EVERY = 60;
@@ -50,8 +52,18 @@ export async function runScenario(scenario, options = {}) {
   // signal.aborted flips true, the tick loop breaks at the next yield.
   const abortSignal = options.abortSignal || { aborted: false };
 
-  // Seeding is switched off: seedRng() did not give repeatable battles yet
-  // (see the TODO in sim/Rng.js). A/B runs use many unseeded games instead.
+  // options.seed: opt-in deterministic replay. Resets Soldier.js's id
+  // counter AND seeds both Rng.js streams -- both are needed, since several
+  // sim systems stagger per-soldier work off the soldier's absolute id (see
+  // the note in sim/Rng.js). Omit options.seed and nothing here changes:
+  // ids keep incrementing across runs and both streams stay plain
+  // Math.random, exactly as before this was added.
+  const seeded = options.seed != null;
+  if (seeded) {
+    resetSoldierIdCounter();
+    seedRng(options.seed);
+  }
+
   const prevLogEnabled = AIDebugLog.enabled;
   AIDebugLog.enabled = verbose;
 
@@ -233,6 +245,7 @@ export async function runScenario(scenario, options = {}) {
       endSnapshot: _snapshot(sim)
     };
   } finally {
+    if (seeded) unseedRng();
     AIDebugLog.enabled = prevLogEnabled;
     // Emit the whole run's output as one console.log. History is untouched
     // (BatchLogger.flush only clears the pending buffer), so the on-page
