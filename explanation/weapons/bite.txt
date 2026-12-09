@@ -1,0 +1,25 @@
+WEAPON: BITE (weaponType: 'bite')
+Source: CombatConfig.js WeaponMatchup.bite, UnitTypes.js (hound,
+goblinChargobBeast).
+
+BASE STATS (WeaponMatchup.bite)
+  damage: 9
+  toHitMod: 1.1 (highest to-hit modifier of any weapon in the matchup table)
+  shieldDamage: 4 (weak against shields)
+  staggerThreshold: 999 (effectively never staggers)
+  powerMultiplier: 1.00
+
+BEARERS: hound (fast, dirty-fighting flanker, no morale), goblinChargobBeast
+  (mass 3.5, attackSpeedMultiplier 0.7 — slower swings than the base rate;
+  carries pierceSpearwall:true and isLarge:true — see lance.txt / spear.txt
+  for how those interact with brace and the large-defender damage tables).
+
+NO SPECIAL MATCHUP RULES: bite is not a 'spear' or 'sword' weaponType, so
+it triggers none of FRONTAL_ANTI_SWORD_WALL, BRACE_COUNTER (as attacker),
+or the anti-skeleton sword bonus. It is a flat, unmodified matchup weapon
+except for the race/category multipliers that apply to every weapon
+(flank, large/giant defender categories if the TARGET qualifies, race
+damage multipliers).
+
+ANTI-SKELETON: SkeletonDamageModifiers has no 'bite' entry -> defaults to
+  1.0 (no bonus, no penalty) wherever that table is consulted.

@@ -1,0 +1,55 @@
+WEAPON: SWORD (weaponType: 'sword')
+Source: CombatConfig.js WeaponMatchup.sword, CombatResolutionSystem.js.
+
+BASE STATS (WeaponMatchup.sword)
+  damage: 13
+  toHitMod: 1.05
+  shieldDamage: 9
+  staggerThreshold: 20
+  powerMultiplier: 0.855
+
+UNIT_CLASS: SWORDSMEN. Canonical bearer `swordsman`: attackSpeedMultiplier
+= 1.2 (UnitTypes.js), i.e. +20% swing rate outside the wall penalty below.
+
+MECHANIC: FRONTAL_ANTI_SWORD_WALL
+  condition:
+    isSword == true (weaponType === 'sword')
+    AND defender.weaponType === 'spear'
+    AND angleForFlank < sideThresholdDeg (spearHandling.wallBrokenArcDeg,
+        measured against the DEFENDING UNIT's formationFacing, not the
+        individual soldier's facing)
+    AND SpearWall.isWallLocal(defender, unitsById) == true (see spear.txt
+        LOCAL_WALL: needs unraised left/right/behind neighbours)
+  effect:
+    damage *= 1 - (1 - 1/3) * wallStrength
+      wallStrength = UncannyApproach.wallEffectAgainst(attacker) when the
+      above all hold, else 0. At wallStrength=1: damage *= 1/3.
+    attack-speed multiplier is recomputed:
+      baseSpeedMult = 1 + (unit.attackSpeedMultiplier - 1) * (1 - wallStrength)
+      at wallStrength=1 this cancels the sword's +20% bonus entirely
+      (baseSpeedMult = 1, normal-speed swing).
+  NOTE: this check is weaponType==='sword' ONLY. Lance, shortSpear, bow,
+  crossbow, bite, giantClub never trigger it, wall or no wall.
+  NOTE: a lone, unwalled spearman (no 3-neighbour local wall) gives a
+  sword attacker NONE of this penalty — full damage, full speed.
+
+MECHANIC: FLANKING_KILL_VS_UNDEAD
+  condition:
+    isSword == true, defender.isUndead == true,
+    angleOff >= flank.sideArcDeg (flanking, not frontal)
+  effect: instant kill. hp=0, no block roll, no damage calc. Still requires
+  passing the normal to-hit roll first (a miss is a miss).
+
+MECHANIC: SKELETON_DAMAGE_BONUS (SkeletonDamageModifiers.sword = 1.5)
+  condition: defender.isUndead == true AND NOT the frontal-vs-spearman case
+  effect: damage *= 1.5. (Independent of, and in addition to, the flanking
+  instant-kill above — the instant-kill bypasses this multiplier entirely
+  since it sets hp=0 directly.)
+
+MECHANIC: FLANK_MULTIPLIERS (CombatConfig.flank, weapon-agnostic, applies
+  to every weapon including sword)
+  sideArcDeg: 90, rearArcDeg: 150
+  side hit (angleForFlank >= 90, < 150): damage *= sideDamageMult = 1.25
+  rear hit (angleForFlank >= 150): damage *= rearDamageMult = 1.5
+  angleForFlank uses the UNIT's facing (not the individual soldier's) when
+  the defender is a spearman; the individual soldier's facing otherwise.

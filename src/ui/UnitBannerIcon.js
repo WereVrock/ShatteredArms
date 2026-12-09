@@ -129,8 +129,18 @@ function shortSpearLayer() {
   `;
 }
 
-function crossbowLayer() {
+function megabowIconLayer() {
   return megabowLayer({ wood: SIL, metal: SIL, cut: CUT });
+}
+
+function crossbowLayer() {
+  return `
+    <rect x="32" y="24" width="8" height="66" fill="${SIL}"/>
+    <path d="M 6 38 Q 36 8 66 38" fill="none" stroke="${SIL}" stroke-width="7" stroke-linecap="round"/>
+    <polyline points="6,38 36,48 66,38" fill="none" stroke="${SIL}" stroke-width="2.5"/>
+    <rect x="34" y="10" width="4" height="40" fill="${SIL}"/>
+    <polygon points="29,10 36,-2 43,10" fill="${SIL}"/>
+  `;
 }
 
 function giantClubLayer() {
@@ -156,7 +166,8 @@ const WEAPON_LAYERS = {
   bow:   bowLayer,
   lance: lanceLayer,
   shortSpear: shortSpearLayer,
-  crossbow: crossbowLayer
+  crossbow: crossbowLayer,
+  megabow: megabowIconLayer
 };
 
 // --- cavalry --------------------------------------------------------------
@@ -229,6 +240,7 @@ const SKELETON_HORSE_SCALE_WITH_SHIELD = 0.68;
 function weaponTypeKey(unitTypeDef) {
   if (!unitTypeDef) return 'spear';
   if (unitTypeDef.bodyVariant === 'goblinSlave' || unitTypeDef.clubWeapon === true) return 'club';
+  if (unitTypeDef.id === 'goblinMegabowman') return 'megabow';
   if (unitTypeDef.rangedWeaponType === 'crossbow') return 'crossbow';
   if (WEAPON_LAYERS[unitTypeDef.weaponModel]) return unitTypeDef.weaponModel;
   return WEAPON_LAYERS[unitTypeDef.weaponType] ? unitTypeDef.weaponType : 'spear';

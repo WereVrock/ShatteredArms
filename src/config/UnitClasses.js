@@ -116,6 +116,16 @@ export function isLarge(unitTypeDef) {
   return unitTypeDef.isLarge === true;
 }
 
+// Separate, heavier-still bulk category than `large` — currently only the
+// grown troll. Split out from `large` so that regular large things
+// (troll juvenile, chargob beasts/riders, cavalry) and giant things (adult
+// trolls) can be tuned independently in DefenderCategoryDamageModifiers.
+// Same defensive contract as isLarge.
+export function isGiant(unitTypeDef) {
+  if (!unitTypeDef) return false;
+  return unitTypeDef.isGiant === true;
+}
+
 // Effective ranged range for a unit type. A type may declare its own
 // `rangedRange` (goblin archers field shorter-ranged volleys than human
 // archers); when the field is absent, the global CombatConfig.rangedRange

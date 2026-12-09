@@ -42,6 +42,7 @@ const NAMES = {
   goblinSwordsman: ['Snik', 'Rattle', 'Wort'],
   eliteGoblinSwordsman: ['Grub', 'Vorka', 'Skiv'],
   goblinSlave: ['Chain', 'Mudge', 'Nettle'],
+  goblinSlaveShortSpearman: ['Chain', 'Mudge', 'Nettle'],
   goblinSpearman: ['Nib', 'Gorm', 'Sprat'],
   eliteGoblinSpearman: ['Skarn', 'Ulga', 'Drizz'],
   goblinShortSpearman: ['Fizz', 'Brak', 'Yip'],
@@ -79,7 +80,11 @@ export function officersFor(typeDef, level = 0) {
   if (!id) return [];
   const names = NAMES[id] || NAMES[id.replace(/NoShield$/, '')];
   if (!names) return [];
-  const ranks = OFFICER_RANKS[Math.max(0, Math.min(OFFICER_RANKS.length - 1, level))];
+  // Slaves (typeDef.singleLieutenant) never get a captain or a second
+  // lieutenant: exactly one lieutenant at any upgrade level.
+  const ranks = typeDef.singleLieutenant
+    ? OFFICER_RANKS[0]
+    : OFFICER_RANKS[Math.max(0, Math.min(OFFICER_RANKS.length - 1, level))];
   let lieutenants = 0;
   return ranks.map(rank => ({
     rank,

@@ -105,9 +105,22 @@ function shortSpearLayer() {
   `;
 }
 
-// Crew-served goblin megabow.
-function crossbowLayer() {
+// Crew-served goblin megabow (Megabowman only).
+function megabowIconLayer() {
   return megabowLayer({ wood: '#9a7044', metal: '#d4d4d4', cut: '#1a1408' });
+}
+
+// Handheld crossbow: wooden stock, steel prod across the front, cocked bolt.
+function crossbowLayer() {
+  return `
+    <rect x="33" y="24" width="6" height="64" rx="2" fill="#7a5230"/>
+    <polygon points="31,80 41,80 43,92 29,92" fill="#5a3d20"/>
+    <path d="M 6 36 Q 36 10 66 36" fill="none" stroke="#c0c0c0" stroke-width="5" stroke-linecap="round"/>
+    <polyline points="6,36 36,46 66,36" fill="none" stroke="#ddd" stroke-width="1.5"/>
+    <rect x="35" y="10" width="2" height="38" fill="#8a5a24"/>
+    <polygon points="31,10 36,0 41,10" fill="#d4d4d4"/>
+    <rect x="30" y="46" width="12" height="5" fill="#6a6a70"/>
+  `;
 }
 
 // Adult troll's giant club: thick trunk, huge studded head.
@@ -324,7 +337,9 @@ export function unitIconSvg(unitTypeDef, isUndead) {
     && (unitTypeDef.bodyVariant === 'goblinSlave' || unitTypeDef.clubWeapon === true);
   const weaponBuilder = isSlaveClub
     ? clubLayer
-    : ((unitTypeDef && unitTypeDef.rangedWeaponType === 'crossbow')
+    : ((unitTypeDef && unitTypeDef.id === 'goblinMegabowman')
+      ? megabowIconLayer
+      : (unitTypeDef && unitTypeDef.rangedWeaponType === 'crossbow')
         ? crossbowLayer
         : (WEAPON_LAYERS[unitTypeDef?.weaponModel || weaponType] || spearLayer));
   parts.push(weaponBuilder());

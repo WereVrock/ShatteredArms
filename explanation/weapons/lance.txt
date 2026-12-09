@@ -1,0 +1,82 @@
+WEAPON: LANCE (weaponType: 'lance')
+Source: CombatConfig.js WeaponMatchup.lance/charge, UnitTypes.js (horsemen,
+elfHorsemen), CombatResolutionSystem.js, SpearWallConfig.js.
+
+BASE STATS (WeaponMatchup.lance)
+  damage: 20
+  toHitMod: 1.0
+  shieldDamage: 15
+  staggerThreshold: 14
+  powerMultiplier: 1.00
+
+BEARERS: horsemen (baseHp 55, mass 4.5), elfHorsemen (baseHp 46, mass
+4.5*ELF_MASS, faster). Both carry:
+  unitClasses: [CAVALRY]       -> isCavalry()-class == true
+  cavalry: true                -> Cavalry TRAIT (separate flag, read
+                                   directly, NOT via isCavalry())
+  isLarge: true                -> 'large' bulk category
+
+MECHANIC: NO_FRONTAL_WALL_PENALTY
+  The sword-only FRONTAL_ANTI_SWORD_WALL check (sword.txt) is gated on
+  weaponType === 'sword'. Lance never matches it: wall or no wall, braced
+  or not, a lance attack never gets a frontal damage cut or a speed
+  debuff from a spear wall. This is the mechanical reason lance cavalry
+  historically out-performed sword infantry against a braced spear line.
+
+MECHANIC: CHARGE_BONUS (CombatConfig.charge)
+  isCharging: attacker.currentSpeed >= speedThreshold = 1.8 (sim-space,
+    converted via toSimSpeed) AND unitTypeDef.noChargeImpact !== true.
+  isChargingCavalry: (isCavalry()-class OR pierceSpearwall===true)
+    AND isCharging
+    AND massRatio = attacker.effectiveMass/defender.effectiveMass
+        >= minMassRatioForKnockback = 1.5
+  IF defender is NOT a braced spearman (see spear.txt BRACE_COUNTER) and
+  isChargingCavalry:
+    bonusDamage = (massRatio - 1) * bonusDamagePerMassRatio = (massRatio-1)*4
+    bonusDamage *= skeletonChargeDamageMult = 1.4 if defender undead
+    damage += bonusDamage
+    throw + knockdown applied (knockedDownDurationTicks=18 + getUpTicks=15
+      = 33 ticks lying down, ~2.2s at 15Hz)
+    knockback: velocityPerMomentum=1.2, capped maxKnockbackVelocity=12,
+      duration knockbackDurationTicks=8, decays knockbackDecayPerTick=0.75/tick
+  Momentum check (any landed charge hit): attacker keeps speed fraction
+    (massRatio-1)/(massRatio+1), clamped [0,1], for
+    impactSlowDurationTicks = 10 ticks (~0.67s) via chargeSpeedCapMult/Ticks.
+
+MECHANIC: BRACE_INTERACTION
+  Full mechanic documented in spear.txt BRACE_COUNTER. Summary from the
+  charger's side:
+    - A short spearman CANNOT brace (weaponType !== 'spear') -> charges
+      into one land completely unmitigated (full bonus/throw/knockdown,
+      no counter at all).
+    - A long spearman (unraised, stationary, facing, enough braced
+      neighbours, off cooldown) counters FIRST: unblockable damage =
+      12(spear) * 1.75(if lance isCavalry-classed) * 1.5(counterDamageMult)
+      * braceStrength(0..1) = up to 31.5 for ordinary Horsemen.
+    - Survive the counter -> 50/50 coin flip (stop dead 10 ticks, or
+      swerve sideways 15 ticks): charge bonus/throw/knockdown denied, but
+      the lance's PLAIN swing still resolves this same tick (no wall
+      penalty applies to it either — see NO_FRONTAL_WALL_PENALTY), and
+      the defender's block chance on that swing is halved
+      (blockChancePenaltyWhileCharging = 0.5) because isCharging was
+      still true when the roll was taken.
+    - Die to the counter -> charge cancelled outright, no swing lands.
+
+MECHANIC: CAVALRY-AS-DEFENDER DAMAGE TABLES (what hits lance cavalry hard)
+  DefenderCategoryDamageModifiers.cavalry.spear = 1.75
+    (any spear hit vs an isCavalry()-class defender; wall irrelevant)
+  SpearWallConfig.wallVsCavalry.damageMult = 1.75
+    (ADDITIONAL: long-spear attacker in a local wall vs defender with the
+     Cavalry TRAIT (cavalry===true) — stacks multiplicatively with the
+     1.75 above when the defender is both isCavalry-class AND
+     cavalry-trait, which Horsemen/elfHorsemen are: 1.75*1.75 = 3.0625x
+     from a walled long spearman alone)
+  DefenderCategoryDamageModifiers.large.spear/shortSpear = 1.5
+    (Horsemen/elfHorsemen now carry isLarge:true, so this also applies,
+     stacking further: 1.75(class) * 1.75(wall-vs-trait) * 1.5(large)
+     = 4.59375x worst case from one walled long-spear hit)
+  Short spear vs cavalry trait: unconditional damage *= 1.75 (see
+     spear_short counterpart in CombatResolutionSystem; same
+     SpearWallConfig.wallVsCavalry.damageMult value, no speed gate).
+
+ANTI-SKELETON: SkeletonDamageModifiers.lance = 1.0 (no bonus, no penalty).

@@ -1,7 +1,7 @@
 import { CombatConfig, WeaponMatchup, SkeletonDamageModifiers, DefenderCategoryDamageModifiers } from '../config/CombatConfig.js';
 import { OfficerStats } from '../config/OfficerConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
-import { isCavalry, isLarge } from '../config/UnitClasses.js';
+import { isCavalry, isLarge, isGiant } from '../config/UnitClasses.js';
 import { raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { holdsOn } from './LastStand.js';
 import { Property } from '../config/Properties.js';
@@ -262,7 +262,7 @@ _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
     // staggerThreshold) live in CombatConfig.WeaponMatchup — that file
     // carries its own TOOLTIP MIRROR note.
     // -------------------------------------------------------------------
-    const matchup = WeaponMatchup[attacker.unitTypeDef.weaponType];
+    const matchup = WeaponMatchup[attacker.unitTypeDef.weaponMatchupKey ?? attacker.unitTypeDef.weaponType];
     if (!matchup) return;
 
     // --- Champion XP accrual ---------------------------------------------
@@ -621,24 +621,35 @@ const baseSpeedMult = frontalVsSpearman
       damage *= 1 - (1 - 1 / 3) * wallStrength;
     }
 
-    // Short spearmen hunt cavalry that has bogged down: x1.5 against
-    // cavalry below the full-speed threshold. 'shortSpear' has no entry in
-    // DefenderCategoryDamageModifiers, so the spear x1.75 never applies and
-    // fast cavalry takes no bonus.
-    if (attackerIsShortSpear && isCavalry(defender.unitTypeDef) &&
-        defender.currentSpeed < toSimSpeed(CombatConfig.shortSpear.cavalryFullSpeedThreshold)) {
-      damage *= CombatConfig.shortSpear.slowCavalryDamageMult;
+    // Short spearman's anti-cavalry bonus: unconditional now (no speed
+    // gate — any cavalry-trait defender, charging or not), keyed on the
+    // Cavalry trait (UnitTypes.cavalry) rather than the isCavalry() AI
+    // class, and sharing the same number as the long spear wall's own
+    // anti-cavalry bonus below (SpearWallConfig.wallVsCavalry).
+    if (attackerIsShortSpear && defender.unitTypeDef.cavalry === true) {
+      damage *= SpearWallConfig.wallVsCavalry.damageMult;
     }
 
     const defenderCategories = [];
     if (isCavalry(defender.unitTypeDef)) defenderCategories.push('cavalry');
     if (isLarge(defender.unitTypeDef)) defenderCategories.push('large');
+    if (isGiant(defender.unitTypeDef)) defenderCategories.push('giant');
     for (const category of defenderCategories) {
       const catMods = DefenderCategoryDamageModifiers[category];
       if (catMods) {
         const mod = catMods[attacker.unitTypeDef.weaponType];
         if (mod !== undefined) damage *= mod;
       }
+    }
+
+    // Spear wall vs Cavalry trait (UnitTypes.cavalry): a spearman standing
+    // in a functioning local wall hits anything carrying the trait harder,
+    // on top of the ordinary spear-vs-cavalry-class bonus above. A lone,
+    // unwalled spearman gets none of this — see SpearWallConfig.wallVsCavalry.
+    if (attacker.unitTypeDef.weaponType === 'spear' &&
+        defender.unitTypeDef.cavalry === true &&
+        SpearWall.isWallLocal(attacker, unitsById)) {
+      damage *= SpearWallConfig.wallVsCavalry.damageMult;
     }
 
     // Flank damage multipliers use angleForFlank — for a spearman

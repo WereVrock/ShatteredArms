@@ -1,0 +1,129 @@
+WEAPON: SPEAR (weaponType: 'spear')
+Source: CombatConfig.js WeaponMatchup.spear, CombatConfig.js brace/root,
+SpearWallConfig.js, CombatResolutionSystem.js, SpearBrace.js, SpearWall.js.
+
+BASE STATS (WeaponMatchup.spear)
+  damage: 12
+  toHitMod: 1.0
+  shieldDamage: 8
+  staggerThreshold: 18
+  powerMultiplier: 1.21
+
+UNIT_CLASS: SPEARMEN. unitClasses-tagged CAVALRY defenders take an extra
+multiplier from this weapon regardless of formation (see CAVALRY_CLASS_BONUS
+below). canRoot variants (dwarf) can plant the front rank (see ROOT).
+
+MECHANIC: RAISED_SPEAR
+  condition: SpearWall.isSpearRaised(soldier) == true
+    (terrain disruption below SpearWallConfig.raiseBelowStrength=0.5,
+     OR a friendly touching the shaft, OR not stationaryPlant-qualified
+     on bad ground)
+  effect: damage *= SpearWallConfig.raisedDamageMult = 0.65
+  effect: no wall bonuses, no brace, no second-rank support while raised.
+
+MECHANIC: LOCAL_WALL (SpearWallConfig.localWall, SpearWall.isWallLocal)
+  condition (ALL true for soldier S):
+    S.spear unraised
+    AND left neighbour exists, unraised, within radius=2.5, outside frontArc
+    AND right neighbour exists, unraised, within radius=2.5, outside frontArc
+    AND behind neighbour exists, unraised, within radius=2.5, outside frontArc
+    frontArcRad = PI/4 (45 deg half-width excluded from neighbour check)
+  consumers:
+    1. FRONTAL_ANTI_SWORD (see sword.txt): triggers only if attacker
+       weaponType == 'sword'. Not triggered by lance, shortSpear, bow, etc.
+    2. WALL_VS_CAVALRY_TRAIT (new): if S.isWallLocal AND defender
+       unitTypeDef.cavalry === true (not isCavalry() class — see
+       UnitTypes.horsemen), S's own outgoing damage *= 1.75
+       (SpearWallConfig.wallVsCavalry.damageMult). Applies on TOP of
+       CAVALRY_CLASS_BONUS below (multiplicative, not exclusive).
+       A spearman NOT in a local wall gets none of this bonus.
+
+MECHANIC: BRACE_COUNTER (SpearBrace.assess, CombatResolutionSystem._applyBraceCounter)
+  fires when: attacker is isCavalry()-class OR has pierceSpearwall==true,
+    AND attacker.isCharging (currentSpeed >= charge.speedThreshold=1.8),
+    AND massRatio = attacker.effectiveMass/defender.effectiveMass
+        >= charge.minMassRatioForKnockback=1.5,
+    AND defender (spearman) SpearBrace.assess() > 0:
+      defender.weaponType == 'spear'
+      AND defender.state != 'knockedDown'
+      AND defender.movedThisTick == false (stationary)
+      AND defender.spear unraised
+      AND defender.braceCounterCooldownTicks == 0
+      AND angleOff <= brace.frontalArcDeg = 90 (attacker inside front arc)
+      AND among spearmen in defender's unit, rank < brace.ranks=2,
+          within brace.neighbourhood=3.0 world units of defender:
+            share_unraised >= brace.minUnraisedFraction=0.5
+            (share returned as braceStrength 0..1)
+  counter damage formula (lands on ATTACKER, unblockable, before attacker's
+  own swing resolves):
+    dmg = WeaponMatchup.spear.damage (12)
+        * CAVALRY_CLASS_BONUS if attacker isCavalry()-class = 1.75
+        * brace.counterDamageMult = 1.5
+        * brace.pierceCounterDamageMult = 2.0 IF attacker.pierceSpearwall==true
+        * braceStrength (0..1 share)
+    example vs ordinary Horsemen (isCavalry class, no pierceSpearwall):
+      12 * 1.75 * 1.5 * 1.0 = 31.5 damage, unconditional on hit/block.
+    example vs Pierce Spearwall chargob (pierceSpearwall==true):
+      12 * 1.75 (if also isCavalry-classed; chargobs are NOT, so this
+      factor is 1.0 for them) * 1.5 * 2.0 * 1.0 = 36 damage.
+  after counter:
+    defender.braceCounterCooldownTicks = brace.counterCooldownTicks = 15 ticks (1.0s)
+    if attacker died to counter: charge fully cancelled, exchange ends.
+    else if attacker.pierceSpearwall == true:
+      defenderBraced = false -> charge lands IN FULL this tick (bonus
+      damage, throw, knockdown — see lance.txt CHARGE_BONUS).
+    else (ordinary cavalry, survives):
+      50/50 coin flip:
+        a) attacker.chargeSpeedCapMult = 0, chargeSpeedCapTicks =
+           brace.stopDurationTicks = 10 ticks (~0.67s) -> dead stop.
+        b) _startChargeSwerve: attacker.chargeSwerveTicks =
+           brace.swerveDurationTicks = 15 ticks (~1.0s), forced sideways
+           movement, normal AI resumes after.
+      EITHER WAY: defenderBraced stays true -> no charge bonus damage, no
+      throw, no knockdown THIS tick. BUT: the attacker's ORDINARY weapon
+      swing still rolls normally in the SAME tick (to-hit, block, base
+      damage) — only the charge bonus/throw/knockdown is suppressed, not
+      the base hit. Also: isCharging is still true for that to-hit/block
+      roll, so defender's block chance is reduced by
+      charge.blockChancePenaltyWhileCharging = 0.5 (halved) on that hit.
+  while defender.braceCounterCooldownTicks > 0 (15 ticks): SpearBrace.assess
+  returns 0 for this defender -> no brace, no counter, ordinary full-force
+  hits land either direction (including a second charger's full charge
+  bonus during a column push).
+
+MECHANIC: CAVALRY_CLASS_BONUS (DefenderCategoryDamageModifiers.cavalry)
+  condition: defender isCavalry()-class (unitClasses includes CAVALRY)
+  effect: attacker (any weaponType matching table) damage *=
+    { spear: 1.75 } — applies on every spear hit vs an isCavalry()-class
+    defender, wall or no wall, braced or not. Currently only Horsemen /
+    elfHorsemen are isCavalry()-classed.
+
+MECHANIC: LARGE / GIANT_BONUS (DefenderCategoryDamageModifiers.large/giant)
+  condition: defender.unitTypeDef.isLarge === true -> 'large' category
+             defender.unitTypeDef.isGiant === true -> 'giant' category
+  effect: damage *= 1.5 (both categories, same value, independent tags)
+  isLarge==true: trollJuvenile, goblinChargobBeast (+Exp), orcBeastRider,
+                 horsemen, elfHorsemen.
+  isGiant==true: troll (adult) only.
+  trollYoungling: neither tag.
+  NOTE: a defender can stack multiple categories. Horsemen defender hit by
+  a spear: CAVALRY_CLASS_BONUS (1.75, isCavalry class) * LARGE_BONUS (1.5,
+  isLarge tag) = 2.625x combined, further * WALL_VS_CAVALRY_TRAIT (1.75)
+  if the attacking spearman is in a local wall = 4.59375x total possible.
+
+MECHANIC: SECOND_RANK_SUPPORT (SpearWallConfig.supportStrike)
+  rank: 1 (second rank only)
+  chance: 0.3 per eligible trigger
+  reachToFriendly: 0.9, reachToEnemy: 2.5, arcDeg: 60
+  effect: when an enemy attacks a front-rank friendly, an eligible unraised
+  off-cooldown rank-1 spearman rolls 0.3 to get a free strike at the
+  attacker (spends his own attack cooldown).
+
+MECHANIC: ROOT (dwarf-only, UnitTypes.canRoot, RootSystem.js)
+  front rank (formationRank===0) with intact shield + rootIntent toggled on
+  -> rootActive derived every tick.
+  effectiveMass *= CombatConfig.root.massMult = 3
+  incoming damage *= CombatConfig.root.damageTakenMult = 0.7 (-30%)
+  frozen in place (no move/turn), attack speed *= CombatConfig.root.attackSpeedMult = 0.5 (half speed)
+
+ANTI-SKELETON: SkeletonDamageModifiers.spear = 0.7 (spear deals 70% vs undead).

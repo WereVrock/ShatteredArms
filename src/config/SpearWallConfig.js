@@ -155,5 +155,14 @@ export const SpearWallConfig = {
   // cooldown, the attacked friend within reachToFriendly (just the one or
   // two men in front), the attacker within reachToEnemy and within arcDeg
   // of his facing.
-  supportStrike: { rank: 1, chance: 0.3, reachToFriendly: 0.9, reachToEnemy: 2.5, arcDeg: 60 }
+  supportStrike: { rank: 1, chance: 0.3, reachToFriendly: 0.9, reachToEnemy: 2.5, arcDeg: 60 },
+
+  // Mirror of the frontal anti-sword penalty, but as a bonus to the wall
+  // instead of a cut to the attacker: a spearman standing in a functioning
+  // local wall (isWallLocal) deals extra damage to anything carrying the
+  // Cavalry trait (UnitTypes.cavalry — true horse cavalry; see its own
+  // comment). Lances never trip the anti-sword penalty (that check is
+  // weaponType === 'sword' only), so this is the wall's actual answer to a
+  // charging lancer: a LONE spearman with no wall gets none of this.
+  wallVsCavalry: { damageMult: 1.75 }
 };

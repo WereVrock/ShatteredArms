@@ -152,6 +152,17 @@ const horsemen = {
   collisionRadius: 0.5,
   formationSpacing: 1.2,
   helmetType: 'plumedHelm',
+  // Cavalry trait: true horse cavalry, for combat purposes only — separate
+  // from unitClasses CAVALRY (the AI's tactical tag) and from mounted:true
+  // (orc chargob rider, hobgoblin beast rider are mounted but not this).
+  // CombatResolutionSystem reads it to apply the spear wall's anti-cavalry
+  // damage bonus (SpearWallConfig.wallVsCavalry). elfHorsemen inherits it
+  // via the base spread in customRaceOf.
+  cavalry: true,
+  // Also physically large (DefenderCategoryDamageModifiers.large) — a
+  // horse-and-rider is bulky independently of the cavalry trait above;
+  // the two stack (large bonus + cavalry-trait bonus).
+  isLarge: true,
   // Player-facing tactical note. See spearman for the race-agnostic
   // contract.
   description: 'Heavy cavalry, devastating on the charge against unbraced infantry. A braced spear wall will kill them instead. Best used to flank a pinned line, hunt routers, or run down exposed archers.'
@@ -266,6 +277,8 @@ const goblinSwordsmanNoShield = withoutShield(
 //
 // bodyVariant 'goblinSlave' is the render-only selector for the
 // collar-and-loincloth slave body model. See GoblinSlaveBodyBuilder.js.
+// WIP (user editing 2026-12-09): club/goblin slave mechanics are mid-change.
+// Re-read this file before touching anything club- or goblinSlave-related.
 const goblinSlave = {
   ...goblinSwordsman,
   id: 'goblinSlave',
@@ -320,6 +333,10 @@ const goblinSlave = {
   //     unchanged (the club is "a sword with a different mesh" for
   //     those).
   noSwordSpecialistBonuses: true,
+  // Club numbers (CombatConfig.WeaponMatchup.club) instead of the sword's.
+  weaponMatchupKey: 'club',
+  // Exactly one lieutenant (skull pole in the free hand), whatever the level.
+  singleLieutenant: true,
   // Overrides the swordsman description inherited via goblinSwordsman.
   // Overrides the swordsman description inherited via goblinSwordsman.
   // The player-facing read of the type's combat identity: low HP, low
@@ -373,11 +390,13 @@ const goblinSpearmanNoShield = withoutShield(
 
 // Short spearman. Stats come from the swordsman minus its attack-speed
 // bonus. weaponType 'shortSpear' is its OWN weapon: every system keyed on
-// 'spear' (wall, brace, spear move/turn penalty, spear-vs-cavalry table,
-// ChargeReadiness) ignores it. Its few special rules live in
-// CombatResolutionSystem and CombatConfig.shortSpear. Class SWORDSMEN so
-// the AI treats it as ordinary infantry. The tactical idea: a valid charge
-// target for cavalry, but deadly to cavalry that has bogged down.
+// 'spear' (wall, brace, spear move/turn penalty, the isCavalry-class
+// spear-vs-cavalry table, ChargeReadiness) ignores it. Its few special
+// rules live in CombatResolutionSystem and CombatConfig.shortSpear. Class
+// SWORDSMEN so the AI treats it as ordinary infantry. The tactical idea: a
+// valid charge target for cavalry (no brace), but unconditionally deadly
+// to anything carrying the Cavalry trait (UnitTypes.cavalry) — no speed
+// gate, same multiplier as the long spear wall's anti-cavalry bonus.
 const shortSpearman = {
   id: 'shortSpearman',
   displayName: 'Short Spearman',
@@ -393,7 +412,7 @@ const shortSpearman = {
   breakoffRange: 7.0,
   unitClasses: [UnitClass.SWORDSMEN],
   helmetType: 'nasalHelm',
-  description: 'Cannot form a spear wall or brace, so charging cavalry rides him down. Deals extra damage to cavalry that has lost its speed. Attacks slowly into a braced spear line.'
+  description: 'Cannot form a spear wall or brace, so charging cavalry rides him down. Deals bonus damage to cavalry unconditionally. Attacks slowly into a braced spear line.'
 };
 
 const shortSpearmanNoShield = withoutShield(
@@ -420,6 +439,7 @@ const goblinShortSpearmanNoShield = withoutShield(
 // swordsman so it keeps the short spear's own weapon rules (no wall/brace,
 // anti-bogged-cavalry bonus). See goblinSlave above for the full rationale;
 // not repeated here.
+// WIP (user editing 2026-12-09): see goblinSlave's WIP note above.
 const goblinSlaveShortSpearman = {
   ...goblinShortSpearman,
   id: 'goblinSlaveShortSpearman',
@@ -429,6 +449,7 @@ const goblinSlaveShortSpearman = {
   shieldSide: null,
   helmetType: null,
   bodyVariant: 'goblinSlave',
+  singleLieutenant: true,
   campaignPlayerAvailable: false,
   campaignAvailable: false,
   description: 'Low health and morale — driven ahead with a short spear to soak the first blows.',
@@ -650,7 +671,7 @@ const hobgoblinWarrior = hobgoblinOf(swordsman, 'hobgoblinWarrior', 'Hobgoblin S
 const hobgoblinSpearman = hobgoblinOf(spearman, 'hobgoblinSpearman', 'Hobgoblin Long Spearman',
   'Disciplined spear wall that is slow to break. Fights dirty: stronger on the flank, weaker head-on.');
 const hobgoblinShortSpearman = hobgoblinOf(shortSpearman, 'hobgoblinShortSpearman', 'Hobgoblin Short Spearman',
-  'Steady line infantry, deadly to bogged cavalry. Cannot brace. Fights dirty.');
+  'Steady line infantry, deadly to cavalry. Cannot brace. Fights dirty.');
 // Handheld crossbow: heavy bolts, slow reload (same draw as the dwarf
 // Thunderer), human range and aim. Bolts never read DIRTY_FIGHTING.
 const hobgoblinArcher = {
@@ -795,6 +816,10 @@ const goblinChargobBeast = {
   // between stopping and swerving on a survived counter), a Pierce
   // Spearwall charger that survives always lands the charge in full.
   pierceSpearwall: true,
+  // Physical bulk category (DefenderCategoryDamageModifiers.large), not an
+  // AI classification — a chargob beast is huge regardless of its SWORDSMEN
+  // unitClasses tag.
+  isLarge: true,
   campaignPlayerAvailable: false,
   campaignAiAvailable: false,
   campaignAvailable: false,
@@ -960,7 +985,7 @@ const dwarfShortSpearman = customRaceOf(shortSpearman, 'dwarf', 'dwarfShortSpear
   helmetType: 'nasalHelm',
   runSpeedMult: DWARF_RUN_MULT,
   canRoot: true,
-  description: 'Stocky short spearman. Cannot brace, but is hard to kill and deadly to cavalry that has bogged down. Can root the front rank in place to brace against a charge.'
+  description: 'Stocky short spearman. Cannot brace, but is hard to kill and deadly to cavalry. Can root the front rank in place to brace against a charge.'
 });
 const dwarfShortSpearmanNoShield = withoutShield(dwarfShortSpearman, 'dwarfShortSpearmanNoShield', 'Delver (No Shield)', 'roundCap');
 
@@ -1048,6 +1073,8 @@ const orcBeastRider = customRaceOf(hobgoblinSwordsman, 'orc', 'orcBeastRider', '
   helmetType: 'nasalHelm',
   // Pierce Spearwall — see goblinChargobBeast's comment on the flag.
   pierceSpearwall: true,
+  // Physical bulk category — see goblinChargobBeast's comment on the flag.
+  isLarge: true,
   // No officers (none in OfficerConfig): one death must not shatter so few.
   description: 'Orc astride a chargob. Few, huge and very hard to kill, hitting with blade and tusks at once. Slow, no charging cavalry, and weak to spears.'
 });
@@ -1061,8 +1088,9 @@ delete orcBeastRider.championBodyVariant;
 // bodyVariant differs per age: it picks the height of the model.
 const trollAdult = customRaceOf(swordsman, 'troll', 'troll', 'Troll', 1, {
   weaponType: 'giantClub',
-  // Both spear lengths get the anti-large bonus (DefenderCategoryDamageModifiers.large).
-  isLarge: true,
+  // Giant, not large: a separate, heavier bulk category from the troll
+  // juvenile/chargob/cavalry 'large' tag — see DefenderCategoryDamageModifiers.giant.
+  isGiant: true,
   // The body weighs twice what the club strikes with.
   mass: 12,
   areaStrike: { mass: 6, radius: 1.4 },

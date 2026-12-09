@@ -793,19 +793,13 @@ export const CombatConfig = {
   // --- Short spearmen ---
   // Types with weaponType 'shortSpear' (UnitTypes.js). They share no
   // mechanics with weaponType 'spear': no wall, no brace, no spear speed or
-  // turn penalty, no spear-vs-cavalry table. Their weakness is attacking
-  // INTO a wall; their strength is cavalry that has lost its speed.
+  // turn penalty. Their weakness is attacking INTO a wall; their anti-
+  // cavalry bonus (CombatResolutionSystem, keyed on UnitTypes.cavalry) is
+  // unconditional now — no speed gate, unlike the old slowCavalryDamageMult.
   shortSpear: {
     // Multiplier on attack speed when a short spearman attacks the FRONT
     // of a functioning local spear wall. 0.6 = 40% slower.
-    frontalWallAttackSpeedMult: 0.6,
-    // Damage multiplier against cavalry moving slower than the threshold
-    // below. 1.5 = +50%.
-    slowCavalryDamageMult: 1.5,
-    // DESIGN-space speed. Cavalry at or above this counts as "fully sped
-    // up" and gets no bonus taken. Converted with toSimSpeed at the
-    // point of use. A shielded horseman tops out near 2.47.
-    cavalryFullSpeedThreshold: 2.2
+    frontalWallAttackSpeedMult: 0.6
   },
 
   // --- Crew-served weapons (goblin megabowman) ---
@@ -1329,6 +1323,17 @@ export const WeaponMatchup = {
     staggerThreshold: 20,
     powerMultiplier: 0.855
   },
+  // Goblin slave's club (UnitTypes.goblinSlave sets weaponMatchupKey: 'club'
+  // while weaponType stays 'sword' for the swing and sword-side rules).
+  // Deliberately weaker than the short spear (12): a slave is a body, not a
+  // fighter. Neutral powerMultiplier, like shortSpear.
+  club: {
+    toHitMod: 1.0,
+    damage: 10,
+    shieldDamage: 7,
+    staggerThreshold: 16,
+    powerMultiplier: 1.00
+  },
   // Adult troll. One swing hits an area (unitTypeDef.areaStrike) and flings
   // by mass; damage is per victim. See CombatResolutionSystem._resolveAreaStrike.
   giantClub: {
@@ -1354,10 +1359,17 @@ export const DefenderCategoryDamageModifiers = {
   cavalry: {
     spear: 1.75
   },
-  // Large-bodied defenders (UnitClasses.isLarge — adult and juvenile
-  // trolls; see UnitTypes.js). Both spear lengths are built to brace
-  // against and skewer something this big.
+  // Large-bodied defenders (UnitClasses.isLarge — troll juvenile, chargob
+  // beasts/riders, cavalry; see UnitTypes.js). Both spear lengths are
+  // built to brace against and skewer something this big.
   large: {
+    spear: 1.5,
+    shortSpear: 1.5
+  },
+  // Giant defenders (UnitClasses.isGiant — adult trolls only). Split out
+  // from 'large' so the two bulk tiers can be tuned independently; same
+  // numbers as 'large' for now.
+  giant: {
     spear: 1.5,
     shortSpear: 1.5
   }

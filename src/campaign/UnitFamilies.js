@@ -72,7 +72,10 @@ const GOBLIN_TYPE_IDS = [
   'eliteGoblinArcher',
   'goblinMegabowman',
   'goblinHoundHandler',
-  'goblinChargob'
+  'goblinChargob',
+  // Experimental chargob (fast beasts + catcher hounds). Inherits the
+  // campaign-unavailable flags from goblinChargob: Custom Battle only.
+  'goblinChargobExp'
 ];
 
 // Hobgoblins: part of the pool and of the goblin race selection.
@@ -143,7 +146,7 @@ export const ARMY_RACES = [
   {
     id: 'mercenaries',
     name: 'Mercenaries',
-    description: 'Humans, goblins and hobgoblins for hire. No goblin elites.'
+    description: 'Humans, goblins and skeletons for hire. No goblin elites or hobgoblins.'
   },
   {
     // Custom Battle only: every unit that can rise undead, as skeletons.
@@ -206,7 +209,12 @@ function filterForArmy(typeIds, armyRace) {
   if (armyRace === 'skeleton') {
     return typeIds.filter(id => UnitTypes[id] && raceSupportsUndead(UnitTypes[id]));
   }
-  if (armyRace === 'mercenaries') return typeIds.filter(id => !isEliteGoblin(id));
+  if (armyRace === 'mercenaries') {
+    // Humans and goblins only (skeletons come from the undead flag on those).
+    return typeIds.filter(id => !isEliteGoblin(id) && !HOBGOBLIN_TYPE_IDS.includes(id)
+      && !ELF_TYPE_IDS.includes(id) && !DWARF_TYPE_IDS.includes(id)
+      && !ORC_TYPE_IDS.includes(id) && !TROLL_TYPE_IDS.includes(id));
+  }
   return typeIds;
 }
 
@@ -274,9 +282,10 @@ export const UnitFamilies = {
   // Optional `side` filters by campaign availability; with no side the
   // full pool comes back (Custom Battle relies on this).
   campaignPoolTypeIds(side = null, armyRace = 'free') {
+    // Set: goblinSlave is listed in both the goblin and the troll ids.
     return filterForArmy(filterForSide(
-      [...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
-        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS],
+      [...new Set([...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
+        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS])],
       side
     ), armyRace);
   },

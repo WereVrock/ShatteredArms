@@ -1,0 +1,44 @@
+WEAPON: BOW (weaponType: 'bow', ranged)
+Source: CombatConfig.js WeaponMatchup.bow/arrow/ranged globals,
+RangedCombatSystem.js, ProjectileSystem.js, UnitTypes.js (archer, elfArcher).
+
+BASE STATS (WeaponMatchup.bow)
+  damage: 9
+  toHitMod: 0.8
+  shieldDamage: 5
+  staggerThreshold: 999 (effectively never staggers)
+  powerMultiplier: 1.00
+
+GLOBAL RANGED PARAMS (CombatConfig.js)
+  rangedRange: 21 (world units, default max range; a type may override via
+    UnitTypes.rangedRange — elfArcher: 26)
+  rangedMinRange: 3.6 (below this, cannot be struck by an arrow)
+  rangedCooldownTicks: 35 (base reload; stretches toward 60 as the
+    shooter's fatigue drains toward 0, linear in between)
+  projectileSpeed: 9
+  arrow.defaultAccuracy: 1.8 (scatter radius in world units around the
+    target unit's center; overridable per type via rangedAccuracy —
+    elfArcher: 0.6, i.e. much tighter)
+
+MECHANIC: SIM-AUTHORITATIVE PROJECTILE
+  Every fired arrow is a real sim object advanced along a parabolic arc by
+  ProjectileSystem every tick; it checks collision against every living
+  soldier in its path (friend, foe, stray), not just the intended target.
+  Hit band: bodyMinY=0.1 to bodyMaxY=1.7 (world units above ground).
+
+MECHANIC: SHIELD_PIERCE (per-type flag, e.g. elfArcher: rangedShieldPierce
+  = 0.25)
+  A fraction of otherwise-blockable arrows ignore the shield entirely and
+  land as if unblocked. elfArcher: 25% of shots slip past a shield.
+
+MECHANIC: PERFECT_AIM (per-type flag, e.g. elfArcher: rangedPerfectAim =
+  true)
+  The arrow is guaranteed to track its intended target (scatter radius is
+  cosmetic only, not a miss chance) — still subject to the normal to-hit/
+  block roll, just never strays onto a different soldier.
+
+ANTI-SKELETON: SkeletonDamageModifiers.bow = 0.6 (bow deals 60% vs undead).
+
+HELPLESS IN MELEE: archer/elfArcher have no melee weaponType fallback and
+no shield-equivalent defensive bonus; a ranged unit caught in melee fights
+at its listed stats with no specialist bonus either way.

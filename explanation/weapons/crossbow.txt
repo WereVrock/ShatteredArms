@@ -1,0 +1,29 @@
+WEAPON: CROSSBOW (weaponType: 'crossbow', crew-served ranged)
+Source: CombatConfig.js WeaponMatchup.crossbow/crew, CrewPairing.js,
+RangedCombatSystem.js.
+
+BASE STATS (WeaponMatchup.crossbow)
+  damage: 26 (highest listed ranged damage in the game)
+  toHitMod: 0.8
+  shieldDamage: 14
+  staggerThreshold: 999 (effectively never staggers)
+  powerMultiplier: 1.00
+
+BEARER: goblin megabowman (crew-served: a shooter soldier paired with a
+carrier soldier; see CombatConfig.crew and CrewPairing.js).
+
+MECHANIC: CREW_PAIRING (CombatConfig.crew)
+  maxPairDistance: 3.0 world units — the shooter only fires while within
+  this distance of its carrier.
+  A deploying/deployed shooter keeps extra range (beyond the normal fire
+  range) so it does not lose its target by standing on its own firing
+  spot and shuffling forever.
+  Scatter, draw time and effective range are declared on the unit type
+  (same rangedAccuracy / rangedRange / rangedCooldownTicks fields other
+  ranged types use), not hardcoded to crossbow.
+
+ANTI-SKELETON: SkeletonDamageModifiers.crossbow = 0.6 (60% vs undead, same
+  ratio as bow).
+
+DESIGN NOTE: powerMultiplier 1.00, neutral — no spear-wall-style bias in
+the AI's scoring for this weapon.

@@ -67,6 +67,7 @@ import { unitHasClass, UnitClass, getRangedRange, isCavalry } from '../config/Un
 import { raceOf, raceHasProperty, soldierHasProperty } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
 import { CrewPairing } from './CrewPairing.js';
+import { SpearWallConfig } from '../config/SpearWallConfig.js';
 
 // Shield HP counts this fraction as much as soldier HP in the durability
 // sum. Shields only protect the frontal arc — a shield unit hit from the
@@ -210,7 +211,6 @@ const FOE_CAVALRY_SHARE = 0.2;
 const FOE_UNDEAD_SHARE = 0.2;
 const FOE_WEAPON_MIX = { spear: 0.35, sword: 0.35, bow: 0.2, lance: 0.1 };
 const SWORD_FLANK_KILL_WORTH = 0.1;   // flanking sword vs skeleton kills outright
-const SLOW_CAVALRY_SHARE = 0.5;       // how often cavalry is caught slow
 const SHIELD_BREAK_WEIGHT = 0.1;
 const REFERENCE_SHIELD_DAMAGE = 9;
 const UNCANNY_POWER_MULT = 1.08;
@@ -391,7 +391,7 @@ export class UnitPower {
   // than re-deriving it. Returns 0 for a type with no weapon matchup.
   static meleePerSoldierOffense(typeDef) {
     if (!typeDef) return 0;
-    const matchup = WeaponMatchup[typeDef.weaponType];
+    const matchup = WeaponMatchup[typeDef.weaponMatchupKey ?? typeDef.weaponType];
     if (!matchup) return 0;
 
     const speedMult = typeDef.attackSpeedMultiplier ?? 1;
@@ -458,8 +458,11 @@ export class UnitPower {
     let undead = club ? 1 : (SkeletonDamageModifiers[weaponType] ?? 1);
     if (weaponType === 'sword' && !club) undead += SWORD_FLANK_KILL_WORTH;
     let cavalry = DefenderCategoryDamageModifiers.cavalry[weaponType] ?? 1;
+    // Short spear's anti-cavalry bonus is unconditional now (no speed
+    // gate — see CombatResolutionSystem), so it's full credit here, not
+    // the partial share the old speed-gated version used.
     if (weaponType === 'shortSpear') {
-      cavalry *= 1 + (CombatConfig.shortSpear.slowCavalryDamageMult - 1) * SLOW_CAVALRY_SHARE;
+      cavalry *= SpearWallConfig.wallVsCavalry.damageMult;
     }
     const shield = WeaponMatchup[weaponType]?.shieldDamage ?? REFERENCE_SHIELD_DAMAGE;
     return (1 + FOE_UNDEAD_SHARE * (undead - 1))
@@ -489,8 +492,10 @@ export class UnitPower {
     const undead = defenderUndead &&
       !(weaponType === 'sword' && attackerTypeDef.noSwordSpecialistBonuses === true);
     let mult = this._incomingMult(weaponType, defenderTypeDef, undead);
-    if (weaponType === 'shortSpear' && isCavalry(defenderTypeDef)) {
-      mult *= 1 + (CombatConfig.shortSpear.slowCavalryDamageMult - 1) * SLOW_CAVALRY_SHARE;
+    // Keyed on the Cavalry trait (UnitTypes.cavalry), same as the sim —
+    // not the isCavalry() AI class, and no speed gate (unconditional now).
+    if (weaponType === 'shortSpear' && defenderTypeDef?.cavalry === true) {
+      mult *= SpearWallConfig.wallVsCavalry.damageMult;
     }
     return mult;
   }

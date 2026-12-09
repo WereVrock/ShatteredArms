@@ -1,0 +1,37 @@
+WEAPON: GIANT CLUB (weaponType: 'giantClub')
+Source: CombatConfig.js WeaponMatchup.giantClub/areaStrike, UnitTypes.js
+(troll adult only), CombatResolutionSystem.js._resolveAreaStrike.
+
+BASE STATS (WeaponMatchup.giantClub)
+  damage: 24 (per victim, see AREA_STRIKE below — not a single-target hit)
+  toHitMod: 1.2 (highest to-hit modifier of any melee weapon)
+  shieldDamage: 25 (highest shield damage of any weapon)
+  staggerThreshold: 20
+  powerMultiplier: 1.00
+
+BEARER: troll (adult) only. trollJuvenile and trollYoungling do not use
+  this weaponType (they inherit swordsman/shortSpearman mechanics instead).
+  troll (adult) carries isGiant:true (NOT isLarge — see GIANT_VS_LARGE
+  below), mass 12, areaStrike: { mass: 6, radius: 1.4 }.
+
+MECHANIC: AREA_STRIKE (unitTypeDef.areaStrike = { mass, radius })
+  One swing hits every soldier within `radius` world units of the primary
+  target, not just the primary target. Damage is rolled per victim (same
+  24 base, modified independently by each victim's own matchups/categories).
+  Victims are flung by the areaStrike's own mass figure, scaled per
+  victim: velocity = areaStrike.velocityPerRatio (1.6) * (areaStrike.mass
+  / victim.mass). Below charge.minMassRatioForKnockback (1.5) a victim is
+  only pushed back, not thrown/knocked down.
+
+MECHANIC: GIANT_VS_LARGE (DefenderCategoryDamageModifiers)
+  troll (adult) is tagged isGiant:true, a SEPARATE category from isLarge.
+  As a DEFENDER (being hit by a spear/shortSpear), it takes the 'giant'
+  table: spear 1.5x, shortSpear 1.5x — same numeric value as 'large' today,
+  kept as an independent tag so the two bulk tiers can be tuned apart
+  later. trollJuvenile keeps isLarge:true (NOT isGiant) and is hit by the
+  'large' table instead (also 1.5x spear/shortSpear, currently identical).
+  As an ATTACKER, giantClub itself gets no bonus or penalty from either
+  category table — those tables only key off the DEFENDER's tag.
+
+ANTI-SKELETON: SkeletonDamageModifiers.giantClub = 1.5 (+50% vs undead,
+  same ratio as sword).

@@ -1044,7 +1044,7 @@ export class UnitInfoPanel {
 
     // Ranged units that fire a different projectile than their melee weapon
     // (crew-served crossbow) show the projectile's numbers.
-    const matchup = WeaponMatchup[typeDef.rangedWeaponType ?? typeDef.weaponType];
+    const matchup = WeaponMatchup[typeDef.rangedWeaponType ?? typeDef.weaponMatchupKey ?? typeDef.weaponType];
     if (!matchup) return '';
 
     const isRanged = unitHasClass(typeDef, UnitClass.RANGED);
