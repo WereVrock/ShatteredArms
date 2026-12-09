@@ -27,7 +27,7 @@ import { rand } from './Rng.js';
 const _slot = { x: 0, z: 0 };
 const DEG = Math.PI / 180;
 // Flank stages: 0 undecided, 1 to the flank, 2 behind the rear, 3 done.
-const FLANK_DONE = 3;
+const FLANK_DONE = 4;
 
 export class HoundSystem {
   constructor(spatialGrid) {
@@ -69,7 +69,7 @@ export class HoundSystem {
         this._rogue(hound);
         continue;
       }
-      if (hound.houndMode === 'attacking' && this._attack(hound, unitsById, byId)) continue;
+      if (hound.houndMode === 'attacking' && this._attack(hound, unitsById, byId, unit)) continue;
       this._leash(hound, unit, perHandler, byId);
     }
   }
@@ -124,7 +124,7 @@ export class HoundSystem {
   }
 
   // Returns true when the hound is (still) attacking.
-  _attack(hound, unitsById, byId) {
+  _attack(hound, unitsById, byId, owner) {
     const targetUnit = unitsById.get(hound.houndTargetUnitId);
     if (!targetUnit || targetUnit.isDefeated()) {
       this._stopAttack(hound);
@@ -153,7 +153,7 @@ export class HoundSystem {
     }
 
     if (hound.houndFlankStage < FLANK_DONE) {
-      this._planFlank(hound, targetUnit, target);
+      this._planFlank(hound, targetUnit, target, owner);
       if (hound.houndFlankStage === FLANK_DONE) {
         // Round the corner: bite whoever is nearest now.
         target = this._nearestOf(hound, targetUnit);
@@ -216,7 +216,7 @@ export class HoundSystem {
   // Walks the hound round the target unit: first level with its flank, then
   // behind its rear rank. Gives up (frontal attack) when other enemies block
   // both sides or the way takes too long.
-  _planFlank(hound, targetUnit, nearest) {
+  _planFlank(hound, targetUnit, nearest, owner) {
     const cfg = CombatConfig.hound;
     if (++hound.houndFlankTicks > cfg.flankMaxTicks) {
       this._finishFlank(hound);
@@ -238,7 +238,17 @@ export class HoundSystem {
         this._finishFlank(hound);
         return;
       }
-      const pref = lateral >= 0 ? 1 : -1;
+      // The whole pack goes round the same side: judged by where the pack
+      // as a whole stands, so it never splits in two.
+      let sum = lateral;
+      let n = 1;
+      for (const o of owner ? owner.companions : []) {
+        if (o === hound || !o.isAlive() || o.houndMode !== 'attacking' ||
+            o.houndTargetUnitId !== targetUnit.id) continue;
+        sum += (o.pos.x - s.x) * s.fz - (o.pos.z - s.z) * s.fx;
+        n++;
+      }
+      const pref = sum / n >= 0 ? 1 : -1;
       if (this._routeClear(hound, targetUnit, s, pref)) hound.houndFlankSide = pref;
       else if (this._routeClear(hound, targetUnit, s, -pref)) hound.houndFlankSide = -pref;
       else {
@@ -266,9 +276,13 @@ export class HoundSystem {
   // Waypoint 1 lies off the flank, slightly ahead of the middle; waypoint 2
   // behind the rear rank.
   _wpPoint(s, side, stage) {
+    // Stage 1: wide round the front corner; 2: off the flank; 3: behind the
+    // rear rank (stage 4 = done).
     const gap = CombatConfig.hound.flankGap;
-    const lateral = side * (stage === 1 ? s.halfWidth + gap : s.halfWidth * 0.4);
-    const ahead = stage === 1 ? 0 : -(s.halfDepth + gap);
+    const lateral = side * (stage <= 2 ? s.halfWidth + gap : s.halfWidth * 0.4);
+    const ahead = stage === 1 ? s.halfDepth + gap
+      : stage === 2 ? 0
+      : -(s.halfDepth + gap);
     this._wp.x = s.x + s.fz * lateral + s.fx * ahead;
     this._wp.z = s.z - s.fx * lateral + s.fz * ahead;
     return this._wp;

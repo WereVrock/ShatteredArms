@@ -16,6 +16,7 @@ import { UnitOverlayView } from './UnitOverlayView.js';
 import { SelectionRingFactory } from './SelectionRingFactory.js';
 import { isRanged, getRangedRange } from '../config/UnitClasses.js';
 import { SoldierInstancer } from './SoldierInstancer.js';
+import { collectVariants, warmupJobs, buildJobModel } from './LodWarmup.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
@@ -120,6 +121,134 @@ export class BattleRenderer {
 
   setDebugPathUnit(unit) {
     this.debugPathLine.setUnit(unit);
+  }
+
+  // Pre-builds (and pre-compiles on the GPU) every distinct soldier look's
+  // LOD models ahead of need, so a mass clash never has to do it all at
+  // once mid-battle (see LodWarmup.js and the lodWarmup setting comment in
+  // SettingsStore.js for the full story). Call once, right after the
+  // battle's units and terrain are known and before the player can see the
+  // battle — main.js awaits this for 'full'/'auto', fire-and-forgets it for
+  // 'background'.
+  //
+  //   allSoldiers     every soldier in the battle (both teams)
+  //   mode            'full' | 'background' | 'auto'
+  //   autoDeadlineMs  'auto' only: how long to try the eager pass before
+  //                   giving up and finishing in the background
+  async warmupLod(allSoldiers, mode, autoDeadlineMs = 5000) {
+    const variants = collectVariants(allSoldiers);
+    const jobs = warmupJobs(variants);
+    if (!this._pendingWarmupGroups) this._pendingWarmupGroups = [];
+
+    const runJob = (job) => {
+      // One bad variant (a build-time exception) must never hang the whole
+      // battle start — drain()/scheduleBackground() both call this from a
+      // plain function with nothing upstream to catch a throw, and an
+      // uncaught throw here would abandon drain()'s promise forever (see
+      // the exception this guard was added for: a battle that never got
+      // past "Generating battlefield").
+      try {
+        const group = buildJobModel(job);
+        if (this._instancer.enabled) {
+          this._instancer.warmUp(group);
+        } else {
+          // Classic (non-instanced) rendering draws each soldier's own
+          // group directly, so the model has to actually be in the scene,
+          // visible, for the compile() call below to reach its material.
+          this.sceneSetup.scene.add(group);
+          this._pendingWarmupGroups.push(group);
+        }
+      } catch (e) {
+        console.warn('[lod-warmup] job failed, skipping:', job, e);
+      }
+    };
+
+    const flushCompile = () => {
+      this._instancer.forceCompileVisible(true);
+      try {
+        this.sceneSetup.renderer.compile(this.sceneSetup.scene, this.sceneSetup.camera);
+      } catch (e) {
+        // A failed warm-up compile only costs the stutter it was trying to
+        // avoid — never worth blocking or crashing a battle over.
+        console.warn('[lod-warmup] compile failed:', e);
+      }
+      this._instancer.forceCompileVisible(false);
+      for (const g of this._pendingWarmupGroups) this.sceneSetup.scene.remove(g);
+      this._pendingWarmupGroups.length = 0;
+    };
+
+    // Jobs per compile() call: batches the (not free) compile call instead
+    // of paying it per job, while still flushing often enough that an
+    // 'auto' timeout lands on a clean boundary.
+    const JOBS_PER_COMPILE = 16;
+    const SLICE_MS = 6;
+
+    // Drains `jobs` in SLICE_MS chunks (so a long 'full'/'auto' pass still
+    // yields to the browser between chunks) until done or `deadline` (an
+    // absolute performance.now() timestamp, or 0 for "no deadline") passes.
+    const drain = (deadline) => new Promise((resolve) => {
+      let sinceCompile = 0;
+      const step = () => {
+        const sliceUntil = performance.now() + SLICE_MS;
+        let r = jobs.next();
+        while (!r.done) {
+          runJob(r.value);
+          sinceCompile++;
+          if (sinceCompile >= JOBS_PER_COMPILE) { flushCompile(); sinceCompile = 0; }
+          if (deadline && performance.now() >= deadline) { resolve('timeout'); return; }
+          if (performance.now() >= sliceUntil) break;
+          r = jobs.next();
+        }
+        if (r.done) {
+          if (sinceCompile > 0) flushCompile();
+          resolve('done');
+          return;
+        }
+        setTimeout(step, 8);
+      };
+      step();
+    });
+
+    // Opportunistic continuation: a slice per idle callback (or a timed
+    // fallback where requestIdleCallback doesn't exist), same budget shape
+    // as BattleTerrainSetup's scheduleProgressiveUpgrade.
+    const scheduleBackground = () => {
+      const onIdle = () => {
+        const sliceUntil = performance.now() + SLICE_MS;
+        let sinceCompile = 0;
+        let r = jobs.next();
+        while (!r.done && performance.now() < sliceUntil) {
+          runJob(r.value);
+          sinceCompile++;
+          r = jobs.next();
+        }
+        if (sinceCompile > 0) flushCompile();
+        if (!r.done) {
+          if (typeof requestIdleCallback === 'function') {
+            requestIdleCallback(onIdle, { timeout: 2000 });
+          } else {
+            setTimeout(onIdle, 500);
+          }
+        }
+      };
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(onIdle, { timeout: 2000 });
+      } else {
+        setTimeout(onIdle, 500);
+      }
+    };
+
+    if (mode === 'background') {
+      scheduleBackground();
+      return;
+    }
+    if (mode === 'full') {
+      await drain(0);
+      return;
+    }
+    // 'auto' (and any unrecognised value, as a safe fallback).
+    const result = await drain(performance.now() + autoDeadlineMs);
+    if (result === 'timeout') scheduleBackground();
   }
 
 // Called by main.js on every frame in which the simulation really ticked.

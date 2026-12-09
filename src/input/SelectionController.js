@@ -134,6 +134,9 @@ export class SelectionController {
     let bestUnit = null;
     let bestDistSq = radiusSq;
     let bestDepth = Infinity;
+    let bestHound = false;
+    // Set for callers: was the nearest hit one of a unit's hounds (not a soldier)?
+    this.lastPickHound = false;
 
     for (const unit of this.units) {
       const alive = unit.getAliveSoldiers().concat(this._beastPickPoints(unit));
@@ -199,11 +202,13 @@ export class SelectionController {
             bestDistSq = d2;
             bestDepth = footZ;
             bestUnit = unit;
+            bestHound = s.isHoundPick === true;
           }
         }
       }
     }
 
+    this.lastPickHound = bestHound;
     return bestUnit ? bestUnit.id : null;
   }
 
@@ -291,7 +296,14 @@ export class SelectionController {
   // gives three pick points along its body (rump, centre, head) so a click on
   // any part of the long body selects the whole unit.
   _beastPickPoints(unit) {
-    if (unit.companionKind !== 'chargob') return [];
+    if (unit.companionKind !== 'chargob') {
+      // Hounds: a click on a hound picks (or targets) its whole unit.
+      const hounds = [];
+      for (const h of unit.companions || []) {
+        if (h.isAlive()) hounds.push({ pos: { x: h.pos.x, z: h.pos.z }, isHoundPick: true });
+      }
+      return hounds;
+    }
     const out = [];
     for (const b of unit.companions) {
       if (!b.isAlive() || b.beastDetached) continue;

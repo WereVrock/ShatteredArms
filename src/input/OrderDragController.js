@@ -189,7 +189,7 @@ export class OrderDragController {
                 this._flashFormationCommit(selected, center.x, center.z, undefined, null);
               }
             } else {
-              this._issueAttackOrder(selected, clickedUnit);
+              this._issueAttackOrder(selected, clickedUnit, this.selectionController.lastPickHound);
             }
             e.preventDefault();
             return;
@@ -939,13 +939,15 @@ _updateGhostPreview(selectedUnits) {
     return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
   }
 
-  _issueAttackOrder(selectedUnits, enemyUnit) {
+  // houndsOnly: the click landed on one of the enemy's hounds, so the
+  // attackers go for the hounds, not the handlers.
+  _issueAttackOrder(selectedUnits, enemyUnit, houndsOnly = false) {
     this._runIfDoubleClick(selectedUnits);
     let issued = false;
     for (const unit of selectedUnits) {
       if (unit.id === enemyUnit.id) continue;
       if (unit.teamId === enemyUnit.teamId) continue;
-      unit.issueAttackOrder(enemyUnit);
+      unit.issueAttackOrder(enemyUnit, houndsOnly);
       issued = true;
     }
     if (issued) {

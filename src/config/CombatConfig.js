@@ -851,10 +851,10 @@ export const CombatConfig = {
     // within flankClearRadius of both routes. Gives up after flankMaxTicks.
     flankCommitDistance: 3.0,
     flankMinAngleDeg: 100,
-    flankGap: 3.5,
+    flankGap: 7,
     flankClearRadius: 2.5,
-    flankReach: 1.5,
-    flankMaxTicks: 300,
+    flankReach: 2.0,
+    flankMaxTicks: 500,
 
     // Regeneration after a battle, per handler, per missing hound: the
     // chance a missing hound returns is regenMaxRate when the handler kept

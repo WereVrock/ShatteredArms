@@ -388,7 +388,7 @@ export class CommandBarView {
     this.onRecallHounds = null;
     this._lastHoundShown = false;
     this._lastHoundDisabled = null;
-    this._houndBtn = this._buildButton('Recall hounds', ICON_HOUND, () => {
+    this._houndBtn = this._buildButton('Recall slickhounds', ICON_HOUND, () => {
       if (this._houndBtn.disabled) return;
       this._recallHounds();
     });
@@ -747,8 +747,8 @@ export class CommandBarView {
     if (disabled !== this._lastHoundDisabled) {
       this._houndBtn.disabled = disabled;
       this._houndBtn.title = disabled
-        ? 'Recall hounds: no hound is attacking within recall range'
-        : 'Recall hounds: the attacking hounds in range return to their handlers';
+        ? 'Recall slickhounds: no living slickhound'
+        : 'Recall slickhounds: the attacking slickhounds return to their handlers';
       this._lastHoundDisabled = disabled;
     }
   }

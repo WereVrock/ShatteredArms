@@ -3,6 +3,7 @@ import { BattleSimulation } from './sim/BattleSimulation.js';
 import { SceneSetup } from './render/SceneSetup.js';
 import { setAutoReloadCheck } from './render/ContextRecovery.js';
 import { BattleRenderer } from './render/BattleRenderer.js';
+import { GraphicsMode } from './render/GraphicsMode.js';
 import { OrderPreviewView } from './render/OrderPreviewView.js';
 import { SelectionBoxView } from './render/SelectionBoxView.js';
 import { HudView } from './ui/HudView.js';
@@ -1550,6 +1551,16 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     ? { seed: terrainSeed, preset: terrainPreset, biome: terrainBiome }
     : null);
 
+  // Pre-build/pre-compile every unit look's LOD models before the battle is
+  // visible, per the lodWarmup setting — see BattleRenderer.warmupLod. Awaited
+  // here (not fire-and-forget) so 'full'/'auto' actually extend the loading
+  // screen rather than racing the first rendered frame; 'background' returns
+  // immediately and keeps working via requestIdleCallback.
+  await battleRenderer.warmupLod(
+    units.flatMap((u) => u.soldiers),
+    GraphicsMode.lodWarmup
+  );
+
   // Resume-from-snapshot: if the campaign builder attached a mid-battle
   // snapshot (easy difficulty + Save & Exit), skip the deployment phase
   // so the battle is already live, then apply the saved soldier state.
@@ -1714,8 +1725,8 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       return true;
     };
 
-    orderDragController._issueAttackOrder = function (unitsArg, target) {
-      mpGuest.sendOrder('attack', unitsArg.map(u => u.id), { targetUnitId: target.id });
+    orderDragController._issueAttackOrder = function (unitsArg, target, houndsOnly = false) {
+      mpGuest.sendOrder('attack', unitsArg.map(u => u.id), { targetUnitId: target.id, houndsOnly: !!houndsOnly });
       const c = target.getCenter();
       orderPreviewView.flashAttackTarget(c.x, c.z);
     };

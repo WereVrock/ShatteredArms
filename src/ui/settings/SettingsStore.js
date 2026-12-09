@@ -180,6 +180,23 @@ const DEFAULTS = Object.freeze({
   // weapon animation): 'full' = every frame, 'half' = every second frame,
   // 'auto' = half only while the frame rate is low. Read by BattleRenderer.
   animationRate: 'auto',
+  // How soldier LOD models get their close-up (tier 0/1) geometry and
+  // shaders ready. A battle normally builds a soldier's model the first
+  // time it actually needs a tier, so a mass clash (hundreds of soldiers
+  // crossing into melee range at once) can trigger dozens of brand-new
+  // models and GPU shader compiles in the same frame — a visible stutter
+  // that has nothing to do with raw GPU power (confirmed via FrameDiagnostics:
+  // draw calls/geometries/programs jump exactly when fps craters).
+  // 'background' = battle starts immediately, models still build lazily,
+  // but the game also pre-builds and pre-compiles every unit look's close
+  // models in spare idle time while the battle plays. 'full' = pre-build
+  // and pre-compile everything during the loading screen before the
+  // battle starts (longer load, no mid-battle stutter at all). 'auto' =
+  // try 'full', but give up after 5s and finish the rest with
+  // 'background' so a huge army never delays the start indefinitely.
+  // Read by BattleRenderer.warmupLod, called once from main.js after the
+  // battle's units and terrain are set up.
+  lodWarmup: 'auto',
   groundTexture: true,
   grass: true,
   fieldEdge: true,

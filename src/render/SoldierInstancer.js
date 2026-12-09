@@ -343,6 +343,40 @@ export class SoldierInstancer {
     this._lookByKey.clear();
   }
 
+  // Pre-creates whatever bucket (InstancedMesh + material) a throwaway
+  // model's parts need, so no real soldier is ever the first to trigger that
+  // bucket's GPU buffer allocation mid-battle. `group` is a model built by
+  // LodWarmup.buildJobModel and never added to the scene itself — only its
+  // parts are walked and written into bucket arrays, then immediately rolled
+  // back to whatever was there before (0 for a freshly created bucket), so
+  // nothing from this call is ever drawn. See forceCompileVisible for making
+  // a new bucket's shader actually compile ahead of time too.
+  warmUp(group) {
+    if (!this.enabled) return;
+    const before = new Map();
+    for (const b of this._all) before.set(b, b.n);
+
+    group.updateMatrixWorld(true);
+    this._drawView({ group, _dirty: true, _partRecord: null }, group, true);
+
+    for (const b of this._all) {
+      const n = before.has(b) ? before.get(b) : 0;
+      b.n = n;
+      b.mesh.count = n;
+      if (n === 0) b.mesh.visible = false;
+    }
+  }
+
+  // Temporarily makes every currently-empty bucket's InstancedMesh visible
+  // (count stays 0, so nothing actually draws) so a renderer.compile() call
+  // reaches its material/program, then (on=false) reverts. Buckets holding
+  // real soldiers are left alone either way.
+  forceCompileVisible(on) {
+    for (const b of this._all) {
+      if (b.n === 0) b.mesh.visible = on;
+    }
+  }
+
   // --- traversal ----------------------------------------------------------
 
   // True when anything that decides the buckets' contents changed since the

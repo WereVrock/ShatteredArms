@@ -53,7 +53,7 @@ export class HostController {
           break;
         case 'attack': {
           const target = this.simulation.unitsById.get(p.targetUnitId);
-          if (target) unit.issueAttackOrder(target);
+          if (target) unit.issueAttackOrder(target, !!p.houndsOnly);
           break;
         }
         case 'stop':

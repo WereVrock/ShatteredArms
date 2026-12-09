@@ -116,6 +116,9 @@ export class Unit {
     // Cleared by a player attack order (issueAttackOrder), which takes
     // precedence.
     this.aiFocusTargetUnitId = null;
+    // Player attack order was clicked on the enemy's hounds: soldiers target
+    // them instead of the handlers (see TargetingSystem focus branch).
+    this.focusHoundsOnly = false;
 
     // Fire-at-will toggle. When false, this unit's ranged soldiers do not
     // fire at enemies on their own — the player has to select the unit and
@@ -462,24 +465,19 @@ isDefeated() {
     return dx * dx + dz * dz <= r * r;
   }
 
-  // True while at least one attacking hound is close enough to be recalled.
+  // Recall is always available while the unit has a living hound.
   canRecallHounds() {
-    if (this.companions.length === 0) return false;
-    const center = this.getCenter();
     for (const h of this.companions) {
-      if (h.isAlive() && h.houndMode === 'attacking' && this._houndInRecallRange(h, center)) return true;
+      if (h.isAlive() && h.houndMode !== 'rogue') return true;
     }
     return false;
   }
 
-  // Recalls the attacking hounds that are within recall range. Hounds out
-  // of range keep attacking.
+  // Recalls every attacking hound, at any distance.
   recallHounds() {
-    const center = this.getCenter();
     let n = 0;
     for (const h of this.companions) {
       if (!h.isAlive() || h.houndMode !== 'attacking') continue;
-      if (!this._houndInRecallRange(h, center)) continue;
       h.houndMode = 'leashed';
       h.houndTargetUnitId = null;
       h.targetId = null;
@@ -1580,7 +1578,11 @@ issueMoveOrder(x, z, facing, options = {}) {
   //
   // Does NOT call _clearEngagedState — engaged soldiers should stay in their
   // current melee rather than being force-detached.
-  issueAttackOrder(enemyUnit) {
+  //
+  // houndsOnly: the player clicked the enemy's hounds, so TargetingSystem
+  // aims at them instead of the handlers (falls back to the handlers once
+  // no hound is left alive).
+  issueAttackOrder(enemyUnit, houndsOnly = false) {
     if (this.rootIntent) return;
     this.orderSerial++;
     const newTargetId = enemyUnit ? enemyUnit.id : null;
@@ -1588,6 +1590,8 @@ issueMoveOrder(x, z, facing, options = {}) {
     // An attack order is for the pack: the hounds run, the handlers stay
     // where they are. Only a unit with no hounds left marches on the target.
     if (enemyUnit && this.sendHounds(enemyUnit.id)) return;
+
+    this.focusHoundsOnly = !!enemyUnit && houndsOnly === true;
 
     // Same-target short-circuit. Re-issuing an attack order on a target
     // that is already focused is redundant — the anchor is already
@@ -1678,6 +1682,12 @@ previewFormationSlots(x, z, facing, widthUnits) {
     const count = alive.length;
     if (count === 0) return [];
 
+    // A chargob herd is not a grid: the ghost is the herd as it stands (live
+    // beasts, handlers and catcher hounds) moved and turned to the destination.
+    if (this._herd && this.companionKind === 'chargob') {
+      return this._previewHerdSlots(x, z, facing);
+    }
+
     // Same discipline clamp the live reshape applies (see
     // _constrainFormationCols), so the drag ghost cannot show a shape
     // the unit will refuse to accept — the player sees the clamped
@@ -1717,6 +1727,27 @@ previewFormationSlots(x, z, facing, widthUnits) {
         z: z + (-localX * sin + localZ * cos)
       };
     });
+  }
+
+  _previewHerdSlots(x, z, facing) {
+    const herd = this._herd;
+    const d = facing - (herd.f || 0);
+    const c = Math.cos(d);
+    const s = Math.sin(d);
+    const out = [];
+    const add = (p) => {
+      const dx = p.pos.x - herd.cx;
+      const dz = p.pos.z - herd.cz;
+      out.push({ x: x + dx * c + dz * s, z: z + (-dx * s + dz * c) });
+    };
+    for (const b of this.companions) {
+      if (b.isAlive() && !b.beastDetached && !b.beastStray) add(b);
+    }
+    for (const h of this.getAliveSoldiers()) add(h);
+    for (const h of this.catchers) {
+      if (h.isAlive()) add(h);
+    }
+    return out;
   }
 
   // Clears engaged/ranged/impetuous/staggered soldiers back to marching AND

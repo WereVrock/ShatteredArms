@@ -34,6 +34,11 @@ export class GraphicsMode {
     return SettingsStore.get().showGore !== false;
   }
 
+  // 'full' | 'background' | 'auto' — see SettingsStore's lodWarmup comment.
+  static get lodWarmup() {
+    return SettingsStore.get().lodWarmup || 'auto';
+  }
+
   // The most detailed tier the player allows. 1 = Detailed. Lower number =
   // more detail. When LOD is off, this is the fixed tier for every soldier.
   static get modelDetail() {

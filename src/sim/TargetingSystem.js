@@ -162,6 +162,12 @@ export class TargetingSystem {
             focusSoldiers = focusUnit.getAliveSoldiers();
             this._focusAliveCache.set(focusId, focusSoldiers);
           }
+          // Player clicked the enemy's hounds: go for them, not the handlers.
+          if (unit.focusHoundsOnly && unit.focusTargetUnitId === focusId
+              && focusUnit.companionKind !== 'chargob' && focusUnit.companions) {
+            const hounds = focusUnit.companions.filter(h => h.isAlive());
+            if (hounds.length > 0) focusSoldiers = hounds;
+          }
           let nearest = null;
           let nearestDistSq = Infinity;
           for (const fs of focusSoldiers) {

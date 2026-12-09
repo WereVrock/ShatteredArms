@@ -719,7 +719,7 @@ const goblinWarlordRetinue = {
 // combat profile, no blade bonuses). Owns `hounds.perHandler` hounds, which
 // live in unit.companions (see HoundPack). Unlike other goblins it is NOT
 // expendable.
-const goblinHoundHandler = goblinOf(swordsman, 'goblinHoundHandler', 'Hound Handler', {
+const goblinHoundHandler = goblinOf(swordsman, 'goblinHoundHandler', 'Slickhound Handler', {
   discipline: 'low',
   hasShield: false,
   shieldSide: null,
@@ -731,7 +731,7 @@ const goblinHoundHandler = goblinOf(swordsman, 'goblinHoundHandler', 'Hound Hand
   // Loose formation: room for the hounds between the handlers.
   formationSpacing: 3.0,
   excludesProperties: [Property.EXPENDABLE],
-  description: 'Handlers with clubs and a pack of fast hounds. The hounds run ahead of the line; send them with an attack order and they run down the target on their own. Recall them while in range. If every handler dies the hounds go wild and bite anyone.'
+  description: 'Handlers with clubs and a pack of fast slickhounds. The slickhounds run ahead of the line; send them with an attack order and they run down the target on their own. Recall them while in range. If every handler dies the slickhounds go wild and bite anyone.'
 });
 
 // Goblin hound. A companion of a handler unit (never a roster unit).
@@ -741,7 +741,7 @@ const goblinHoundHandler = goblinOf(swordsman, 'goblinHoundHandler', 'Hound Hand
 // and RUNS (runSpeedMult 1.0 => baseMoveSpeed) only when sent or catching up.
 const goblinHound = {
   id: 'goblinHound',
-  displayName: 'Hound',
+  displayName: 'Slickhound',
   race: 'goblin',
   baseHp: 24,
   baseMoveSpeed: 2.2,
@@ -777,7 +777,7 @@ const goblinHound = {
   campaignPlayerAvailable: false,
   campaignAiAvailable: false,
   campaignAvailable: false,
-  description: 'A fast, savage hound. Fights dirty and circles for flanks.'
+  description: 'A fast, savage slickhound. Fights dirty and circles for flanks.'
 };
 
 // Chargob beast. A companion of the chargob unit (never a roster unit, see
@@ -868,16 +868,16 @@ const goblinChargobBeastExp = {
 const goblinCatcherHound = {
   ...goblinHound,
   id: 'goblinCatcherHound',
-  displayName: 'Catcher Hound',
+  displayName: 'Catcher Slickhound',
   runSpeedMult: 2.2,
-  description: 'A very fast hound that runs down strayed chargob beasts.'
+  description: 'A very fast slickhound that runs down strayed chargob beasts.'
 };
 const goblinChargobExp = {
   ...goblinChargob,
   id: 'goblinChargobExp',
   displayName: 'Chargob (Exp)',
   chargob: { beastTypeId: 'goblinChargobBeastExp', handlersPerBeast: 3, catchers: { typeId: 'goblinCatcherHound', handlersPer: 3 } },
-  description: 'Experimental chargob: the beasts run 1.2x as fast as a goblin, and one hound to every three handlers (rounded up) runs down the strays.'
+  description: 'Experimental chargob: the beasts run 1.2x as fast as a goblin, and one slickhound to every three handlers (rounded up) runs down the strays.'
 };
 
 // ---------------------------------------------------------------------------

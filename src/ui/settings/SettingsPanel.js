@@ -436,6 +436,22 @@ _showGraphics() {
       'drops to every 2nd frame only while the frame rate is low.';
     this._panel.appendChild(this._animRateSelect);
 
+    this._lodWarmupSelect = this._buildSelectRow(
+      'Model pre-loading',
+      'lodWarmup',
+      [
+        { value: 'full', label: 'All upfront (longer load)' },
+        { value: 'background', label: 'In background (instant start)' },
+        { value: 'auto', label: 'Auto' }
+      ]
+    );
+    this._lodWarmupSelect.title =
+      'Avoids a stutter the first time many soldiers reach close range at ' +
+      'once. All upfront: longer loading screen, no mid-battle stutter. ' +
+      'In background: starts instantly, fills in while you play. Auto: ' +
+      'tries upfront, falls back to background after 5s.';
+    this._panel.appendChild(this._lodWarmupSelect);
+
     this._panel.appendChild(this._buildBackRow(
       () => this._showGraphics(),
       '\u2190 Simple'
@@ -1417,6 +1433,7 @@ _showGameplay() {
     if (this._weatherSelect) this._weatherSelect._select.value = s.weatherQuality || 'full';
     if (this._anisoSelect) this._anisoSelect._select.value = String(s.textureAnisotropy || 'max');
     if (this._animRateSelect) this._animRateSelect._select.value = s.animationRate || 'auto';
+    if (this._lodWarmupSelect) this._lodWarmupSelect._select.value = s.lodWarmup || 'auto';
     if (this._antialiasToggle) this._antialiasToggle._checkbox.checked = !!s.antialias;
     if (this._shadowRefreshToggle) this._shadowRefreshToggle._checkbox.checked = s.reducedShadowRefresh !== false;
     if (this._spearChecksToggle) this._spearChecksToggle._checkbox.checked = s.reducedSpearChecks !== false;
