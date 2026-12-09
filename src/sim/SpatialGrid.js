@@ -12,10 +12,16 @@
 // insertion order inside a cell. Systems that mutate positions while they
 // iterate (collision) therefore resolve in exactly the same sequence.
 //
-// The dense window covers the map box plus WINDOW_MARGIN_UNITS. A cell
-// outside the window (a soldier fleeing far past the edge, or a NaN
-// position) lives in a small string-keyed overflow map, consulted only
-// when a query reaches outside the window.
+// The dense window covers the CURRENT build's soldiers' bounding box plus
+// WINDOW_MARGIN_UNITS -- recomputed every rebuild, not fixed at
+// construction, so a small clash clustered in a corner of the map pays for
+// a small window instead of one sized to the whole map. A cell outside the
+// window (a soldier fleeing far past the edge, or a NaN position) lives in
+// a small string-keyed overflow map, consulted only when a query reaches
+// outside the window -- same mechanism as before, just now also the home
+// for anything outside the (now tighter) box. A build with no soldiers at
+// all falls back to the bounds given at construction, so an empty grid
+// stays queryable instead of having an undefined window.
 //
 // There is one layer for "everybody" and one per team. A soldier appears
 // in exactly one team layer (its own).
@@ -30,11 +36,29 @@ class GridLayer {
     this.items = [];
     this.present = false;
   }
+
+  // The window's cell count changes build to build (see the file header).
+  // Grows the backing array like a capacity list and never shrinks it, so a
+  // battle that spreads out and then clusters back up doesn't reallocate
+  // every tick. Safe to over-allocate: _fillLayer always fills/sums only
+  // [0, cellCount) of whatever current cellCount it is called with, never
+  // the whole backing array, so spare capacity left over from an earlier,
+  // larger window is inert rather than costing anything.
+  ensureCapacity(cellCount) {
+    if (this.start.length < cellCount + 1) {
+      this.start = new Int32Array(cellCount + 1);
+    }
+  }
 }
 
 export class SpatialGrid {
   constructor(cellSize, bounds = CombatConfig.mapBounds) {
     this.cellSize = cellSize;
+
+    // Only used as the window when a build has no soldiers to bound (see
+    // _build) -- every other build recomputes the window from where the
+    // soldiers actually are.
+    this._fallbackBounds = bounds;
 
     this._minCx = Math.floor((bounds.minX - WINDOW_MARGIN_UNITS) / cellSize);
     this._minCz = Math.floor((bounds.minZ - WINDOW_MARGIN_UNITS) / cellSize);
@@ -224,6 +248,43 @@ export class SpatialGrid {
 
   _build(list, aliveOnly) {
     const cs = this.cellSize;
+
+    // Dynamic window: the bounding box of every soldier this build actually
+    // keeps, padded by WINDOW_MARGIN_UNITS on each side -- same margin and
+    // overflow fallback the old fixed-to-the-map window used, just measured
+    // from the battle's own footprint instead of the map edges. Every
+    // soldier in `list` is by construction inside its own bounding box, with
+    // WINDOW_MARGIN_UNITS (40 units = 20 cells at this grid's cellSize) of
+    // slack beyond it in every direction -- far more than any caller's query
+    // radius (tallyAround's r=2 is the largest), so this can never push a
+    // soldier that's actually in the build into the slow/overflow path the
+    // old static window wouldn't also have handled the same way.
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    const total = list.length;
+    for (let i = 0; i < total; i++) {
+      const s = list[i];
+      if (aliveOnly && !s.isAlive()) continue;
+      const x = s.pos.x, z = s.pos.z;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    if (minX > maxX) {
+      // No soldiers this build -- nothing to query anyway. Keep the grid
+      // in a valid, queryable state via the bounds given at construction.
+      minX = this._fallbackBounds.minX; maxX = this._fallbackBounds.maxX;
+      minZ = this._fallbackBounds.minZ; maxZ = this._fallbackBounds.maxZ;
+    }
+
+    this._minCx = Math.floor((minX - WINDOW_MARGIN_UNITS) / cs);
+    this._minCz = Math.floor((minZ - WINDOW_MARGIN_UNITS) / cs);
+    this._maxCx = Math.floor((maxX + WINDOW_MARGIN_UNITS) / cs);
+    this._maxCz = Math.floor((maxZ + WINDOW_MARGIN_UNITS) / cs);
+    this._cols = this._maxCx - this._minCx + 1;
+    this._rows = this._maxCz - this._minCz + 1;
+    this._cellCount = this._cols * this._rows;
+
     const minCx = this._minCx;
     const minCz = this._minCz;
     const cols = this._cols;
@@ -238,7 +299,6 @@ export class SpatialGrid {
     const layers = this._teamLayers;
     for (let t = 0; t < layers.length; t++) layers[t].present = false;
 
-    const total = list.length;
     if (this._cellOf.length < total) {
       const cap = Math.max(total, this._cellOf.length * 2);
       this._cellOf = new Int32Array(cap);
@@ -298,13 +358,19 @@ export class SpatialGrid {
   // Counting sort of the build's in-window soldiers into one layer.
   // teamFilter < 0 takes everybody, otherwise only that team index.
   _fillLayer(layer, n, teamFilter) {
+    const cellCount = this._cellCount;
+    // The backing array only grows (see GridLayer.ensureCapacity), so a
+    // window that shrank back down after an earlier, bigger build can
+    // leave it oversized -- fill/sum only the active [0, cellCount) range
+    // below, never the whole backing array, or a battle that once spread
+    // out would pay full-map cost forever after.
+    layer.ensureCapacity(cellCount);
     const start = layer.start;
     const cellOf = this._cellOf;
     const teamOf = this._teamOf;
     const soldiers = this._soldiers;
-    const cellCount = this._cellCount;
 
-    start.fill(0);
+    start.fill(0, 0, cellCount);
 
     let count = 0;
     for (let i = 0; i < n; i++) {
