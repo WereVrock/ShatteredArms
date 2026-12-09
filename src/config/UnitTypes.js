@@ -788,6 +788,13 @@ const goblinChargobBeast = {
   runSpeedMult: 1.6,
   noMorale: true,
   chargobBeast: true,
+  // Pierce Spearwall: not classed CAVALRY (no flanker role, no AI charge
+  // readiness checks), but still interacts with SpearBrace's counter in
+  // CombatResolutionSystem — at CombatConfig.brace.pierceCounterDamageMult
+  // instead of the normal 1x. Unlike ordinary cavalry (which coin-flips
+  // between stopping and swerving on a survived counter), a Pierce
+  // Spearwall charger that survives always lands the charge in full.
+  pierceSpearwall: true,
   campaignPlayerAvailable: false,
   campaignAiAvailable: false,
   campaignAvailable: false,
@@ -1039,6 +1046,8 @@ const orcBeastRider = customRaceOf(hobgoblinSwordsman, 'orc', 'orcBeastRider', '
   preferredRows: 1,
   baseUnitSize: 5,
   helmetType: 'nasalHelm',
+  // Pierce Spearwall — see goblinChargobBeast's comment on the flag.
+  pierceSpearwall: true,
   // No officers (none in OfficerConfig): one death must not shatter so few.
   description: 'Orc astride a chargob. Few, huge and very hard to kill, hitting with blade and tusks at once. Slow, no charging cavalry, and weak to spears.'
 });

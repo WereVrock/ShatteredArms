@@ -129,6 +129,27 @@ export class MovementSystem {
       // step size for a short window afterward instead of letting it
       // snap back to full speed next tick.
       if (soldier.chargeSpeedCapTicks > 0) speed *= soldier.chargeSpeedCapMult;
+
+      // Brace-counter coin flip "swerve" outcome (see
+      // CombatResolutionSystem._startChargeSwerve): for a short window the
+      // soldier ignores its order/target and runs clear to the side
+      // instead; normal AI resumes on its own once this reaches 0 (its
+      // targetId/state were never touched).
+      if (soldier.chargeSwerveTicks > 0) {
+        const prevX = soldier.pos.x;
+        const prevZ = soldier.pos.z;
+        const dir = soldier.chargeSwerveDir;
+        const swerveTarget = { x: soldier.pos.x + dir.x * 10, z: soldier.pos.z + dir.z * 10 };
+        this._moveToward(soldier, swerveTarget, speed);
+        const movedX = soldier.pos.x - prevX;
+        const movedZ = soldier.pos.z - prevZ;
+        const movedDist = Math.sqrt(movedX * movedX + movedZ * movedZ);
+        soldier.currentSpeed = deltaSeconds > 0 ? movedDist / deltaSeconds : 0;
+        soldier.movedThisTick = movedDist > 0.001;
+        if (soldier.movedThisTick) soldier.moveFacing = Math.atan2(movedX, movedZ);
+        continue;
+      }
+
       const unit = unitsById.get(soldier.unitId);
       const hasFocusTarget = !!(unit && unit.focusTargetUnitId);
       // A soldier still following the block (not yet released per

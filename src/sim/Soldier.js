@@ -120,6 +120,14 @@ export class Soldier {
     // speed. See CombatConfig.charge's momentum-retain formula.
     this.chargeSpeedCapTicks = 0;
     this.chargeSpeedCapMult = 1;
+    // Set by the brace-counter coin flip's "swerve" outcome
+    // (CombatResolutionSystem._startChargeSwerve): while this counts down,
+    // MovementSystem.js steers the soldier along chargeSwerveDir instead of
+    // its normal order/target, so it visibly bolts clear of the spearman
+    // it failed to break before its own AI resumes. targetId/state are
+    // never touched, so control reverts automatically at 0.
+    this.chargeSwerveTicks = 0;
+    this.chargeSwerveDir = { x: 0, z: 1 };
     // Logical state the soldier held when the current stagger landed.
     // Read by CombatResolutionSystem.update on stagger expiry so an
     // arrow-staggered soldier who was marching when hit returns to

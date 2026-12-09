@@ -10,9 +10,11 @@
 // closing speed. If the defender can plausibly make that turn in time,
 // charging them risks losing the rider for nothing — a countered charge
 // deals bonus damage back to the ATTACKER first (CombatResolutionSystem
-// ._applyBraceCounter), and only cancels the attacker's own charge bonus
-// if that counter kills him; a rider who survives it still lands his
-// charge in full.
+// ._applyBraceCounter). Ordinary cavalry (no Pierce Spearwall) that
+// survives the counter STILL doesn't land the charge — it stops dead or
+// swerves off instead (_startChargeSwerve) — so a braced spearman is a
+// bad target for a lone rider regardless of whether the counter alone
+// would kill him.
 //
 // Deliberately soldier-level, not unit-level: it evaluates the specific
 // front-facing soldiers of the target unit that would actually receive the

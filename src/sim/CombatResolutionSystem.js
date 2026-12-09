@@ -126,6 +126,7 @@ export class CombatResolutionSystem {
 
       if (attacker.braceCounterCooldownTicks > 0) attacker.braceCounterCooldownTicks--;
       if (attacker.chargeSpeedCapTicks > 0) attacker.chargeSpeedCapTicks--;
+      if (attacker.chargeSwerveTicks > 0) attacker.chargeSwerveTicks--;
 
       // The timer runs whatever the state says: a man who breaks while down
       // still has to get up before he runs.
@@ -425,7 +426,12 @@ const baseSpeedMult = frontalVsSpearman
       && attacker.unitTypeDef.noChargeImpact !== true
       && (!isPassingAttack || !attacker.contactChargeBonusSpent);
     const massRatio = attacker.effectiveMass / defender.effectiveMass;
-    const isChargingCavalry = isCavalry(attacker.unitTypeDef) &&
+    // Pierce Spearwall (UnitTypes.pierceSpearwall — chargob beast, chargob
+    // rider): not classed CAVALRY (so it gets none of the AI's cavalry
+    // tactics), but it still interacts with the brace counter below, at a
+    // steeper price (CombatConfig.brace.pierceCounterDamageMult).
+    const pierceSpearwall = attacker.unitTypeDef.pierceSpearwall === true;
+    const isChargingCavalry = (isCavalry(attacker.unitTypeDef) || pierceSpearwall) &&
       isCharging &&
       massRatio >= chargeCfg.minMassRatioForKnockback;
 
@@ -442,17 +448,32 @@ const baseSpeedMult = frontalVsSpearman
     // damage back onto the rider before the rider's own blow is resolved.
     // His brace then cools down (CombatConfig.brace.counterCooldownTicks)
     // whichever way this goes. If the rider dies to the counter, that's
-    // the whole exchange — his charge never lands. If he survives, the
-    // charge proceeds in full below (defenderBraced is cleared), so a
-    // narrow cavalry wedge can still punch a hole through the wall at the
-    // cost of taking the counter on every soldier that does it.
+    // the whole exchange — his charge never lands.
+    //
+    // A charger with Pierce Spearwall that survives always lands the
+    // charge in full below (defenderBraced cleared) — at double the
+    // counter damage. Any OTHER charger (ordinary cavalry) that survives
+    // does NOT get to land it: a coin flip decides whether it grinds to a
+    // dead stop or swerves off for a moment instead (_startChargeSwerve),
+    // and defenderBraced stays true either way. This is what lets a
+    // narrow chargob column punch a hole through the wall at a real cost,
+    // while a lone ordinary rider still loses a head-on charge into a
+    // braced spearman.
     let defenderBraced = braceStrength > 0;
     if (defenderBraced) {
-      this._applyBraceCounter(defender, attacker, braceStrength);
+      this._applyBraceCounter(defender, attacker, braceStrength, pierceSpearwall);
       defender.braceCounterCooldownTicks = CombatConfig.brace.counterCooldownTicks;
       this.events.push({ type: 'brace', attackerId: attacker.id, defenderId: defender.id });
       if (!attacker.isAlive()) return;
-      defenderBraced = false;
+
+      if (pierceSpearwall) {
+        defenderBraced = false;
+      } else if (rand() < 0.5) {
+        attacker.chargeSpeedCapMult = 0;
+        attacker.chargeSpeedCapTicks = CombatConfig.brace.stopDurationTicks;
+      } else {
+        this._startChargeSwerve(attacker, defender);
+      }
     }
 
     const hitRoll = rand();
@@ -954,6 +975,22 @@ const baseSpeedMult = frontalVsSpearman
     attacker.chargeSpeedCapTicks = CombatConfig.charge.impactSlowDurationTicks;
   }
 
+  // Coin-flip outcome B for an ordinary charger (no Pierce Spearwall) that
+  // survives a brace counter (see _resolveAttack): instead of landing the
+  // charge, the horse bolts sideways for swerveDurationTicks. Direction is
+  // perpendicular to the attacker's current facing, side picked at random.
+  // MovementSystem.js reads chargeSwerveTicks/Dir each tick and overrides
+  // normal order-following while it counts down; targetId/state are left
+  // untouched so the attacker's own AI simply resumes once it hits zero.
+  _startChargeSwerve(attacker, defender) {
+    const fx = Math.sin(attacker.facing);
+    const fz = Math.cos(attacker.facing);
+    const side = rand() < 0.5 ? 1 : -1;
+    attacker.chargeSwerveDir.x = -fz * side;
+    attacker.chargeSwerveDir.z = fx * side;
+    attacker.chargeSwerveTicks = CombatConfig.brace.swerveDurationTicks;
+  }
+
 // Charge throw: gives the defender a real velocity that MovementSystem
   // integrates over the next few ticks. Distance scales with attacker
   // momentum and inverse defender mass; skeletons fly further.
@@ -997,9 +1034,12 @@ const baseSpeedMult = frontalVsSpearman
   //     CombatConfig.brace.frontalArcDeg, spear not raised, brace not on
   //     cooldown),
   //   - the outcome in _applyBraceCounter and the caller in _resolveAttack
-  //     — the charger takes counter damage first; only a charger that
-  //     dies to it has his charge bonus/throw cancelled, otherwise the
-  //     charge still lands in full,
+  //     — the charger takes counter damage first. A charger that dies to
+  //     it has his charge bonus/throw cancelled outright. A Pierce
+  //     Spearwall charger (UnitTypes.pierceSpearwall) that survives lands
+  //     the charge in full, at double counter damage. Any OTHER charger
+  //     that survives does NOT land it: a coin flip between stopping dead
+  //     or swerving off instead (_startChargeSwerve),
   //   - the flank geometry in _computeAngleOffUnitFacing — a spearwall
   //     is measured against the unit's formationFacing, not the
   //     individual soldier's facing, so pivoting a single spearman does
@@ -1009,7 +1049,7 @@ _isBracedSpearman(spearman, chargerPos, unitsById) {
     return SpearBrace.assess(spearman, chargerPos, unitsById) > 0;
   }
 
-_applyBraceCounter(spearman, charger, braceStrength = 1) {
+_applyBraceCounter(spearman, charger, braceStrength = 1, pierceSpearwall = false) {
     const matchup = WeaponMatchup[spearman.unitTypeDef.weaponType];
     if (!matchup) return;
 
@@ -1022,6 +1062,9 @@ _applyBraceCounter(spearman, charger, braceStrength = 1) {
     }
 
     dmg *= CombatConfig.brace.counterDamageMult;
+    // Pierce Spearwall (chargob beast / chargob rider): the one unit class
+    // that always lands its charge through a brace pays double for it.
+    if (pierceSpearwall) dmg *= CombatConfig.brace.pierceCounterDamageMult;
     // Share of unraised spears in the front ranks around the struck man
     // (see SpearBrace); a ragged or raised line punishes the charger less.
     dmg *= braceStrength;

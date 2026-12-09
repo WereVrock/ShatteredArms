@@ -771,7 +771,23 @@ export const CombatConfig = {
     // countered by the first rider; the rest hit a man who still has his
     // spear down but no brace left, and take the charge normally — this is
     // how a narrow wedge can punch through a spear wall at a real cost.
-    counterCooldownTicks: 15
+    counterCooldownTicks: 15,
+    // Pierce Spearwall (UnitTypes.pierceSpearwall — chargob beast, chargob
+    // rider): multiplies counterDamageMult's counter damage on TOP of the
+    // normal 1x (so 2x total) when braced against. Like any charger that
+    // survives the counter, it still lands the charge in full afterward
+    // (_resolveAttack) — the steeper tax is the only thing standing
+    // between it and a free punch through the wall.
+    pierceCounterDamageMult: 2,
+    // Ordinary cavalry (isCavalry, no pierceSpearwall) that survives a
+    // brace counter does NOT land the charge: a coin flip between grinding
+    // to a dead stop (chargeSpeedCapMult 0) for stopDurationTicks, or
+    // swerving off to the side for swerveDurationTicks before normal AI
+    // retakes the reins (_startChargeSwerve). Either way defenderBraced
+    // stays true, so bonus damage/throw/knockdown are skipped — a lone
+    // rider does not reliably break a braced spearman.
+    stopDurationTicks: 10,
+    swerveDurationTicks: 15
   },
 
   // --- Short spearmen ---
