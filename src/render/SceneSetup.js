@@ -138,7 +138,11 @@ export class SceneSetup {
     resetPixelStore(contextByCanvas.get(canvas));
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !!(options.settings && options.settings.antialias)
+      antialias: !!(options.settings && options.settings.antialias),
+      // Hints the OS/driver to use the discrete GPU on a dual-GPU (laptop
+      // Optimus-style) machine instead of the integrated one. No visual or
+      // behavioral effect on single-GPU machines.
+      powerPreference: 'high-performance'
     });
     contextByCanvas.set(canvas, this.renderer.getContext());
     // main.js holds a single-player battle while this is true.

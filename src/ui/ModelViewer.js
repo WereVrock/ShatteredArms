@@ -303,7 +303,9 @@ export class ModelViewer {
   // --- scene -------------------------------------------------------------
 
   _buildScene() {
-    this._renderer = new THREE.WebGLRenderer({ canvas: this._canvas, antialias: true });
+    this._renderer = new THREE.WebGLRenderer({
+      canvas: this._canvas, antialias: true, powerPreference: 'high-performance'
+    });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this._renderer.shadowMap.enabled = true;
     this._renderer.shadowMap.type = THREE.PCFShadowMap;

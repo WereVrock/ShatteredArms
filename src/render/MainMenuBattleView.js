@@ -241,7 +241,8 @@ export class MainMenuBattleView {
     this._renderer = new THREE.WebGLRenderer({
       canvas: this._canvas,
       antialias: false,
-      alpha: false
+      alpha: false,
+      powerPreference: 'high-performance'
     });
     this._renderer.setPixelRatio(
       Math.min(window.devicePixelRatio || 1, PIXEL_RATIO_CAP)

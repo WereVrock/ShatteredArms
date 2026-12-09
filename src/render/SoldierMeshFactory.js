@@ -181,6 +181,18 @@ const _pickGoblin = pick(createGoblinBody, createMediumGoblinBody, createSimpleG
 const _pickHobgoblin = pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody,
   (color, seed) => createHobgoblinBody(color, seed, true));
 const _pickElite =pick(createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody);
+// Goblin slave: distinct collar/loincloth silhouette only matters close up
+// (tiers 0-1). At tiers 2-4 it falls back to the ordinary goblin's own
+// simplified bodies (same ones every other goblin already uses there), so
+// a battle full of slaves gets the same LOD savings — shared cached
+// geometry/material, fewer instancer buckets — instead of staying at full
+// detail at every distance. The collar/loincloth vs. waist-wrap
+// difference is not legible at those distances anyway.
+const _pickGoblinSlave = pick(
+  (color, seed) => createGoblinSlaveBody(color, seed, false),
+  createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody,
+  (color, seed) => createGoblinSlaveBody(color, seed, true)
+);
 
 export const SoldierMeshFactory = {
   // Set the LOD tier used by subsequent builder calls. Also clears the look
@@ -199,10 +211,12 @@ export const SoldierMeshFactory = {
   // The elite has one builder for every tier; far tiers just skip the small
   // gear (see GoblinEliteBodyBuilder).
   createGoblinEliteBody: (color, officer) => createGoblinEliteBody(color, seedArg(), _currentTier, officer),
-  // Goblin slave: unique silhouette (collar, loincloth-only) with no
-  // simplified variants. Falls through to detailed at every tier.
-  // The seed picks skin, head, hump and scars; tier 0 has the faceted head.
-  createGoblinSlaveBody: (color) => createGoblinSlaveBody(color, seedArg(), _currentTier === 0),
+  // Goblin slave: unique silhouette (collar, loincloth-only) at tiers 0-1
+  // only (seed picks skin, head, hump and scars; tier 0 has the faceted
+  // head). Tiers 2-4 fall back to the ordinary goblin's simplified bodies
+  // (see _pickGoblinSlave above) so slaves get the same distance LOD
+  // savings as every other goblin.
+  createGoblinSlaveBody: (color) => _pickGoblinSlave(color, seedArg()),
   // The seed picks the bones (shade, skull, jaw, ribs, tilt: SkeletonLook.js).
   // Tiers 2-3 keep only the bone shade; tier 4 shares one material.
   createSkeletonBody: (() => {

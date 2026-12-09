@@ -24,7 +24,7 @@ export class SagaMap3D {
   constructor() {
     this.host = document.createElement('div');
     this.host.className = 'saga-map3d';
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.canvas = this.renderer.domElement;
     this.host.appendChild(this.canvas);
