@@ -33,7 +33,9 @@
 // USAGE — no wiring in this file. It exports the same surface as the
 // detailed builders so a later LOD router can pick between them without
 // special-casing any unit type.
+import { NECK_HORSE } from '../gore/HeadCut.js';
 import * as THREE from 'three';
+import { createLancePennon } from './LancePennon.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, mergeColoredGeometries, partMatrix } from './MeshMerge.js';
 import { colored, shadedPart, addTaper } from './MountParts.js';
@@ -144,7 +146,8 @@ export function createMediumSkeletonBody(color, teamColor) {
   // Rib count drops from 5 to 3 — the ribcage read is preserved, the
   // per-rib cost is not. Segment counts on the skull sphere and the spine
   // cylinder are halved. All parts merge into one bone mesh.
-  const boneGeo = cachedGeometry('medium.skeletonBoneGeo', () => {
+  // The last two entries are the skull and jaw.
+  const buildBones = () => {
     const entries = [
       {
         geometry: new THREE.BoxGeometry(0.22, 0.1, 0.14),
@@ -170,9 +173,16 @@ export function createMediumSkeletonBody(color, teamColor) {
       geometry: new THREE.BoxGeometry(0.11, 0.05, 0.10),
       matrix: partMatrix(0, 0.93, 0.08)
     });
-    return mergeGeometries(entries);
+    return entries;
+  };
+  const bones = new THREE.Mesh(
+    cachedGeometry('medium.skeletonBoneGeo', () => mergeGeometries(buildBones())), mat);
+  bones.userData.goreSplit = () => ({
+    stays: cachedGeometry('medium.skeletonBoneGeo.torso', () => mergeGeometries(buildBones().slice(0, -2))),
+    head: cachedGeometry('medium.skeletonBoneGeo.head', () => mergeGeometries(buildBones().slice(-2)))
   });
-  group.add(new THREE.Mesh(boneGeo, mat));
+  group.add(bones);
+  group.userData.goreNeck = { y: 0.89, z: 0, headY: 0.9, headZ: 0, r: 0.03, tilt: 0 };
 
   const socketMat = cachedMaterial('medium.skeletonSocketMat', () =>
     new THREE.MeshLambertMaterial({ color: 0x1a1408 }));
@@ -187,7 +197,9 @@ export function createMediumSkeletonBody(color, teamColor) {
         matrix: partMatrix(0.05, 1.04, 0.125)
       }
     ]));
-  group.add(new THREE.Mesh(socketGeo, socketMat));
+  const sockets = new THREE.Mesh(socketGeo, socketMat);
+  sockets.userData.goreHead = true;
+  group.add(sockets);
 
   addMediumLegs(group, mat, {
     hipY: 0.30, hipSpacing: 0.08, radius: 0.035, length: 0.30
@@ -384,7 +396,13 @@ export function createMediumHobgoblinBody(color, seed) {
   });
   const head = new THREE.Mesh(headGeo, mat);
   head.position.set(0, HOBGOBLIN_HEAD_Y, HOBGOBLIN_HEAD_Z);
+  head.userData.goreHead = true;
   group.add(head);
+  group.userData.goreNeck = {
+    y: HOBGOBLIN_HEAD_Y - HOBGOBLIN_HEAD_RADIUS * 0.6, z: HOBGOBLIN_HEAD_Z - 0.025,
+    headY: HOBGOBLIN_HEAD_Y - HOBGOBLIN_HEAD_RADIUS * 0.8, headZ: HOBGOBLIN_HEAD_Z,
+    r: 0.076, tilt: HOBGOBLIN_SLOUCH_RAD
+  };
 
   // Upper torso + cuirass inside the slouch pivot.
   const pivot = new THREE.Group();
@@ -433,7 +451,9 @@ export function createMediumHobgoblinBody(color, seed) {
           HOBGOBLIN_HEAD_Z + HOBGOBLIN_HEAD_RADIUS * 0.85)
       }
     ]));
-  group.add(new THREE.Mesh(helmetGeo, metalMat));
+  const helmet = new THREE.Mesh(helmetGeo, metalMat);
+  helmet.userData.goreHead = true;
+  group.add(helmet);
 
   addMediumLegs(group, mat, {
     hipY: 0.30, hipSpacing: 0.075, radius: 0.028, length: 0.30
@@ -467,10 +487,14 @@ function buildMediumFleshHorse(seed) {
   // Static body: two-part torso (countershaded), neck, cranium + muzzle,
   // ears, mane strip, tail. One mesh. Blaze, socks and mane styles are
   // detailed-tier only; the coat colours match the detailed horse.
-  const bodyGeo = cachedGeometry(`medium.horse.v3.body.${hasCap ? 'cap' : 'cyl'}.${coatIndex}`, () => {
+  const bodyKey = `medium.horse.v3.body.${hasCap ? 'cap' : 'cyl'}.${coatIndex}`;
+  // Returns the parts that stay on the body and the parts of the head.
+  const buildBody = () => {
     const e = [];
-    const shade = (geo, m) => e.push(shadedPart(geo, m, C.top, C.side, C.belly));
-    const part = (geo, hex, m) => e.push(colored(geo, hex, m));
+    const head = [];
+    let into = e;
+    const shade = (geo, m) => into.push(shadedPart(geo, m, C.top, C.side, C.belly));
+    const part = (geo, hex, m) => into.push(colored(geo, hex, m));
 
     const chestGeo = hasCap
       ? new THREE.CapsuleGeometry(0.16, 0.04, 2, 6)
@@ -484,25 +508,36 @@ function buildMediumFleshHorse(seed) {
     shade(new THREE.CylinderGeometry(0.075, 0.115, 0.32, 6),
       partMatrix(0, 0.55, 0.22, 0.75, 0, 0));
 
+    into = head;
     shade(new THREE.BoxGeometry(0.11, 0.14, 0.15),
       partMatrix(0, 0.735, 0.375, 0.5, 0, 0));
     part(new THREE.BoxGeometry(0.09, 0.10, 0.20), C.muzzle,
       partMatrix(0, 0.6775, 0.48, 0.55, 0, 0));
 
     for (const side of [-1, 1]) {
-      addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
+      addTaper(head, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
         0.3, -side * 0.12, C.points);
     }
+    into = e;
 
-    part(new THREE.BoxGeometry(0.04, 0.07, 0.32), C.points,
-      partMatrix(0, 0.64, 0.17, 0.75, 0, 0));
+    part(new THREE.BoxGeometry(0.04, 0.32, 0.07), C.points,
+      partMatrix(0, 0.625, 0.16, 0.75, 0, 0));
 
     const dockTip = addTaper(e, [0, 0.505, -0.33], 0.07, 0.04, 0.035, 5, -2.0, 0, C.points);
     addTaper(e, dockTip, 0.24, 0.036, 0.006, 4, -2.8, 0, C.points);
 
-    return mergeColoredGeometries(e);
+    return { stays: e, head };
+  };
+  const body = new THREE.Mesh(cachedGeometry(bodyKey, () => {
+    const { stays, head } = buildBody();
+    return mergeColoredGeometries([...stays, ...head]);
+  }), mat);
+  body.userData.goreSplit = () => ({
+    stays: cachedGeometry(`${bodyKey}.torso`, () => mergeColoredGeometries(buildBody().stays)),
+    head: cachedGeometry(`${bodyKey}.head`, () => mergeColoredGeometries(buildBody().head))
   });
-  group.add(new THREE.Mesh(bodyGeo, mat));
+  group.add(body);
+  group.userData.goreNeck = NECK_HORSE;
 
   // Legs: pivot-relative (top at Y = 0, hoof bottom at Y = -0.32).
   const legGeo = cachedGeometry(`medium.horse.v3.leg.${coatIndex}`, () => {
@@ -536,109 +571,8 @@ function buildMediumFleshHorse(seed) {
   return group;
 }
 
-// Medium skeleton horse: thin spine + four leg-connection plates + thin
-// head + thin legs, all merged into one bone mesh.
-//
-// Same reasoning as the simple-tier skeleton horse. The previous medium
-// build reused the flesh horse's boxes with cs=0.65, which still gave a
-// torso roughly 1.5x the detailed skeleton horse's ribcage width. At
-// medium distance that reads as a recoloured barrel-on-legs, not as a
-// skeleton mount — the exact failure the simple-tier fix addresses.
-//
-// The four plates are the important piece: they CONNECT the legs to the
-// spine. Spine half-width is only 0.04, and leg pivots sit at X=±0.10
-// — a gap of 0.06 with no geometry between them would leave the legs
-// visibly floating off the body. Each plate is a box, tilted around Z,
-// whose top tucks under the spine and whose bottom lands on the leg
-// pivot — the same role SkeletonHorseBuilder's pelvis and scapula
-// plates play in the detailed tier, collapsed to one box per leg.
-//
-// Every pivot position, leg mesh offset, group scale, and
-// riderMountHeight matches the flesh mount byte-for-byte, so the trot
-// cycle and rider seating read the same across variants and across LOD
-// tiers.
-function buildMediumSkeletonHorse() {
-  const group = new THREE.Group();
-  const mat = cachedMaterial('medium.skelHorse.boneMat', () =>
-    new THREE.MeshLambertMaterial({ color: 0xe8e0c8 }));
-
-  // Plate maths (see the simple-tier skeleton horse for the full
-  // derivation): spine bottom edge at (±0.04, 0.40), leg pivot at
-  // (±0.10, 0.32). A 0.20-long plate tilted 0.55 rad around Z spans
-  // from (≈0.003, 0.465) to (≈0.107, 0.295) — top buried in the spine,
-  // bottom covering the top of the leg.
-  const boneGeo = cachedGeometry('medium.skelHorse.boneGeo', () =>
-    mergeGeometries([
-      {
-        // Spine spans from the front-leg row to just past the rear-leg
-        // row — same footprint as SkeletonHorseBuilder's SPINE_FRONT_Z
-        // (0.26) / SPINE_BACK_Z (-0.32), i.e. length 0.58 centred at
-        // Z = -0.03. The previous 0.88 length reached well past both
-        // leg rows, giving the mount a stretched, detached-looking
-        // torso that read as a bare tube with legs tacked underneath.
-        geometry: new THREE.BoxGeometry(0.08, 0.08, 0.58),
-        matrix: partMatrix(0, 0.44, -0.03)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.035, 0.20, 0.06),
-        matrix: partMatrix(-0.055, 0.38, -0.18, 0, 0, -0.55)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.035, 0.20, 0.06),
-        matrix: partMatrix(0.055, 0.38, -0.18, 0, 0, 0.55)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.035, 0.20, 0.06),
-        matrix: partMatrix(-0.055, 0.38, 0.18, 0, 0, -0.55)
-      },
-      {
-        geometry: new THREE.BoxGeometry(0.035, 0.20, 0.06),
-        matrix: partMatrix(0.055, 0.38, 0.18, 0, 0, 0.55)
-      },
-      {
-        // Head: dimensions match the detailed tier's upper-skull + jaw
-        // envelope (SkeletonHorseBuilder.addSkull: ~0.08 wide, ~0.09 tall,
-        // 0.30 long). The previous 0.10 × 0.14 × 0.42 box was roughly 40%
-        // larger in every axis, which read as an oversized skull on an
-        // otherwise-skinny spine. Position unchanged so the head still
-        // overlaps the spine's front end.
-        geometry: new THREE.BoxGeometry(0.075, 0.10, 0.30),
-        matrix: partMatrix(0, 0.68, 0.42, 0.30, 0, 0)
-      }
-    ]));
-  group.add(new THREE.Mesh(boneGeo, mat));
-
-  const legGeo = cachedGeometry('medium.skelHorse.legGeo', () =>
-    new THREE.CylinderGeometry(0.016, 0.013, MEDIUM_HORSE_LEG_LENGTH, 4));
-
-  const horseLegs = {};
-  for (const lx of [-0.1, 0.1]) {
-    for (const lz of [-0.18, 0.18]) {
-      const pivot = new THREE.Group();
-      pivot.position.set(lx, MEDIUM_HORSE_LEG_TOP_Y, lz);
-      const leg = new THREE.Mesh(legGeo, mat);
-      leg.position.y = MEDIUM_HORSE_LEG_MID_Y;
-      pivot.add(leg);
-      group.add(pivot);
-
-      const end = lz > 0 ? 'f' : 'b';
-      const side = lx < 0 ? 'l' : 'r';
-      horseLegs[end + side] = pivot;
-    }
-  }
-  group.userData.horseLegs = horseLegs;
-
-  group.scale.setScalar(1.4);
-  group.userData.riderMountHeight = 0.50;
-  return group;
-}
-
 export function createMediumHorseBase(seed) {
   return buildMediumFleshHorse(seed);
-}
-
-export function createMediumSkeletonHorseBase() {
-  return buildMediumSkeletonHorse();
 }
 
 export function createMediumHorseHead() {
@@ -782,7 +716,7 @@ export function createMediumGoblinSpear() {
   return group;
 }
 
-export function createMediumLance(teamColor = 0xb03030) {
+export function createMediumLance(teamColor = 0xb03030, pennonSlot = 0) {
   const group = new THREE.Group();
   group.position.set(0.26, 0.70, 0);
 
@@ -824,19 +758,7 @@ export function createMediumLance(teamColor = 0xb03030) {
   tip.position.z = SHAFT_LEN - 0.5 + 0.38 / 2 - 0.03;
   group.add(tip);
 
-  const pennonGeo = cachedGeometry('medium.lancePennonGeo', () => {
-    const s = new THREE.Shape();
-    s.moveTo(0, 0);
-    s.lineTo(0, -0.20);
-    s.lineTo(-0.28, -0.06);
-    s.closePath();
-    return new THREE.ShapeGeometry(s);
-  });
-  const pennonMat = cachedMaterial(`medium.lancePennonMat.${teamColor}`, () =>
-    new THREE.MeshLambertMaterial({ color: teamColor, side: THREE.DoubleSide }));
-  const pennon = new THREE.Mesh(pennonGeo, pennonMat);
-  pennon.position.z = SHAFT_LEN - 0.7;
-  group.add(pennon);
+  if (pennonSlot !== null) group.add(createLancePennon(teamColor, pennonSlot));
 
   return group;
 }

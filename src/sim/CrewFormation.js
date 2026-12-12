@@ -38,7 +38,7 @@ function buildCells(soldiers) {
   const cells = [];
   for (let i = 0; i < soldiers.length; i++) {
     const s = soldiers[i];
-    if (done.has(s.id)) continue;
+    if (s.officer || done.has(s.id)) continue;
     done.add(s.id);
 
     let partner = null;
@@ -113,6 +113,15 @@ function orderCells(unit, cells, slots) {
   return out;
 }
 
+// Officers belong to no cell: they stand in a short line right behind the
+// shooters of the back row (local z of that row is 0), so they go where the
+// shooters go.
+function officerSlots(soldiers, pitch) {
+  const officers = soldiers.filter(s => s.officer);
+  const gap = CombatConfig.crew?.officerGap ?? 1.2;
+  return officers.map((s, i) => ({ s, x: (i - (officers.length - 1) / 2) * pitch, z: -gap }));
+}
+
 function place(s, x, z, rank, seed, cellX, cellZ) {
   s.formationOffset = { x, z };
   s.formationRank = rank;
@@ -124,10 +133,8 @@ function place(s, x, z, rank, seed, cellX, cellZ) {
 export const CrewFormation = {
   // Number of cells the given soldiers form.
   cellCount(soldiers) {
-    for (let i = 0; i < soldiers.length; i++) {
-      if (soldiers[i].crewRole === null || soldiers[i].crewRole === undefined) {
-        return Math.ceil(soldiers.length / 2);
-      }
+    if (CrewPairing.needsRoles(soldiers)) {
+      return Math.ceil(soldiers.filter(s => !s.officer).length / 2);
     }
     return buildCells(soldiers).length;
   },
@@ -159,12 +166,7 @@ export const CrewFormation = {
   // Soldiers without a role are paired by index first. `spacing` is the cell
   // pitch (the unit type's formationSpacing).
   layout(unit, soldiers, cols, spacing, mode) {
-    for (let i = 0; i < soldiers.length; i++) {
-      if (soldiers[i].crewRole === null || soldiers[i].crewRole === undefined) {
-        CrewPairing.assignByIndex(soldiers);
-        break;
-      }
-    }
+    if (CrewPairing.needsRoles(soldiers)) CrewPairing.assignByIndex(soldiers);
 
     let cells = buildCells(soldiers);
     const slots = cellSlots(cells.length, cols, spacing);
@@ -184,6 +186,11 @@ export const CrewFormation = {
           seed, slot.x, slot.z);
       }
     }
+
+    const backRank = slots.reduce((m, s) => Math.max(m, s.rank), 0);
+    for (const o of officerSlots(soldiers, spacing)) {
+      place(o.s, o.x, o.z, 2 * backRank + 2, o.s.id, o.x, o.z);
+    }
   },
 
   // World slots for the drag ghost, one per soldier. Both members of a cell
@@ -196,22 +203,27 @@ export const CrewFormation = {
     const gap = pairGap();
     const out = [];
 
+    const add = (localX, localZ, role) => {
+      out.push({
+        x: x + localX * cos + localZ * sin,
+        z: z + (-localX * sin + localZ * cos),
+        role
+      });
+    };
+
     for (let i = 0; i < cells.length; i++) {
       const cell = cells[i];
       const slot = slots[i];
       const seed = (cell.shooter || cell.carrier).id;
       const dis = FormationDisorder.offsetFor(disorderCtx, seed, slot.x, slot.z);
-      const add = (localX, localZ, role) => {
-        out.push({
-          x: x + localX * cos + localZ * sin,
-          z: z + (-localX * sin + localZ * cos),
-          role
-        });
-      };
       if (cell.shooter) add(slot.x + dis.x, slot.z + dis.z, SHOOTER);
       if (cell.carrier) {
         add(slot.x + dis.x, slot.z + dis.z + (cell.shooter ? gap : 0), CARRIER);
       }
+    }
+    for (const o of officerSlots(alive, spacing)) {
+      const dis = FormationDisorder.offsetFor(disorderCtx, o.s.id, o.x, o.z);
+      add(o.x + dis.x, o.z + dis.z, SHOOTER);
     }
     return out;
   }

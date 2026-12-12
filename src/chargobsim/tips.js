@@ -435,11 +435,17 @@ export const TIPS = {
     up: 'Sadece fırlayanlar kopar.',
     down: 'Yavaşça sızan da kopar.'
   },
-  straySpeed: {
-    title: 'Stray hızı',
-    what: 'Kopan beastin dolaşma hızı (20 = sürü yürüyüşü). Rastgele gezinir, sürüden uzaklaşır, harita kenarından seker.',
-    up: 'Hızla uzaklaşır.',
-    down: '0 = koptuğu yerde kalır.'
+  strayRunDist: {
+    title: 'Stray koşu mesafesi',
+    what: 'Kopan beast bu kadar metre koşar, sonra yürümeye geçer. Goblin ancak o zaman yakalayabilir.',
+    up: 'Daha uzağa kaçar.',
+    down: '0 = hemen yürür.'
+  },
+  boltPerShock: {
+    title: 'Şokta kaçma şansı',
+    what: 'Her şok puanı için bir beastin saniyede sürüden fırlama şansı. Şok goblin ölümlerinden gelir.',
+    up: 'Stres altında çok daha fazla beast kaçar.',
+    down: '0 = şok kaçırmaz.'
   },
 
   // --- top controls ---

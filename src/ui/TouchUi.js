@@ -2,6 +2,7 @@
 // that class), turns a long press on UI elements into the right-click they
 // already listen for, and builds the battle toolbar. Does nothing on a PC.
 import { isTouchDevice } from '../input/TouchDevice.js';
+import { KeyBindings } from '../input/KeyBindings.js';
 import { installOrientationButton } from './OrientationButton.js';
 
 const HOLD_MS = 500;
@@ -118,7 +119,7 @@ export class TouchToolbar {
   }
 
   _pressSpace() {
-    const init = { code: 'Space', key: ' ', bubbles: true, cancelable: true };
+    const init = { code: KeyBindings.code('pause'), bubbles: true, cancelable: true };
     window.dispatchEvent(new KeyboardEvent('keydown', init));
     window.dispatchEvent(new KeyboardEvent('keyup', init));
   }

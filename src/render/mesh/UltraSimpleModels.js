@@ -40,7 +40,6 @@ import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import { rollHumanLook, templateMaterial } from './HumanLook.js';
-import { HORSE_COATS, rollHorseLook } from './HorseBuilder.js';
 
 // ---------------------------------------------------------------------------
 // body dimensions
@@ -398,61 +397,6 @@ export function createUltraSimpleShield() {
   const mat = cachedMaterial('ultraSimple.shieldMat', () =>
     new THREE.MeshLambertMaterial({ color: 0x6a4526 }));
   return new THREE.Mesh(geo, mat);
-}
-
-// ---------------------------------------------------------------------------
-// mounts
-// ---------------------------------------------------------------------------
-
-// A cavalry unit at ultra-simple: one long mount box that the rider's
-// body box sits on top of. Only a single box per mount — no head, no
-// neck, no legs, no ears. The long low shape reads "mount" against the
-// tall thin rider silhouette.
-//
-// The `gaunt` flag shrinks the box's width and height for the skeleton
-// variant, so a bone mount reads as a thin slab rather than as a
-// recoloured flesh horse at any distance. Length is preserved so the
-// mount's forward footprint and the rider's seat position stay the same.
-const HORSE_BOX_LENGTH = 1.0;
-const HORSE_BOX_WIDTH_FLESH = 0.4;
-const HORSE_BOX_HEIGHT_FLESH = 0.5;
-const HORSE_BOX_BOTTOM_Y = 0.20;   // mount's underside, kept off the ground
-const ULTRA_HORSE_CROSS_SCALE_SKELETON = 0.65;
-
-function buildUltraSimpleMount(bodyColor, matKeyPrefix, gaunt = false) {
-  const group = new THREE.Group();
-
-  const cs = gaunt ? ULTRA_HORSE_CROSS_SCALE_SKELETON : 1.0;
-  const boxW = HORSE_BOX_WIDTH_FLESH * cs;
-  const boxH = HORSE_BOX_HEIGHT_FLESH * cs;
-  const centerY = HORSE_BOX_BOTTOM_Y + boxH / 2;
-
-  const mountGeo = cachedGeometry(`${matKeyPrefix}.mountGeo`, () =>
-    new THREE.BoxGeometry(boxW, boxH, HORSE_BOX_LENGTH));
-  const mountMat = cachedMaterial(`${matKeyPrefix}.mountMat`, () =>
-    new THREE.MeshLambertMaterial({ color: bodyColor }));
-  const mount = new THREE.Mesh(mountGeo, mountMat);
-  mount.position.y = centerY;
-  group.add(mount);
-
-  group.scale.setScalar(1.0);
-  // The rider seat height is deliberately the same for both variants —
-  // a skeleton rider sits at the same world height as a flesh rider,
-  // so switching LOD tiers never moves the rider up or down. The
-  // thinner skeleton box has a small gap between its top and the
-  // rider's underside, which is invisible at the distances this tier
-  // is used at.
-  group.userData.riderMountHeight = 0.70;
-  return group;
-}
-
-export function createUltraSimpleHorseBase(seed) {
-  const coat = rollHorseLook(seed).coat;
-  return buildUltraSimpleMount(HORSE_COATS[coat].side, `ultraSimple.horse.${coat}`, false);
-}
-
-export function createUltraSimpleSkeletonHorseBase() {
-  return buildUltraSimpleMount(0xe8e0c8, 'ultraSimple.skelHorse', true);
 }
 
 // ---------------------------------------------------------------------------

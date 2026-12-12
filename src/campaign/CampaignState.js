@@ -150,7 +150,13 @@ export const CampaignState = {
       battleScores: [],
       battleAiStartPower: null,
       highscoreSubmitted: false,
-      battleSnapshot: null
+      battleSnapshot: null,
+      // Goblin campaign: set once the free slave army unlocks (see
+      // CampaignFlow.handleBattleEnded / _beginBattle). Biome of the most
+      // recently started battle, read by the Gauntlet (CampaignGauntlet.js)
+      // and written from main.js's terrain setup.
+      freeSlaveArmyUnlocked: false,
+      lastBiomeId: null
     };
   }
 };

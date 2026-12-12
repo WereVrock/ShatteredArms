@@ -325,8 +325,10 @@ class _MusicManager {
   }
 
   _targetVolume() {
-    const v = SettingsStore.get().musicVolume;
-    return clamp01(typeof v === 'number' ? v : DEFAULT_VOLUME);
+    const s = SettingsStore.get();
+    const v = typeof s.musicVolume === 'number' ? s.musicVolume : DEFAULT_VOLUME;
+    const master = typeof s.masterVolume === 'number' ? s.masterVolume : 1;
+    return clamp01(v * master);
   }
 
   // --- audio unlocking --------------------------------------------------

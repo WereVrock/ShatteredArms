@@ -120,22 +120,27 @@ input, textarea {
   display: none;
 }
 
-/* Game speed (x2 / x3), shown only while sped up. */
-#speedIndicator {
+/* Pause / game speed buttons (ui/GameSpeedControl.js), on their own row under
+   the top bar so they stay clear of the centred Start Battle button. */
+#speedControl {
   position: absolute;
-  top: 24px;
-  right: 24px;
-  color: #ffd877;
-  font-family: monospace;
-  font-size: 22px;
-  font-weight: bold;
-  text-shadow: 0 0 8px #000;
-  pointer-events: none;
-  z-index: 15;
+  top: calc(100% + 6px);
+  left: 0;
+  display: flex;
+  gap: 2px;
 }
 
-#speedIndicator.hidden {
-  display: none;
+/* The unfolded speeds, in a row under the buttons. */
+#speedControl .speed-list {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  gap: 2px;
+}
+
+#topBar #speedControl button.active {
+  color: #ffd877;
+  border-color: #ffd877;
 }
 
 #mainMenu {

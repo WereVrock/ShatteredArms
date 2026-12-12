@@ -13,6 +13,10 @@ import { isDown, getUpProgress, bipedGetUpPose, mountFallProgress, resetMountLeg
 import { CombatConfig } from '../config/CombatConfig.js';
 import { isCavalry } from '../config/UnitClasses.js';
 import { GraphicsMode } from './GraphicsMode.js';
+import { Wind } from './Wind.js';
+import { POLE_LEAN } from './mesh/BannerBuilder.js';
+import { applyBipedFall, mountSlope } from './CorpseGroundFit.js';
+import { riderIsThrown, applyThrownRider } from './RiderThrow.js';
 import {
   SIDE_FALL,
   sideFallPose,
@@ -220,6 +224,65 @@ const WALK_IDLE_EPSILON = 0.001;
 const RUN_FORWARD_LEAN_RAD = 0.15;
 const RUN_LEAN_SMOOTHING = 0.15;
 
+// Wind-yaw for banners, officer/Warlord capes and lance pennons (see
+// _applyWindYaw). FLY_AXIS is the compass angle (facing convention) the
+// cloth's own fly edge points to when its wind-yaw group is at rotation 0:
+// banner and pennon stream sideways off the pole/shaft by default (-X,
+// i.e. -PI/2 from facing); a cape's default drape is already behind the
+// back (-Z, i.e. PI from facing) so rotation 0 already matches "running".
+const WIND_FLY_AXIS_SIDE = -Math.PI / 2;
+const WIND_FLY_AXIS_BEHIND = Math.PI;
+const WIND_TURN_SMOOTHING = 0.06;
+// How far a cloth may swing off its own fly axis before clamping. Past this,
+// the flat panel would sweep across the body and clip straight through the
+// carrier's own head/torso (verified in-game: a banner swung ~180 deg off
+// axis drapes right over the bearer's helmet) — a real flag pinned that
+// close to the body would catch on it long before swinging that far round.
+const WIND_MAX_SWING_RAD = 2.0;
+// Scratch objects for _setWorldYaw (avoids allocating per soldier per frame).
+const _windUpAxis = new THREE.Vector3(0, 1, 0);
+const _windParentQuat = new THREE.Quaternion();
+const _windWorldYawQuat = new THREE.Quaternion();
+
+// Rotates `node` by `yaw` radians around the WORLD (not local) Y axis, on
+// top of whatever its parent chain already applies. A plain `node.rotation.y
+// = yaw` only works when every ancestor's own rotation is itself a pure yaw.
+// Conjugating by the parent's current world rotation makes the result always
+// a true world-Y swing regardless of any tilt. Used by the capes; banners and
+// pennons turn around their own pole instead.
+function _setWorldYaw(node, yaw) {
+  const parent = node.parent;
+  if (!parent) { node.rotation.y = yaw; return; }
+  parent.getWorldQuaternion(_windParentQuat);
+  _windWorldYawQuat.setFromAxisAngle(_windUpAxis, yaw);
+  node.quaternion.copy(_windParentQuat).invert()
+    .multiply(_windWorldYawQuat)
+    .multiply(_windParentQuat);
+}
+
+const _bannerPoleAxis = new THREE.Vector3(-Math.sin(POLE_LEAN), Math.cos(POLE_LEAN), 0);
+const _shaftAxis = new THREE.Vector3(0, 0, 1);
+const _flyDir = new THREE.Vector3();
+const _downDir = new THREE.Vector3();
+// Pull of gravity on a pennon, relative to the wind's.
+const PENNON_SAG = 0.3;
+
+// Turns a lance pennon around its shaft (the lance's local Z) so its fly edge
+// comes as close as it can to the world yaw `yaw`. Any other rotation would
+// lift the hoist off the shaft. With the wind blowing along the shaft (couched
+// lance), gravity decides and the pennon hangs down.
+function _swivelOnShaft(node, yaw) {
+  if (!node.parent) return;
+  node.parent.getWorldQuaternion(_windParentQuat);
+  _windWorldYawQuat.setFromAxisAngle(_windUpAxis, yaw);
+  _flyDir.set(-1, 0, 0).applyQuaternion(_windParentQuat).applyQuaternion(_windWorldYawQuat);
+  _windParentQuat.invert();
+  _flyDir.applyQuaternion(_windParentQuat);
+  _downDir.set(0, -PENNON_SAG, 0).applyQuaternion(_windParentQuat);
+  _flyDir.add(_downDir);
+  node.quaternion.setFromAxisAngle(_shaftAxis, Math.atan2(-_flyDir.y, -_flyDir.x));
+}
+
 const KNEE_BASE_RAD = 0.10;
 const KNEE_SWING_RAD = 0.80;
 
@@ -339,6 +402,12 @@ export class SoldierView {
     // toggle does not pop the body upright in one frame.
     this._runLean = 0;
 
+    // Wind-yaw smoothed angles (see _applyWindYaw). One slot per possible
+    // cloth; harmless if the soldier has none of them.
+    this._bannerYaw = 0;
+    this._capeYaw = 0;
+    this._pennonYaw = 0;
+
     this._horsePhase = 0;
     this._horseAmplitude = 0;
     this._gallop = 0;
@@ -348,6 +417,7 @@ export class SoldierView {
     this.deathHandled = false;
     this.mountFled = false;
     this.weaponDropped = false;
+    this.weaponSevered = false;   // left with a cut-off hand (gore/GoreCuts.js)
 
     this._syncCache = null;
 
@@ -383,7 +453,8 @@ export class SoldierView {
       this.soldier.teamId,
       this.soldier.bodyVariant,
       this.soldier.crewRole,
-      this.soldier.officer ? this.soldier.officer.rank : null
+      this.soldier.officer ? this.soldier.officer.rank : null,
+      this.soldier.bannerman
     );
     SoldierMeshFactory.setTier(LodTier.DETAILED);
 
@@ -400,6 +471,18 @@ export class SoldierView {
     this.weapon = model.weapon;
     this.weaponArm = model.weaponArm;
     this.horseBase = model.horseBase;
+    this.banner = model.banner;
+    // Wind-yaw nodes (see _applyWindYaw): looked up once per model build,
+    // not per frame. Null when this soldier has none of them.
+    this._officerCapeYawNode = this.body.getObjectByName('officerCapeYaw') || null;
+    this._warlordCapeYawNode = this.body.getObjectByName('warlordCapeYaw') || null;
+    this._pennonYawNode = this.weapon ? this.weapon.getObjectByName('lancePennonYaw') || null : null;
+    this._hasWindCloth = !!(this.banner || this._officerCapeYawNode
+      || this._warlordCapeYawNode || this._pennonYawNode);
+    // Tracks the flag this model was BUILT with, so sync() can notice a
+    // mid-battle handoff (Bannerman.update reassigning the carrier) and
+    // rebuild — the composer only reads soldier.bannerman at build time.
+    this._builtBannerman = this.soldier.bannerman;
 
     // YXZ euler order so body.rotation.x is a BODY-LOCAL pitch (forward
     // lean relative to the soldier's facing) rather than a world-axis
@@ -599,6 +682,10 @@ triggerAttackAnim() {
   sync(cameraPos, unitsById, deltaSeconds) {
     const s = this.soldier;
 
+    // Bannerman handoff (Bannerman.update reassigns the carrier on the sim
+    // side instantly): rebuild so the right soldier shows the banner mesh.
+    if (s.bannerman !== this._builtBannerman) this._buildModel(this._tier);
+
     // Revived (champion Blood Pact): stand up again with a fresh model.
     if (this.deathProgress > 0 && s.state !== 'dead') this._resetDeath();
 
@@ -666,7 +753,13 @@ triggerAttackAnim() {
       this._bowDrawProgress > 0 ||
       this._megabowDeploy > 0 ||
       s.crewPlanted === true ||
-      (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0);
+      (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0) ||
+      // The cloth itself flaps through its own shared geometry (see
+      // ClothSheet.js), not through this view's nodes — but the wind-yaw
+      // rotation IS one of this view's nodes, and the wind keeps drifting
+      // even while a soldier stands perfectly still, so it needs its own
+      // entry here (gated off while cloth is frozen, same as the cloth).
+      (this._hasWindCloth && !GraphicsMode.staticCloth && !GraphicsMode.disableAnimations);
 
     if (!this._forceSync && c &&
         !animating &&
@@ -750,17 +843,17 @@ triggerAttackAnim() {
     if (this.horseBase) {
       this._applyMountRotation(s);
     } else {
-      // Biped death — unchanged forward X-rotation.
-      let rotX = -Math.PI / 2 * this.deathProgress;
+      let rotX = 0;
       if (s.airborneTicksLeft > 0 && s.airborneTotalTicks > 0) {
         const t = 1 - s.airborneTicksLeft / s.airborneTotalTicks;
         // A thrown man tumbles end over end for the whole flight. A
         // leaper somersaults instead — one full forward flip timed to
         // land exactly upright at t=1, same formula, same arc.
-        rotX += Math.PI * 2 * t;
+        rotX = Math.PI * 2 * t;
       }
-      this.group.rotation.x = rotX;
-      this.group.rotation.z = getUp ? getUp.roll : 0;
+      this.group.rotation.set(rotX, 0, getUp ? getUp.roll : 0);
+      // The dead topple their own way and rest on the slope.
+      if (this.deathProgress > 0) applyBipedFall(this.group, s, this.deathProgress, rotX);
       if (getUp && getUp.drop > 0) this.group.position.y -= getUp.drop * this._kneelDrop();
     }
 
@@ -786,7 +879,7 @@ triggerAttackAnim() {
     // riderless branch). Skip the yaw reset for them.
     if (this.weapon) {
       this.weapon.rotation.y = 0;
-      this.weapon.visible = !this.weaponDropped;
+      this.weapon.visible = !this.weaponDropped && !this.weaponSevered;
     }
     this._applyWeaponPitch(s);
     this._applyAttackAnim(deltaSeconds);
@@ -835,6 +928,8 @@ triggerAttackAnim() {
       if (rootPose) applyRootShieldPose(this.shield, rootPose, shieldFacing, lateral);
     }
 
+    if (this._hasWindCloth) this._applyWindYaw(s, deltaSeconds);
+
     const hpRatioExact = Math.max(0, s.hp / s.maxHp);
     const deathDim = 1 - 0.5 * this.deathProgress;
     // Thrall tint. Blended from the team base colour toward green, then
@@ -879,6 +974,7 @@ triggerAttackAnim() {
     this.deathHandled = false;
     this.mountFled = false;
     this.weaponDropped = false;
+    this.weaponSevered = false;
     this._buildModel(this._tier);
   }
 
@@ -912,7 +1008,9 @@ triggerAttackAnim() {
       group.rotation.set(pitch, s.facing, 0);
       return;
     }
-    group.rotation.set(pitch, s.facing, pose.rotZ);
+    const slope = dead ? mountSlope(s, side, this.deathProgress) : null;
+    group.rotation.set(pitch + (slope ? slope.pitch : 0), s.facing,
+      pose.rotZ + (slope ? slope.roll : 0));
     group.position.x += pose.offX * Math.cos(s.facing);
     group.position.z -= pose.offX * Math.sin(s.facing);
     group.position.y += pose.offY;
@@ -933,6 +1031,7 @@ triggerAttackAnim() {
     this.rider.position.y = riderBaseY;
     const apply = this._isChargob ? applyChargobDeathLegs : applySideFallLegs;
     apply(this._horseLegs, this.deathProgress, this._houndDeathSide(), this._deathSeed());
+    if (riderIsThrown(this)) applyThrownRider(this, this._houndDeathSide());
   }
 
   // Wound / death dimming (and the thrall hue shift) through SHARED
@@ -1038,6 +1137,56 @@ _maybeUpdateLod(cameraPos) {
     const blend = Math.min(1, RUN_LEAN_SMOOTHING * (deltaSeconds / 0.016));
     this._runLean += (target - this._runLean) * blend;
     if (Math.abs(this._runLean) < 0.001) this._runLean = 0;
+  }
+
+  // Banner / officer-or-Warlord cape / lance pennon: an extra yaw on top of
+  // whatever the soldier's own facing already applies. Standing (or
+  // marching, not sprinting), the cloth swings to the downwind side like a
+  // real flag on a pole; sprinting or charging, the air it is punching
+  // through pins it straight out behind, overriding the wind. `flyAxis` is
+  // the compass angle the cloth's own fly edge already points to at
+  // rotation 0 (see the WIND_FLY_AXIS_* constants) — the formula below
+  // solves for the extra local yaw that lands the fly edge on the target
+  // world angle, clamped to +-WIND_MAX_SWING_RAD so it can never swing far
+  // enough round to sweep through the carrier's own body. Smoothed
+  // (shortest-path, wrap-safe) so a wind gust or a walk/run toggle eases
+  // instead of snapping. Banners and pennons turn around their pole/shaft so
+  // they stay attached to it; capes use _setWorldYaw.
+  _applyWindYaw(s, deltaSeconds) {
+    if (GraphicsMode.staticCloth || GraphicsMode.disableAnimations) return;
+    const windAngle = Wind.current();
+    if (windAngle === null) return;
+    const running = s.gaitRunning === true && s.state !== 'dead' && !isDown(s);
+    const blend = Math.min(1, WIND_TURN_SMOOTHING * (deltaSeconds / 0.016));
+
+    const stepTarget = (flyAxis) => {
+      const worldTarget = running ? s.facing + Math.PI : windAngle;
+      let local = worldTarget - s.facing - flyAxis;
+      local = Math.atan2(Math.sin(local), Math.cos(local)); // normalize to (-PI, PI]
+      return Math.max(-WIND_MAX_SWING_RAD, Math.min(WIND_MAX_SWING_RAD, local));
+    };
+    const ease = (current, target) => {
+      let d = (target - current) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      const next = current + d * blend;
+      return Math.atan2(Math.sin(next), Math.cos(next));
+    };
+
+    if (this.banner) {
+      this._bannerYaw = ease(this._bannerYaw, stepTarget(WIND_FLY_AXIS_SIDE));
+      // Around the pole itself, so the hoist edge stays on it.
+      this.banner.root.quaternion.setFromAxisAngle(_bannerPoleAxis, this._bannerYaw);
+    }
+    const capeNode = this._officerCapeYawNode || this._warlordCapeYawNode;
+    if (capeNode) {
+      this._capeYaw = ease(this._capeYaw, stepTarget(WIND_FLY_AXIS_BEHIND));
+      _setWorldYaw(capeNode, this._capeYaw);
+    }
+    if (this._pennonYawNode) {
+      this._pennonYaw = ease(this._pennonYaw, stepTarget(WIND_FLY_AXIS_SIDE));
+      _swivelOnShaft(this._pennonYawNode, this._pennonYaw);
+    }
   }
 
 // Walk cycle. When the composer produced pose geometries (every foot

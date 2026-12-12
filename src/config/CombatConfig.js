@@ -636,6 +636,15 @@ export const CombatConfig = {
     // tickRateHz 15) before it can accelerate back to full speed.
     impactSlowDurationTicks: 10,
 
+    // The impact-slow momentum check above treats the defender's mass as
+    // divided by this when the defender is routing/shattered, or is not
+    // facing the charger (flank.sideArcDeg or wider off its own facing —
+    // see CombatResolutionSystem._resolveAttack). Such a target is not
+    // bracing against the hit, so it barely checks the charger's stride;
+    // this affects ONLY the charger's own speed cap, not knockback/throw/
+    // bonus damage, which still use the real mass ratio.
+    impactSlowUnpreparedMassDivisor: 5,
+
     // A released cavalry soldier chasing its personal attack-order target
     // (MovementSystem's isReleased/hasFocusTarget branch) walks straight at
     // the target's exact position with a near-zero arrival tolerance. Since
@@ -649,7 +658,19 @@ export const CombatConfig = {
     // keeps full speed through the contact tick exactly like the click-
     // past-the-target trick, then TargetingSystem flips them to 'engaged'
     // on the next tick as usual.
-    attackOrderRunThrough: 2.5
+    attackOrderRunThrough: 2.5,
+
+    // Cavalry under an order never stops to fight on contact (see
+    // sim/CavalryRideThrough.js).
+    rideThrough: {
+      // On an attack order: ticks the rider keeps its straight line after its
+      // last contact, before turning back for another pass.
+      runOutTicks: 22,
+      // In contact this long while moving less than stuckDistance = the
+      // charge has bogged down; the rider fights in place.
+      stuckTicks: 30,
+      stuckDistance: 1.0
+    }
   },
 
   // Area strike (unitTypeDef.areaStrike = { mass, radius }): victims are
@@ -816,6 +837,8 @@ export const CombatConfig = {
     // Distance between rows of cells. The lateral cell pitch is the unit
     // type's formationSpacing.
     rowPitch: 2.4,
+    // How far behind the back row of shooters the unit's officers stand.
+    officerGap: 1.2,
     // A shooter this far from its formation slot runs to it.
     catchUpDistance: 1.5
   },

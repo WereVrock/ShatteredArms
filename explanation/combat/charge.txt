@@ -1,0 +1,175 @@
+MECHANIC: CHARGE (cross-weapon; see weapons/lance.txt for the cavalry case)
+Source: CombatConfig.js charge/brace/flank, CombatResolutionSystem.js
+_resolveAttack, ChargeImpact.js, SpearBrace.js, MovementSystem.js (reads
+chargeSpeedCapMult/Ticks, chargeSwerveDir/Ticks).
+
+GATE: IS_CHARGING
+  isCharging = attacker.currentSpeed >= toSimSpeed(charge.speedThreshold=1.8)
+    AND unitTypeDef.noChargeImpact !== true
+    AND (attacker.state === 'engaged' OR NOT contactChargeBonusSpent)
+  A passing (marching/impetuous contact) attacker spends the charge bonus
+  ONCE per contact (contactChargeBonusSpent), then fights as ordinary melee
+  while contact persists. An engaged attacker needs no such flag: its
+  currentSpeed naturally decays after the first engaged tick.
+
+BASE QUANTITY: MASS_RATIO
+  massRatio = attacker.effectiveMass / defender.effectiveMass
+  This is the real physical ratio and drives knockback eligibility, bonus
+  damage, and throw distance (see BONUS_DAMAGE_AND_THROW below). It is NOT
+  the value used for the charger's own impact-slow check — see
+  IMPACT_SLOW_UNPREPARED.
+
+MECHANIC: IMPACT_SLOW_UNPREPARED (added 2026-12-09)
+  condition checked PER HIT, independent of isChargingCavalry/knockback:
+    defenderUnprepared =
+      defender.state === 'routing' OR defender.state === 'shattered'
+      OR angleOff >= flank.sideArcDeg (90)
+        (angleOff = ShieldBlockCalculator.computeAngleOffShield(defender,
+         attacker.pos): 0 = defender's own front faces the attacker, 180 =
+         defender's back is to the attacker — so angleOff>=90 is a flank or
+         rear hit on the defender's PERSONAL facing, not the unit's.)
+  effect:
+    impactSlowMassRatio = defenderUnprepared
+      ? attacker.effectiveMass / (defender.effectiveMass /
+          charge.impactSlowUnpreparedMassDivisor=5)
+      : massRatio
+    i.e. an unprepared defender's mass counts as 1/5 of normal ONLY for the
+    momentum check below (IMPACT_SLOW). A fleeing or already-flanked target
+    is not a brace-worthy obstacle, so riding through one barely checks the
+    charger's stride.
+  scope: this value feeds ONLY ChargeImpact.applyImpactSlow (both call
+    sites — blocked and unblocked). It does NOT change massRatio itself,
+    so knockback eligibility (minMassRatioForKnockback), bonus damage
+    (bonusDamagePerMassRatio), and throw velocity (BONUS_DAMAGE_AND_THROW,
+    ChargeImpact.applyThrow) are computed from the REAL mass ratio — an
+    unprepared target still gets knocked down and thrown the normal
+    amount if massRatio alone clears the threshold.
+  rationale: before this rule, a heavy charger ploughing through routing
+    chaff or a soldier it had already flanked got the exact same stride
+    check as charging a stationary, facing target of the same mass — so a
+    single light footman fleeing in panic could still grind a warhorse to
+    a near-stop. This rule keeps that only for a target that is actually
+    standing its ground and facing the hit.
+
+MECHANIC: IMPACT_SLOW (ChargeImpact.applyImpactSlow)
+  Runs on every landed charge hit (isCharging true), blocked or not, EXCEPT
+  into a brace (it would overwrite the brace's stop) — see the two call
+  sites in _resolveAttack. Crude inelastic collision:
+    retain = clamp((impactSlowMassRatio - 1) / (impactSlowMassRatio + 1), 0, 1)
+    attacker.currentSpeed *= retain
+    attacker.chargeSpeedCapMult = retain
+    attacker.chargeSpeedCapTicks = charge.impactSlowDurationTicks = 10
+  MovementSystem caps the soldier's step size at chargeSpeedCapMult of
+  normal for chargeSpeedCapTicks ticks (~0.67s at 15Hz), then the soldier
+  accelerates back to normal. retain=0 (equal-or-heavier real target, not
+  unprepared) stops the charger dead for that window; retain near 1 (very
+  light or unprepared target) barely slows it.
+
+MECHANIC: CAVALRY_RIDE_THROUGH (sim/CavalryRideThrough.js)
+  Non-ranged cavalry with a move or attack order never becomes 'engaged' on
+  contact: it stays 'marching', hits in passing and keeps its order.
+  It does stop and fight when:
+    - a brace stopped it dead (while the stop lasts, normal targeting runs)
+    - it was in contact for rideThrough.stuckTicks=30 and moved less than
+      rideThrough.stuckDistance=1.0
+  A brace swerve keeps it riding.
+  On an attack order it holds a straight line while in contact and for
+  rideThrough.runOutTicks=22 after, then turns back for another pass.
+  Collision: an enemy who is routing or not facing the rider also pushes it
+  with only 1/5 of his mass (same divisor as IMPACT_SLOW_UNPREPARED).
+
+MECHANIC: KNOCKBACK_GATE
+  isChargingCavalry = (isCavalry()-class OR pierceSpearwall===true)
+    AND isCharging AND massRatio >= charge.minMassRatioForKnockback=1.5
+  Only isChargingCavalry hits roll for brace (BRACE_COUNTER below). ANY
+  isCharging hit (not just cavalry) that clears massRatio >=
+  minMassRatioForKnockback gets BONUS_DAMAGE_AND_THROW, gated additionally
+  on "not defenderBraced" (see BRACE_COUNTER).
+
+MECHANIC: BRACE_COUNTER (full detail: weapons/spear.txt, weapons/lance.txt)
+  braceStrength = isChargingCavalry ? SpearBrace.assess(defender,
+    attacker.pos, unitsById) : 0   (0 if not braced; see SpearBrace.js for
+    the stationary/facing/unraised/neighbour-share conditions — a routing
+    defender fails this on its own via movedThisTick, independent of
+    IMPACT_SLOW_UNPREPARED above)
+  if braceStrength > 0 (defenderBraced = true):
+    ChargeImpact.applyBraceCounter(resolver, defender, attacker,
+      braceStrength, pierceSpearwall) — unblockable counter damage to the
+      CHARGER first:
+        dmg = spearWeaponDamage * DefenderCategoryDamageModifiers.cavalry
+                [spearWeaponType] * brace.counterDamageMult=1.5
+                * (pierceSpearwall ? brace.pierceCounterDamageMult : 1)
+                * braceStrength
+    charger dies to the counter -> charge cancelled outright, no swing,
+      no bonus damage, no throw, no impact-slow call for this hit.
+    charger survives, pierceSpearwall -> defenderBraced cleared, charge
+      lands in full below (BONUS_DAMAGE_AND_THROW + IMPACT_SLOW run with
+      the REAL massRatio — Pierce Spearwall is never "unprepared" from the
+      defender's side, since this whole branch requires the defender to
+      have actually braced).
+    charger survives, NOT pierceSpearwall -> 50/50 coin flip, defenderBraced
+      stays true (bonus damage/throw suppressed for this hit; the charger's
+      ordinary swing still resolves):
+        heads: chargeSpeedCapMult=0, chargeSpeedCapTicks=brace.stopDurationTicks
+          (grinds to a dead stop — set directly in _resolveAttack, not via
+          ChargeImpact.applyImpactSlow)
+        tails: ChargeImpact.startSwerve(attacker) — chargeSwerveDir set
+          perpendicular to attacker.facing (random side), chargeSwerveTicks
+          = brace.swerveDurationTicks; MovementSystem overrides steering
+          for that window, then the attacker's own AI resumes untouched.
+    defender.braceCounterCooldownTicks = brace.counterCooldownTicks=15
+      either way, so a column of riders only pays the counter once per
+      spearman (SpearBrace.assess treats him as unraised-but-not-bracing
+      while on cooldown).
+
+MECHANIC: BONUS_DAMAGE_AND_THROW
+  condition: isCharging AND massRatio >= minMassRatioForKnockback=1.5 AND
+    NOT defenderBraced
+  bonusDamage = (massRatio - 1) * charge.bonusDamagePerMassRatio=4
+    *= charge.skeletonChargeDamageMult=1.4 if defender.isUndead
+  damage += bonusDamage (added to the already race/flank/wall-adjusted base)
+  ChargeImpact.applyThrow(attacker, defender):
+    momentum = attacker.effectiveMass * attacker.currentSpeed
+    vel = momentum * charge.knockbackVelocityPerMomentum=1.2
+          * min(charge.maxThrowMassRatioScale=3, massRatio / 1.5)
+    vel = min(vel, charge.maxKnockbackVelocity=12)
+    vel *= charge.skeletonKnockbackMult=1.5 if defender.isUndead (AFTER cap)
+    knockbackDurationTicks=8 airborne, throwPeakHeight = min(maxThrowHeight
+      =3.0, vel * throwHeightPerVelocity=0.15)
+  defender.state = 'knockedDown', knockedDownTicksLeft =
+    knockedDownDurationTicks=18 + getUpTicks=15 = 33 ticks (~2.2s @ 15Hz)
+  Note: THROW and BONUS_DAMAGE both use the REAL massRatio, never
+    impactSlowMassRatio — IMPACT_SLOW_UNPREPARED only softens the blow
+    felt by the CHARGER, never what the charger deals out.
+
+MECHANIC: NON_CHARGE_SHOVE
+  condition: NOT isCharging AND NOT defenderBraced AND massRatio >=
+    minMassRatioForKnockback=1.5 (ordinary melee push, no speed requirement)
+  shove = min(charge.maxNormalShove=0.9, (massRatio-1)*charge.
+    normalShovePerMassRatio=0.2)
+  ChargeImpact.applyNudge(attacker, defender, shove) — one-tick position
+  nudge along the attacker->defender line, no velocity/airborne state.
+
+MECHANIC: BLOCK_CHANCE_WHILE_CHARGING
+  isCharging -> defender's blockChance *= (1 - charge.
+    blockChancePenaltyWhileCharging=0.5), i.e. halved. Applies even on a
+    braced/swerved hit, since isCharging is still true for that same-tick
+    ordinary swing.
+
+RELATED BUT SEPARATE: AREA_STRIKE (giant club, see weapons/giant_club.txt)
+  Uses the same ChargeImpact.applyFling/applyNudge helpers and the same
+  minMassRatioForKnockback threshold, but its own ratio = strikeMass /
+  victim.effectiveMass — it is not gated on isCharging at all and does not
+  read IMPACT_SLOW_UNPREPARED (there is no "charger" to slow down).
+
+FILE MAP (where to change what)
+  CombatResolutionSystem.js _resolveAttack: all the GATE/condition logic
+    above (isCharging, defenderUnprepared, isChargingCavalry, braceStrength,
+    the bonus-damage/shove/block-chance branches) — the DECISIONS.
+  ChargeImpact.js: applyImpactSlow, startSwerve, applyThrow,
+    applyBraceCounter, applyFling, applyNudge, computeAngleOffUnitFacing —
+    the physical EFFECTS once a decision is made. applyBraceCounter is the
+    only one needing the resolver (CombatResolutionSystem instance, for
+    .events and ._maybeRaiseThrallFromKiller), same pattern as BloodFury.js.
+  SpearBrace.js: whether a spearman counts as braced at all.
+  CombatConfig.js charge/brace/flank: every numeric constant above.

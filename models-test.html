@@ -119,7 +119,7 @@ for (const r of rows) {
       SoldierMeshFactory.setSeed(s.seed);
       let model;
       try {
-        model = SoldierModelComposer.compose(def, i % 2 ? 'red' : 'blue', s.variant, null, q.get('officer'));
+        model = SoldierModelComposer.compose(def, i % 2 ? 'red' : 'blue', s.variant, null, q.get('officer'), q.get('banner') === '1');
       } catch (e) {
         console.error('compose failed', s.variant, tier, e);
         return;

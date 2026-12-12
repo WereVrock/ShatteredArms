@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { HelmetFactory } from '../HelmetFactory.js';
 import { cachedGeometry } from './MeshCache.js';
+import { NECK_HUMAN } from '../gore/HeadCut.js';
 import {
   humanTorsoProfile,
   rollHumanLook,
@@ -67,6 +68,8 @@ export function createMediumHumanBody(color, helmetType, seed) {
     new THREE.SphereGeometry(HEAD_RADIUS, 8, 6));
   const head = new THREE.Mesh(headGeo, skinMat);
   head.position.y = HEAD_Y;
+  head.userData.goreHead = true;
+  group.userData.goreNeck = NECK_HUMAN;
   group.add(head);
 
   // Beards only: mustache and goatee are too small to read at this distance.
@@ -77,6 +80,7 @@ export function createMediumHumanBody(color, helmetType, seed) {
     beard.position.y = HEAD_Y;
     beard.userData.noShadow = true;
     beard.userData.facialHair = true;
+    beard.userData.goreHead = true;
     group.add(beard);
   }
 
@@ -88,7 +92,10 @@ export function createMediumHumanBody(color, helmetType, seed) {
   addHumanOutfit(group, look);
 
   const helmet = HelmetFactory.createForType(helmetType, color);
-  if (helmet) group.add(helmet);
+  if (helmet) {
+    helmet.userData.goreHead = true;
+    group.add(helmet);
+  }
 
   group.userData.baseMaterial = torsoMat;
   group.userData.skinMaterial = skinMat;

@@ -1,4 +1,5 @@
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
+import { lancePennonSlot } from './mesh/LancePennon.js';
 
 // Picks the correct procedural weapon mesh for a unit's weaponType.
 //
@@ -34,7 +35,9 @@ static createForWeaponType(weaponType, bodyVariant, useClub = false, teamColor =
       if (isGoblinFamily) return SoldierMeshFactory.createGoblinShortbow();
       return SoldierMeshFactory.createBow();
     }
-    if (weaponType === 'lance') return SoldierMeshFactory.createLance(teamColor);
+    if (weaponType === 'lance') {
+      return SoldierMeshFactory.createLance(teamColor, lancePennonSlot(SoldierMeshFactory.getSeed()));
+    }
     if (weaponType === 'giantClub') return SoldierMeshFactory.createGiantClub();
     if (weaponType === 'sword') {
       // The slave's club is a blunt visual on top of the crude sword's

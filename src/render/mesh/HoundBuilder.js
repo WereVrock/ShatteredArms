@@ -14,7 +14,8 @@
 //
 // LOD: all tiers are the same shape at falling resolution.
 //   0 close-up (mid ring count cut into flat facets, see Facet.js),
-//   1 detailed, 2 medium, 3 simple (no small parts), 4 ultra (legs baked in).
+//   1 detailed, 2 medium, 3 simple (a few rings, faceted limbs, no small parts),
+//   4 ultra (barely any rings, no paws or eyes, legs baked in).
 //
 // INDIVIDUALITY. A look is rolled from the soldier id (see rollHoundLook): one
 // of 4 coats, one feature (plain, pale chest scar patch, torn left ear, flank
@@ -73,8 +74,12 @@ const DETAIL = {
   0: { sub: 2, radial: 12, sw: 10, sh: 6, tube: 8, round: 6, legRound: 6, small: true, eyes: true },
   1: { sub: 3, radial: 18, sw: 10, sh: 8, tube: 12, round: 8, legRound: 7, small: true, eyes: true },
   2: { sub: 2, radial: 11, sw: 7, sh: 5, tube: 7, round: 6, legRound: 5, small: true, eyes: true },
-  3: { sub: 1, radial: 8, sw: 6, sh: 4, tube: 5, round: 4, legRound: 4, small: false, eyes: true },
-  4: { sub: 1, radial: 5, sw: 4, sh: 3, tube: 3, round: 3, legRound: 3, small: false, eyes: false }
+  // Low tiers: `rings` keeps only those body rings (same silhouette), `legFat`
+  // thickens the 3-4 sided legs so they keep their apparent width far away.
+  3: { sub: 1, rings: [0, 2, 4, 6, 8, 9, 11, 13, 15], radial: 6, sw: 5, sh: 3, tube: 3, round: 3,
+       legTube: 4, legRound: 4, legFat: 1.15, small: false, eyes: true },
+  4: { sub: 1, rings: [0, 2, 6, 9, 11, 13, 15], radial: 5, sw: 4, sh: 2, tube: 2, round: 3,
+       legTube: 3, legRound: 3, legFat: 1.35, small: false, eyes: false, noPaws: true }
 };
 
 const smooth = (a, b, x) => {
@@ -122,7 +127,8 @@ function colorGeometry(geo, matrix, colorFn) {
 
 // Smooth-normal skin over the body rings, closed at rump and nose.
 function loft(d, colorFn) {
-  const rings = densify(d.sub);
+  const all = densify(d.sub);
+  const rings = d.rings ? d.rings.map((i) => all[i]) : all;
   const R = rings.length, N = d.radial;
   const pos = [], idx = [];
   for (const [z, cy, rx, ry] of rings) {
@@ -198,10 +204,13 @@ const HIND_LEG = {
 // Entries of one leg, shifted to `at`.
 function legEntries(d, H, shape, at) {
   const move = (p) => [p[0] + at[0], p[1] + at[1], p[2] + at[2]];
-  const out = [tube(shape.points.map(move), shape.radii, d.tube, d.legRound, blend(H.side, H.paw, 0.35, 0.7))];
+  const radii = d.legFat ? shape.radii.map((r) => r * d.legFat) : shape.radii;
+  const out = [tube(shape.points.map(move), radii, d.legTube || d.tube, d.legRound, blend(H.side, H.paw, 0.35, 0.7))];
   const end = shape.points[shape.points.length - 1];
-  const paw = new THREE.SphereGeometry(1, d.sw, d.sh);
-  out.push({ geometry: paint(paw, H.paw), matrix: scaledMatrix(...move([0, -0.223, end[2] + 0.004]), 0.024, 0.017, 0.034) });
+  if (!d.noPaws) {
+    const paw = new THREE.SphereGeometry(1, d.sw, d.sh);
+    out.push({ geometry: paint(paw, H.paw), matrix: scaledMatrix(...move([0, -0.223, end[2] + 0.004]), 0.024, 0.017, 0.034) });
+  }
   if (d.small && d.sw >= 10) {
     for (const x of [-0.012, 0, 0.012]) {
       const z = end[2] + 0.028;
@@ -236,7 +245,7 @@ function buildBody(tier, coat, feature) {
   }
 
   // Flank scar: raised welts lying in the hide (too thin for vertex colour).
-  if (feature === 3) {
+  if (feature === 3 && tier < 4) {
     for (const [dz, dt, len] of [[0, 0, 1], [-0.035, 0.22, 0.7]]) {
       const welt = [-1, -0.5, 0, 0.5, 1].map((u) =>
         surfaceAt(HOUND_SURFACE, 0.025 + dz + u * 0.075 * len, -1.40 - dt + u * 0.38, -0.001).p);

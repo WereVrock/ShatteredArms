@@ -1,5 +1,6 @@
 // Cavalry lance. Deliberately and unmistakably distinct from the spear:
-// tapered shaft, dark grip wrap, flared vamplate, pennon.
+// tapered shaft, dark grip wrap, flared vamplate, and on about one lance in
+// five a waving pennon (LancePennon.js).
 //
 // MERGE STRATEGY
 // Shaft, grip, vamplate, tip, and pennon are all rigidly attached and
@@ -11,6 +12,7 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, partMatrix, paint } from './MeshMerge.js';
+import { createLancePennon } from './LancePennon.js';
 
 const SHAFT_LEN = 2.4;
 
@@ -20,28 +22,16 @@ const VAMPLATE_COLOR = 0x8a6a3a;
 const TIP_COLOR      = 0xaaaaaa;
 const PENNON_COLOR   = 0xb03030;
 
-// The pennon is its own mesh so it can carry the team colour (default: red).
-export function createLance(teamColor = PENNON_COLOR) {
+// The pennon is its own waving mesh in the team colour (LancePennon.js);
+// `pennonSlot` null means this lance carries none.
+export function createLance(teamColor = PENNON_COLOR, pennonSlot = 0) {
   const geo = cachedGeometry('lance.mergedGeo', buildMergedLance);
   const mat = cachedMaterial('lance.mergedMat', () =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   const group = new THREE.Group();
   group.position.set(0.26, 0.70, 0);
   group.add(new THREE.Mesh(geo, mat));
-
-  const pennonGeo = cachedGeometry('lance.pennonGeo', () => {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.lineTo(0, -0.20);
-    shape.lineTo(-0.28, -0.06);
-    shape.closePath();
-    return new THREE.ShapeGeometry(shape);
-  });
-  const pennonMat = cachedMaterial(`lance.pennonMat.${teamColor}`, () =>
-    new THREE.MeshLambertMaterial({ color: teamColor, side: THREE.DoubleSide }));
-  const pennon = new THREE.Mesh(pennonGeo, pennonMat);
-  pennon.position.z = SHAFT_LEN - 0.7;
-  group.add(pennon);
+  if (pennonSlot !== null) group.add(createLancePennon(teamColor, pennonSlot));
   return group;
 }
 

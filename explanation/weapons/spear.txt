@@ -38,7 +38,8 @@ MECHANIC: LOCAL_WALL (SpearWallConfig.localWall, SpearWall.isWallLocal)
        CAVALRY_CLASS_BONUS below (multiplicative, not exclusive).
        A spearman NOT in a local wall gets none of this bonus.
 
-MECHANIC: BRACE_COUNTER (SpearBrace.assess, CombatResolutionSystem._applyBraceCounter)
+MECHANIC: BRACE_COUNTER (SpearBrace.assess, ChargeImpact.applyBraceCounter —
+  see explanation/combat/charge.txt for the full charge calculation)
   fires when: attacker is isCavalry()-class OR has pierceSpearwall==true,
     AND attacker.isCharging (currentSpeed >= charge.speedThreshold=1.8),
     AND massRatio = attacker.effectiveMass/defender.effectiveMass
@@ -76,7 +77,7 @@ MECHANIC: BRACE_COUNTER (SpearBrace.assess, CombatResolutionSystem._applyBraceCo
       50/50 coin flip:
         a) attacker.chargeSpeedCapMult = 0, chargeSpeedCapTicks =
            brace.stopDurationTicks = 10 ticks (~0.67s) -> dead stop.
-        b) _startChargeSwerve: attacker.chargeSwerveTicks =
+        b) ChargeImpact.startSwerve: attacker.chargeSwerveTicks =
            brace.swerveDurationTicks = 15 ticks (~1.0s), forced sideways
            movement, normal AI resumes after.
       EITHER WAY: defenderBraced stays true -> no charge bonus damage, no

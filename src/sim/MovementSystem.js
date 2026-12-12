@@ -35,6 +35,18 @@ const FLEE_LOOKAHEAD = 8;
 // walk off faster than a rout.
 const WITHDRAW_SPEED_MULT = 1.6;
 const HOUND_MAX_SETTLE_BONUS = 0.6;
+// Same cap for crew members: after a split ("leave carrier") the ramp grows
+// for as long as the far half is still walking, and an uncapped one froze at
+// tens of units, leaving a goblin standing alone away from his partner.
+const CREW_MAX_SETTLE_BONUS = 0.3;
+
+function settleBonus(soldier, unit) {
+  const bonus = unit ? (unit._settleToleranceBonus || 0) : 0;
+  if (soldier.houndMode === 'leashed') return Math.min(bonus, HOUND_MAX_SETTLE_BONUS);
+  // unitTypeDef.crew also covers the crew unit's officers, who have no role.
+  if (soldier.unitTypeDef.crew) return Math.min(bonus, CREW_MAX_SETTLE_BONUS);
+  return bonus;
+}
 
 export class MovementSystem {
   constructor(spatialGrid) {
@@ -125,13 +137,13 @@ export class MovementSystem {
         CombatConfig.movement.globalSpeedScale *
         deltaSeconds;
       // A charge hit just checked this soldier's stride against the mass
-      // it hit (CombatResolutionSystem._applyChargeImpactSlow) — cap the
+      // it hit (ChargeImpact.applyImpactSlow) — cap the
       // step size for a short window afterward instead of letting it
       // snap back to full speed next tick.
       if (soldier.chargeSpeedCapTicks > 0) speed *= soldier.chargeSpeedCapMult;
 
       // Brace-counter coin flip "swerve" outcome (see
-      // CombatResolutionSystem._startChargeSwerve): for a short window the
+      // ChargeImpact.startSwerve): for a short window the
       // soldier ignores its order/target and runs clear to the side
       // instead; normal AI resumes on its own once this reaches 0 (its
       // targetId/state were never touched).
@@ -243,7 +255,13 @@ export class MovementSystem {
           // Charge-capable units (see CombatConfig.charge.attackOrderRunThrough)
           // walk past the target instead of stopping on it, so the final
           // approach step isn't clamped down to a crawl right at contact.
-          if (isCavalry(soldier.unitTypeDef)) {
+          if (soldier.rideThroughTicks > 0) {
+            // Mid ride-through (CavalryRideThrough): hold the line.
+            targetPos = {
+              x: soldier.pos.x + Math.sin(soldier.rideThroughHeading) * FLEE_LOOKAHEAD,
+              z: soldier.pos.z + Math.cos(soldier.rideThroughHeading) * FLEE_LOOKAHEAD
+            };
+          } else if (isCavalry(soldier.unitTypeDef)) {
             const dxr = target.pos.x - soldier.pos.x;
             const dzr = target.pos.z - soldier.pos.z;
             const dr = Math.sqrt(dxr * dxr + dzr * dzr);
@@ -306,10 +324,8 @@ export class MovementSystem {
         // order clears, the ramp grows per tick until every soldier has
         // stopped — the growth is what removes the residual fidget of
         // a soldier nudged off its attempt target and walking back.
-        let bonus = unit ? (unit._settleToleranceBonus || 0) : 0;
-        // A hound stays on its leash however far the unit's ramp has grown.
-        if (soldier.houndMode === 'leashed') bonus = Math.min(bonus, HOUND_MAX_SETTLE_BONUS);
-        const effectiveTolerance = soldier.slotArrivalTolerance + bonus;
+        // Leashed hounds and weapon crews cap it (see settleBonus).
+        const effectiveTolerance = soldier.slotArrivalTolerance + settleBonus(soldier, unit);
 
         // In tolerance → stop. Combined with the ramp, this is what
         // terminates the collision / walk-back loop — the band grows
@@ -522,10 +538,9 @@ export class MovementSystem {
     // of that. A low-discipline archer accepts its slot at 0.4; a
     // high-discipline one stays at the ranged-specific 0.12.
     const unitRef = unitsById ? unitsById.get(soldier.unitId) : null;
-    const bonus = unitRef ? (unitRef._settleToleranceBonus || 0) : 0;
     const tolerance = Math.max(
       CombatConfig.rangedSlotHoldTolerance,
-      soldier.slotArrivalTolerance + bonus
+      soldier.slotArrivalTolerance + settleBonus(soldier, unitRef)
     );
     if (dist <= tolerance) return false;
 

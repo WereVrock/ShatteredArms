@@ -32,6 +32,48 @@ summary .count{color:#9aa;font-size:14px;margin-left:auto}
 <label class="vol">Volume <input id="vol" type="range" min="0" max="1" step="0.05" value="0.6"></label>
 <div id="list"></div>
 <button class="big" id="battle">Mini battle (3 s)</button>
+
+<h2>UI sounds</h2>
+<p class="note">All CC0 — no credit required. On/off and volume are separate from battle sounds (Settings &gt; Audio).</p>
+<label class="vol">UI volume <input id="uivol" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+<div id="uilist"></div>
+
+<script type="module">
+import { SfxManager } from './src/audio/SfxManager.js';
+import { UiSfxManager } from './src/audio/UiSfxManager.js';
+import { SettingsStore } from './src/ui/settings/SettingsStore.js';
+
+const uiLabels={click:'Click (buttons)',hover:'Hover',confirm:'Confirm',error:'Error',toggle:'Toggle (checkbox/select)'};
+const uiList=document.getElementById('uilist');
+for(const g of UiSfxManager.names){
+  const entries=UiSfxManager.files.filter(f=>f.group===g);
+  const det=document.createElement('details');
+  det.append(Object.assign(document.createElement('summary'),{textContent:uiLabels[g]||g}));
+  const bar=document.createElement('div');
+  bar.className='group-bar';
+  bar.append(Object.assign(document.createElement('button'),{textContent:'▶ Play',onclick:()=>UiSfxManager.play(g)}));
+  det.append(bar);
+  for(const f of entries){
+    const author=f.url?Object.assign(document.createElement('a'),{href:'https://'+f.url,target:'_blank',rel:'noopener',textContent:f.author}):f.author;
+    const info=document.createElement('div');
+    info.className='info';
+    info.append(Object.assign(document.createElement('div'),{className:'t',textContent:f.title}));
+    const a=document.createElement('div');
+    a.className='a';
+    a.append(f.id+' · ',author);
+    info.append(a);
+    const row=document.createElement('div');
+    row.className='row';
+    row.append(info,Object.assign(document.createElement('span'),{className:'lic',textContent:f.license}));
+    det.append(row);
+  }
+  uiList.append(det);
+}
+const uivol=document.getElementById('uivol');
+uivol.value=SettingsStore.get().uiSfxVolume;
+uivol.oninput=()=>SettingsStore.set('uiSfxVolume',+uivol.value);
+</script>
+
 <script type="module">
 import { SfxManager } from './src/audio/SfxManager.js';
 import { SettingsStore } from './src/ui/settings/SettingsStore.js';

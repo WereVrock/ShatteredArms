@@ -105,6 +105,7 @@ function buildBones(look) {
     entries.push({ geometry: new THREE.BoxGeometry(0.014, 0.02, 0.012), matrix: headMatrix(look, i * 0.0165, -0.082, 0.106) });
   }
 
+  const headCount = entries.length;   // everything so far is the head
   const body = [];
   // --- neck, spine ---------------------------------------------------------
   for (let i = 0; i < 3; i++) {
@@ -185,7 +186,7 @@ function buildBones(look) {
     matrix: partMatrix(0, LEG_HIP_Y - 0.02, 0.055)
   });
 
-  return mergeGeometries(entries);
+  return { stays: entries.slice(headCount), head: entries.slice(0, headCount) };
 }
 
 // Eye sockets, nose cavity, the dark gaps between teeth (and where teeth are
@@ -281,12 +282,24 @@ export function createSkeletonBodyT0(color, teamColor, seed) {
   const boneColor = new THREE.Color(color).lerp(new THREE.Color(look.bone), 0.55);
   // Per-instance: SoldierView tints this toward black as HP drops.
   const mat = new THREE.MeshLambertMaterial({ color: boneColor });
-  group.add(new THREE.Mesh(cachedGeometry(`skeleton.t0.boneGeo.${key}.${look.teeth}`, () => buildBones(look)), mat));
+  const boneKey = `skeleton.t0.boneGeo.${key}.${look.teeth}`;
+  const bones = new THREE.Mesh(cachedGeometry(boneKey, () => {
+    const { stays, head } = buildBones(look);
+    return mergeGeometries([...head, ...stays]);
+  }), mat);
+  bones.userData.goreSplit = () => ({
+    stays: cachedGeometry(`${boneKey}.torso`, () => mergeGeometries(buildBones(look).stays)),
+    head: cachedGeometry(`${boneKey}.head`, () => mergeGeometries(buildBones(look).head))
+  });
+  group.add(bones);
+  const neckZ = Math.sin(HUNCH[look.hunch]) * (NECK_Y - PELVIS_Y);
+  group.userData.goreNeck = { y: NECK_Y - 0.02, z: neckZ, headY: NECK_Y, headZ: neckZ, r: 0.03, tilt: 0 };
 
   const hollowMat = cachedMaterial('skeleton.socketMat', () =>
     new THREE.MeshLambertMaterial({ color: 0x1a1408 }));
   const hollows = new THREE.Mesh(cachedGeometry(`skeleton.t0.hollowGeo.${key}.${look.teeth}.${look.crack}`, () => buildHollows(look)), hollowMat);
   hollows.userData.noShadow = true;
+  hollows.userData.goreHead = true;
   group.add(hollows);
 
   addLegs(group, mat,

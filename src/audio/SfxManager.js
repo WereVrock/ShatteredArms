@@ -98,7 +98,9 @@ const lastPlay = {};
 
 function settings() {
   const s = SettingsStore.get();
-  return { on: s.sfxEnabled !== false, vol: typeof s.sfxVolume === 'number' ? s.sfxVolume : 0.6 };
+  const master = typeof s.masterVolume === 'number' ? s.masterVolume : 1;
+  const vol = typeof s.sfxVolume === 'number' ? s.sfxVolume : 0.6;
+  return { on: s.sfxEnabled !== false, vol: vol * master };
 }
 
 function ensureCtx() {

@@ -6,8 +6,10 @@
 // (not the chest frame).
 //
 // Two carrying modes, picked by OfficerInsignia (see heldInHand there):
-//   back  — strapped to the back, rising over the head (the original look;
-//           used whenever the other hand is busy with a shield).
+//   back  — lashed to the board of a harness vest (OfficerPoleHarness.js),
+//           rising over the head (used whenever the other hand is busy with
+//           a shield). backPoleAxis() below is the single source of truth for
+//           where that pole runs, so the vest's board can be built on it.
 //   hand  — gripped in the hand that is not holding the sword, tilted
 //           outward away from the body (used when that hand is free).
 import * as THREE from 'three';
@@ -20,8 +22,16 @@ const BONE_SHADE = 0xcdbf9a;
 const SOCKET = 0x1c140e;
 
 const FOOT_Y = 0.40;
-const FOOT_Z = -0.15;
-const LEAN = 0.05;      // radians backward from upright
+// How far behind the waist the pole's foot sits. A captain wears the plate
+// (OfficerInsignia addPlate), whose back reaches ~0.13 behind the axis, so his
+// pole has to stand further out than a lieutenant's.
+const FOOT_Z_CAPTAIN = -0.150;
+const FOOT_Z_LIEUT = -0.125;
+// Radians about X. Negative leans the pole FORWARD as it rises, following the
+// goblin's hunch so the top ends up over the head instead of trailing behind
+// it; the clearance past the back of the head is still ~0.09.
+const LEAN = -0.10;
+const POLE_R = 0.019;
 const SKULL_R = 0.056;
 
 // Mirrors the off-hand side of SWORD_ARM_ANCHORS.goblin (SoldierModelComposer.js):
@@ -31,21 +41,28 @@ const HAND_Y = 0.38;
 const HAND_Z = 0.05;
 const HAND_OUT_LEAN = 0.16;   // radians outward (toward -X) as the pole rises
 
+// Where the back-carried pole runs, in body space: foot, lean and radius, plus
+// along(d), the point `d` metres up the shaft. The harness vest builds its
+// board and lashings off this, so the two can never drift apart.
+export function backPoleAxis(captain) {
+  const footZ = captain ? FOOT_Z_CAPTAIN : FOOT_Z_LIEUT;
+  return {
+    footY: FOOT_Y,
+    footZ,
+    lean: LEAN,
+    radius: POLE_R,
+    length: captain ? 0.72 : 0.70,
+    along: (d) => [0, FOOT_Y + d * Math.cos(LEAN), footZ - d * Math.sin(LEAN)]
+  };
+}
+
 // add(geometry, colour, [x, y, z, rx, ry, rz]).
 export function addSkullPole(add, captain, heldInHand) {
   if (heldInHand) return addHandSkullPole(add, captain);
-  const length = captain ? 0.72 : 0.70;
-  // Point `d` metres up the pole.
-  const along = (d) => [0, FOOT_Y + d * Math.cos(LEAN), FOOT_Z - d * Math.sin(LEAN)];
+  const { along, length } = backPoleAxis(captain);
 
   const [, py, pz] = along(length / 2);
-  add(new THREE.CylinderGeometry(0.016, 0.019, length, 6), WOOD, [0, py, pz, -LEAN, 0, 0]);
-
-  // Lashings where the pole is tied to the back.
-  for (const d of [0.08, 0.19]) {
-    const [, y, z] = along(d);
-    add(new THREE.CylinderGeometry(0.024, 0.024, 0.025, 6), CORD, [0, y, z, -LEAN, 0, 0]);
-  }
+  add(new THREE.CylinderGeometry(0.016, POLE_R, length, 6), WOOD, [0, py, pz, -LEAN, 0, 0]);
 
   const [, ty, tz] = along(length);
   addPoleHead(add, captain, 0, ty, tz, 0);

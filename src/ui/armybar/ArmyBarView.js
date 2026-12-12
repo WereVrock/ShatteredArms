@@ -208,7 +208,8 @@ export class ArmyBarView {
       selectionController,
       getUnits: () => Array.from(this.unitById.values())
         .filter((u) => u.teamId === this.playerTeamId),
-      onUnitFocus: (u) => { if (this.onUnitFocus) this.onUnitFocus(u); }
+      onUnitFocus: (u) => { if (this.onUnitFocus) this.onUnitFocus(u); },
+      onMakeSquad: () => this._createSquadFromSelection()
     });
     this.hotkeys.attach();
 

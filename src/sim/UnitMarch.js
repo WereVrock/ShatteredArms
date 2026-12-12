@@ -34,8 +34,11 @@ const ARRIVAL_STALL_TICKS = 30;        // nobody walking this long: give up wait
 
 // A crew unit whose shooters are released from their carriers (see
 // CrewPairing, unit.crewDontWaitActive) is paced by its shooters alone:
-// carriers trail behind instead of holding the block back.
+// carriers trail behind instead of holding the block back. Otherwise the
+// shooters still running back to their carriers (CrewRegroup.steer) are the
+// ones left out, so the carriers never wait for them.
 function isUnpaced(unit, s) {
+  if (s.crewReturning === true) return true;
   return unit.crewDontWaitActive === true && s.crewRole === 'carrier';
 }
 

@@ -83,6 +83,7 @@ function buildBones(look) {
       entries.push({ geometry: new THREE.BoxGeometry(w, 0.028, 0.16), matrix: upper(0, y, 0) });
     }
   }
+  const torsoCount = entries.length;   // the rest is skull and jaw
   entries.push({ geometry: new THREE.SphereGeometry(0.15, 8, 7), matrix: headMatrix(look, 0, 0, 0) });
   if (look.jaw === 0) {
     entries.push({
@@ -95,7 +96,7 @@ function buildBones(look) {
       matrix: headMatrix(look, 0, JAW_Y - SKULL_Y - 0.035, JAW_Z + 0.01, 0.4)
     });
   }
-  return mergeGeometries(entries);
+  return { stays: entries.slice(0, torsoCount), head: entries.slice(torsoCount) };
 }
 
 function buildSockets(look) {
@@ -116,12 +117,24 @@ export function createSkeletonBody(color, teamColor, seed) {
   const mat = new THREE.MeshLambertMaterial({ color: boneColor });
 
   // All bone-material parts merged into one mesh: one draw call.
-  group.add(new THREE.Mesh(cachedGeometry(`skeleton.boneGeo.${key}`, () => buildBones(look)), mat));
+  const bones = new THREE.Mesh(cachedGeometry(`skeleton.boneGeo.${key}`, () => {
+    const { stays, head } = buildBones(look);
+    return mergeGeometries([...stays, ...head]);
+  }), mat);
+  bones.userData.goreSplit = () => ({
+    stays: cachedGeometry(`skeleton.boneGeo.${key}.torso`, () => mergeGeometries(buildBones(look).stays)),
+    head: cachedGeometry(`skeleton.boneGeo.${key}.head`, () => mergeGeometries(buildBones(look).head))
+  });
+  group.add(bones);
+  const neckZ = Math.sin(HUNCH[look.hunch]) * (NECK_Y - PELVIS_Y);
+  group.userData.goreNeck = { y: NECK_Y - 0.03, z: neckZ, headY: NECK_Y, headZ: neckZ, r: 0.03, tilt: 0 };
 
   const socketMat = cachedMaterial('skeleton.socketMat', () =>
     new THREE.MeshLambertMaterial({ color: 0x1a1408 }));
-  group.add(new THREE.Mesh(
-    cachedGeometry(`skeleton.socketsGeo.${key}`, () => buildSockets(look)), socketMat));
+  const sockets = new THREE.Mesh(
+    cachedGeometry(`skeleton.socketsGeo.${key}`, () => buildSockets(look)), socketMat);
+  sockets.userData.goreHead = true;
+  group.add(sockets);
 
   addLegs(group, mat);
 

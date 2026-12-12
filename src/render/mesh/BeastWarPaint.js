@@ -104,7 +104,9 @@ function soup() {
 // Brush stroke running from theta t0 to t1. Its centre line sits at
 // z + slant * (progress - 0.5); width tapers toward both ends by `taper`.
 export function stripe(list, surf, o) {
-  const { z, width, t0, t1, slant = 0, taper = 0.6, off, color, seg = 18 } = o;
+  const { z, width, t0, t1, slant = 0, taper = 0.6, off, color } = o;
+  // surf.coarse (< 1, far LOD tiers) cuts the segment count.
+  const seg = surf.coarse ? Math.max(3, Math.round((o.seg ?? 18) * surf.coarse)) : o.seg ?? 18;
   const s = soup();
   let prev = null;
   for (let i = 0; i <= seg; i++) {
@@ -131,7 +133,9 @@ export function stripe(list, surf, o) {
 // Curved armour plate over z0..z1 x t0..t1, `off` above the body, with side
 // walls down to the hide. `round` pulls the corners in.
 export function plate(list, surf, o) {
-  const { z0, z1, t0, t1, off, color, rim, round = 0.3, nz = 6, nt = 8 } = o;
+  const { z0, z1, t0, t1, off, color, rim, round = 0.3 } = o;
+  const cut = (n) => (surf.coarse ? Math.max(1, Math.round(n * surf.coarse)) : n);
+  const nz = cut(o.nz ?? 6), nt = Math.max(2, cut(o.nt ?? 8));
   const face = soup();
   const wall = soup();
   const tm = (t0 + t1) / 2, th = (t1 - t0) / 2;

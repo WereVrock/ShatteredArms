@@ -1,9 +1,8 @@
 // ===== DeploymentZoneView.js =====
 // Ground overlay: draws the deployment zone for each team as a translucent
-// quad plus a border line. The zone is projected onto the terrain — both
-// the fill and the outline sample ActiveTerrain.heightAt per vertex, so on
-// hilly maps the zone drapes over the landscape like a laser projected
-// from above rather than floating as a flat billboard.
+// fill plus a border line. The fill is cut from the terrain's own triangles
+// (DeploymentZoneDrape.js) so it overlays hills without clipping into them;
+// the outline samples ActiveTerrain.heightAt densely along each edge.
 //
 // Geometry is written lazily on first show() and re-written whenever the
 // active terrain changes (via mesh.onBeforeRender, same trick the field
@@ -13,16 +12,13 @@
 // One mesh pair per team, created on first show() and reused.
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
+import { buildDrapedZonePositions } from './DeploymentZoneDrape.js';
 
-// Subdivisions for the terrain-following geometry. The fill is a
-// (GRID+1)^2 vertex mesh so its interior can drape over hills; the
-// outline is a LineLoop with GRID vertices per edge (4*GRID total).
-// 32 resolves hills down to a few world units while staying cheap.
-const GRID = 32;
+// The outline is a LineLoop with this many vertices per edge.
+const OUTLINE_STEPS = 256;
 
-// Lift above terrain, in world units. High enough to clear the ground
-// plane / terrain surface, low enough that the zone reads as painted on
-// the ground rather than floating.
+// Lift above terrain, in world units. The fill also uses a polygon offset
+// (stronger than the terrain surface's own) to win the depth test.
 const Y_FILL = 0.05;
 const Y_OUTLINE = 0.06;
 
@@ -76,34 +72,18 @@ export class DeploymentZoneView {
   }
 
   _createEntry() {
-    const verts = (GRID + 1) * (GRID + 1);
+    // Filled in by _writeGeometry; its size depends on the terrain grid.
     const fillGeo = new THREE.BufferGeometry();
-    fillGeo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array(verts * 3), 3)
-    );
-
-    // Two triangles per grid cell.
-    const idx = new Uint16Array(GRID * GRID * 6);
-    let o = 0;
-    for (let j = 0; j < GRID; j++) {
-      for (let i = 0; i < GRID; i++) {
-        const v00 = j * (GRID + 1) + i;
-        const v10 = v00 + 1;
-        const v01 = v00 + (GRID + 1);
-        const v11 = v01 + 1;
-        idx[o++] = v00; idx[o++] = v10; idx[o++] = v11;
-        idx[o++] = v00; idx[o++] = v11; idx[o++] = v01;
-      }
-    }
-    fillGeo.setIndex(new THREE.BufferAttribute(idx, 1));
 
     const fillMat = new THREE.MeshBasicMaterial({
       color: 0x3a6ea5,
       transparent: true,
       opacity: 0.12,
       side: THREE.DoubleSide,
-      depthWrite: false
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3
     });
 
     const fill = new THREE.Mesh(fillGeo, fillMat);
@@ -111,7 +91,7 @@ export class DeploymentZoneView {
     fill.renderOrder = 900;
     this.scene.add(fill);
 
-    const outVerts = GRID * 4;
+    const outVerts = OUTLINE_STEPS * 4;
     const outGeo = new THREE.BufferGeometry();
     outGeo.setAttribute(
       'position',
@@ -150,28 +130,18 @@ export class DeploymentZoneView {
     const zone = entry.zone;
     if (!zone) return;
 
-    // Fill: (GRID+1)^2 mesh sampled straight from zone-local coordinates
-    // so the mesh layout matches the rectangle, whatever the yaw.
-    const fillPos = entry.fill.geometry.attributes.position.array;
-    const stride = GRID + 1;
-    const depthSpan = zone.backDepth + zone.frontDepth;
-    for (let j = 0; j <= GRID; j++) {
-      const dj = j / GRID;
-      const depth = -zone.backDepth + dj * depthSpan;
-      for (let i = 0; i <= GRID; i++) {
-        const di = i / GRID;
-        const lateral = -zone.halfLateral + di * 2 * zone.halfLateral;
-        const p = zone.toWorld(lateral, depth);
-        const k = (j * stride + i) * 3;
-        fillPos[k]     = p.x;
-        fillPos[k + 1] = ActiveTerrain.heightAt(p.x, p.z) + Y_FILL;
-        fillPos[k + 2] = p.z;
-      }
-    }
-    entry.fill.geometry.attributes.position.needsUpdate = true;
-    entry.fill.geometry.computeBoundingSphere();
+    // Fill: a fresh geometry each time, as the vertex count changes. The old
+    // one is disposed late because this can run inside its own onBeforeRender.
+    const fillGeo = new THREE.BufferGeometry();
+    fillGeo.setAttribute('position', new THREE.BufferAttribute(
+      buildDrapedZonePositions(zone, ActiveTerrain.get(), Y_FILL), 3));
+    const oldGeo = entry.fill.geometry;
+    entry.fill.geometry = fillGeo;
+    queueMicrotask(() => oldGeo.dispose());
 
-    // Outline: LineLoop with GRID vertices per edge, walked back-left →
+    const depthSpan = zone.backDepth + zone.frontDepth;
+
+    // Outline: LineLoop with OUTLINE_STEPS vertices per edge, walked back-left →
     // back-right → front-right → front-left; LineLoop closes the loop
     // automatically.
     const outPos = entry.outline.geometry.attributes.position.array;
@@ -183,23 +153,23 @@ export class DeploymentZoneView {
       outPos[v++] = p.z;
     };
     // Back edge (depth = -backDepth), lateral low → high.
-    for (let i = 0; i < GRID; i++) {
-      const lateral = -zone.halfLateral + (i / GRID) * 2 * zone.halfLateral;
+    for (let i = 0; i < OUTLINE_STEPS; i++) {
+      const lateral = -zone.halfLateral + (i / OUTLINE_STEPS) * 2 * zone.halfLateral;
       writeVert(lateral, -zone.backDepth);
     }
     // Right edge (lateral = +halfLateral), depth back → front.
-    for (let i = 0; i < GRID; i++) {
-      const depth = -zone.backDepth + (i / GRID) * depthSpan;
+    for (let i = 0; i < OUTLINE_STEPS; i++) {
+      const depth = -zone.backDepth + (i / OUTLINE_STEPS) * depthSpan;
       writeVert(zone.halfLateral, depth);
     }
     // Front edge (depth = +frontDepth), lateral high → low.
-    for (let i = 0; i < GRID; i++) {
-      const lateral = zone.halfLateral - (i / GRID) * 2 * zone.halfLateral;
+    for (let i = 0; i < OUTLINE_STEPS; i++) {
+      const lateral = zone.halfLateral - (i / OUTLINE_STEPS) * 2 * zone.halfLateral;
       writeVert(lateral, zone.frontDepth);
     }
     // Left edge (lateral = -halfLateral), depth front → back.
-    for (let i = 0; i < GRID; i++) {
-      const depth = zone.frontDepth - (i / GRID) * depthSpan;
+    for (let i = 0; i < OUTLINE_STEPS; i++) {
+      const depth = zone.frontDepth - (i / OUTLINE_STEPS) * depthSpan;
       writeVert(-zone.halfLateral, depth);
     }
     entry.outline.geometry.attributes.position.needsUpdate = true;

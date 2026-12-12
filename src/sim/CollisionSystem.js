@@ -1,5 +1,6 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobBody } from './ChargobBody.js';
+import { CavalryRideThrough } from './CavalryRideThrough.js';
 
 // Physical collision between soldiers. Runs after MovementSystem so that any
 // voluntary movement has already been applied; the collision pass then pushes
@@ -108,8 +109,8 @@ export class CollisionSystem {
         const nx = dx / d;
         const nz = dz / d;
 
-        const massA = a.effectiveMass;
-        const massB = b.effectiveMass;
+        const massA = CavalryRideThrough.massAgainst(a, b);
+        const massB = CavalryRideThrough.massAgainst(b, a);
         const totalMass = massA + massB;
 
         // Each soldier is pushed by the OTHER's mass share. Heavy attacker

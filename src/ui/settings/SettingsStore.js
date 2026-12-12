@@ -374,6 +374,9 @@ const DEFAULTS = Object.freeze({
   // death topple and airborne tumble are state transitions, not
   // animations, and still play. Off by default.
   disableAnimations: false,
+  // When true, banners, officer capes and lance pennons stop flapping and
+  // stay as static meshes (render/mesh/ClothSheet.js). Off by default.
+  staticCloth: false,
   // Same-device multiplayer only. When true, the coin toss that decides
   // who deploys first and who takes the first turn each cycle resolves
   // instantly — no animation. Toggled from the checkbox next to the in-
@@ -472,11 +475,25 @@ const DEFAULTS = Object.freeze({
   sfxVolume: 0.6,
   // Sound files (SfxCatalog ids) or 'synth:<group>' fallbacks switched off on sfx-test.html.
   sfxDisabled: [],
-  // Gore: blood splatter on a landed hit and blood pool decals under
-  // corpses (render/BloodEffects.js, read via GraphicsMode.showGore).
-  // Default on; a content toggle, not a quality one, so no preset lists
+  // UI interaction sounds — button clicks, checkbox/select toggles
+  // (audio/UiSfxManager.js, audio/UiSfxCatalog.js). Independent on/off and
+  // volume from battle sfx, since a player may want menu clicks silent
+  // while keeping battle sound on, or vice versa.
+  uiSfxEnabled: true,
+  uiSfxVolume: 0.6,
+  // Overall multiplier applied on top of musicVolume / sfxVolume /
+  // uiSfxVolume (MusicManager, SfxManager, UiSfxManager each read it).
+  // One master fader rather than three to turn down at once.
+  masterVolume: 1,
+  // Gore: blood splatter on a landed hit, blood pool decals under corpses,
+  // and (at 'normal') dismembered corpses (render/BloodEffects.js,
+  // render/gore/, read via GraphicsMode.goreLevel). 'none' | 'low' |
+  // 'normal'. A content toggle, not a quality one, so no preset lists
   // this key.
-  showGore: true
+  goreLevel: 'low',
+  // Player's key rebinds only, { actionId: KeyboardEvent.code }. Defaults
+  // live in input/KeyBindings.js.
+  keyBindings: {}
 });
 
 export class SettingsStore {

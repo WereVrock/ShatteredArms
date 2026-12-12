@@ -50,6 +50,9 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   The herd runs the prototype (`../chargob test/ct/files/js`) in prototype time:
   scale ALL rates by `timeScale`, never single ones (else beasts stray).
   While `unit._herd` exists, `Unit` does not march its anchor; the herd reads orders.
+  Herding handlers ignore their own move speed (`handSpeed` px/s); `herdMaxSpeed` caps it (goblin run x1.2, as the beast's).
+  Strays run `strayRunDist` then walk; shock makes beasts bolt (`ChargobStray.bolt`). Attack orders aim at a part
+  (handlers / herd / one stray or charger): read the target only through `sim/FocusPart.js`.
   Tune in `chargob-sim.html` (runs the real sim). Read `docs/chargob-notes.md`
   first: charge must stay; handlers never walk into the enemy.
 
@@ -75,7 +78,8 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
 - Human looks are seeded in `render/mesh/HumanLook.js` (append rolls only). The scarf / gorget reaches radius
   ~0.154 under the chin, so beards must drape further out or they vanish into it.
 - A soldier or hound whose walk target lies across blocked ground takes its own path (`sim/WaterDetour.js`);
-  the idle settle-tolerance ramp is capped for leashed hounds. Headless runs get terrain via `sim.setTerrain`.
+  the idle settle-tolerance ramp is capped for leashed hounds and weapon crews (uncapped it freezes at tens of units
+  and strands stragglers). Headless runs get terrain via `sim.setTerrain`.
 - The map road bends round water first (`sim/TerrainRoadRoute.js`); it bridges only where no dry way exists.
 - Lava (volcanic maps, `sim/TerrainLavaPass.js`) is water cell types flagged in `terrain.lavaMask`; the cone is
   the blocked `VOLCANO` type. The road breaks off at `terrain.roadGaps` (oasis, volcano). Lava is opaque, so
@@ -144,8 +148,12 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   silver ridge + sash = lieutenant). Goblin officers (common + elite) look exactly like a normal
   soldier except: a skull pole (`mesh/OfficerSkullPole.js`: 1 skull = lieutenant, T with 3 =
   captain) — strapped to the back if the unit has a shield (off-hand busy), held in the free hand
-  otherwise — and, captain only, a metal body plate (no helmet/crest/gorget/cloak/sash either
-  rank). A shielded goblin officer's shield also gets a painted emblem
+  otherwise — and, captain only, a metal body plate (no steel helmet/crest/gorget/cloak/sash
+  either rank). A back-carried pole brings a harness vest with it (`mesh/OfficerPoleHarness.js`:
+  panel, belt, shoulder braces, batten, lashings, socket), all built off `backPoleAxis()` — move
+  the back pole only there, or vest and pole drift apart. Elite goblin commanders additionally wear a skull over the head as a helmet
+  (`addSkullHelmet` in `OfficerInsignia.js`, squeezed in X at tier 0: the tier-0 head is the narrow
+  faceted block, not the tier-1 sphere); common goblins do not. A shielded goblin officer's shield also gets a painted emblem
   (`ShieldBuilder.js createGoblinShield`, reusing `HobgoblinCrest.js` designs/colours), picked
   deterministically from `unitType:rank`. Hobgoblin individual looks: `render/mesh/HobgoblinLook.js`; each wears one
   family crest (`HobgoblinCrest.js`: design, colour, place). Cuirass is full wrap (no open back).
@@ -155,6 +163,9 @@ port (8015/8017) and its python server never becomes ready, so navigation there 
   Quick 5-game step + break timeline: `tools/battle-viewer.html`, then `runSeries()` from `tools/battle-analyse.js` (reload page first, start in a separate call). Cav guard rules: `FlankerBehavior._flankGuardOrder`.
   Random matched armies (mirror / equal / +10% power, seeded): `tools/random-armies.js` `runRandom(tier, ref)` in the viewer; always run a best-vs-best control on the same seeds.
   Shared heat map for experimental rules: `ai/InfluenceMap.js` on `worldCtx.influence` (wire behaviors to it one at a time).
+
+- Removing or renaming a unit type id: add it to `RENAMED_TYPE_IDS` in `session/ActiveCustomBattle.js`, or saved
+  custom rosters break.
 
 ## Design notes
 
@@ -192,6 +203,36 @@ about 100 lines.
 - `SoldierView.sync` returns early when a soldier's look is unchanged: any animation on a standing man must be part of that dirty check (stepped, like `render/IdleBreath.js`), or it never plays.
 - A look-only weapon on a shared combat type is `UnitTypes.weaponModel` (Orc Brute `battleAxe`, `mesh/BattleAxeBuilder.js`): `weaponType` stays 'sword' (stats, swing); officers still get a sword.
 - Thrown men are down for `knockedDownDurationTicks + getUpTicks` (`CombatConfig.charge`); the timer, not `state`, says so (routers too). Rise animation: `render/GetUpMotion.js`.
-- Gore (blood splatter on hit, blood pools under corpses) is render-only: `render/BloodEffects.js`, wired from `BattleRenderer` ('hit' events) and `DeathEffects` (death). Toggle: `showGore` (Settings → Gameplay), read via `GraphicsMode.showGore`.
+- Gore is render-only: splatter + terrain-draped blood pools in `render/BloodEffects.js`, dismemberment in `render/gore/` (rates: `config/GoreConfig.js`; the sim only records `soldier.lastHitWeapon`). Pools and cuts are ALWAYS recorded; `goreLevel` only shows or hides them, live. A builder makes a head cuttable with `goreHead` / `goreSplit` + `goreNeck` (see `gore/HeadCut.js`). Corpse fall direction and slope fit: `render/CorpseGroundFit.js`; riders thrown off their mount: `render/RiderThrow.js`. `SettingsStore.get()` returns the whole object (no key argument).
 - A soldier chasing a personal target (`MovementSystem`'s `isReleased && hasFocusTarget` branch) walks straight at the target's exact position with a ~0 arrival tolerance, so `_moveToward`'s step-clamp slows it to a crawl right at contact — an attack order alone never used to produce a charge, only clicking a move order past the enemy did (that destination stays far beyond, so the step never clamps). Fixed for `isCavalry` by overshooting the target by `CombatConfig.charge.attackOrderRunThrough` along the approach bearing.
-- Spear brace (`SpearBrace`/`_applyBraceCounter` in `CombatResolutionSystem`) counters a charge's damage onto the charger FIRST; a charger that dies to the counter has its own charge cancelled outright. What happens if it survives depends on `UnitTypes.pierceSpearwall` (chargob beast, chargob rider — not classed CAVALRY, so no AI charge tactics, but still interacts with brace at `CombatConfig.brace.pierceCounterDamageMult`, double the normal counter damage): a Pierce Spearwall survivor always lands the charge in full on the spearman. Any OTHER charger (ordinary cavalry) that survives does NOT land it — a coin flip between stopping dead (`chargeSpeedCapMult = 0`) or swerving off to the side for a moment (`_startChargeSwerve`, `Soldier.chargeSwerveTicks/Dir`, read by `MovementSystem`) — so a lone rider still loses a head-on charge into a braced spearman; only a Pierce Spearwall unit or a column riding through the post-counter cooldown window reliably breaks one. The spearman's brace cools down either way (`CombatConfig.brace.counterCooldownTicks`, `Soldier.braceCounterCooldownTicks`), so a column of riders only pays the counter once per spearman. Landing any charge hit also checks the charger's own stride (`_applyChargeImpactSlow`): speed fraction `(massRatio-1)/(massRatio+1)`, capped via `Soldier.chargeSpeedCapTicks/Mult` read by `MovementSystem`.
+- Spear brace (`SpearBrace`/`ChargeImpact.applyBraceCounter`, charge physics split out of `CombatResolutionSystem` into `sim/ChargeImpact.js`) counters a charge's damage onto the charger FIRST; a charger that dies to the counter has its own charge cancelled outright. What happens if it survives depends on `UnitTypes.pierceSpearwall` (chargob beast, chargob rider — not classed CAVALRY, so no AI charge tactics, but still interacts with brace at `CombatConfig.brace.pierceCounterDamageMult`, double the normal counter damage): a Pierce Spearwall survivor always lands the charge in full on the spearman. Any OTHER charger (ordinary cavalry) that survives does NOT land it — a coin flip between stopping dead (`chargeSpeedCapMult = 0`) or swerving off to the side for a moment (`ChargeImpact.startSwerve`, `Soldier.chargeSwerveTicks/Dir`, read by `MovementSystem`) — so a lone rider still loses a head-on charge into a braced spearman; only a Pierce Spearwall unit or a column riding through the post-counter cooldown window reliably breaks one. The spearman's brace cools down either way (`CombatConfig.brace.counterCooldownTicks`, `Soldier.braceCounterCooldownTicks`), so a column of riders only pays the counter once per spearman. Landing any charge hit also checks the charger's own stride (`ChargeImpact.applyImpactSlow`): speed fraction `(massRatio-1)/(massRatio+1)`, capped via `Soldier.chargeSpeedCapTicks/Mult` read by `MovementSystem` — but for THIS check only, a routing/shattered defender or one not facing the charger (`angleOff >= flank.sideArcDeg`) counts as `defender.effectiveMass / CombatConfig.charge.impactSlowUnpreparedMassDivisor` (5), so plowing through a fleeing or already-flanked target barely slows the charger; knockback/throw/bonus damage still use the real mass ratio. Full writeup: `explanation/combat/charge.txt`.
+- Crew-unit officers have no `crewRole` (never paired, never fire); `CrewFormation` stands them behind the shooters. Who leads the march is `sim/CrewRegroup.js`: toggle off = carriers lead and never wait, straggling shooters head for their carrier, not the destination.
+- Ordered cavalry never goes `'engaged'` on contact, it rides through (`sim/CavalryRideThrough.js`); only a brace stop or bogging down makes it fight in place. Don't apply the impact slow to a braced hit (it undoes the stop).
+- New keyboard shortcuts go through `input/KeyBindings.js` (rebindable in Settings → Controls), never a raw `e.code`.
+- Far LOD mounts must keep the detailed model's silhouette, colours and `riderMountHeight` (a plain box is obvious
+  from afar and moved the rider): horses `mesh/HorseLowModels.js`.
+- A reserve (benched) unit heals `CampaignConfig.reserveRegenRate` (15%) of its max soldiers after every battle it
+  sits out (`CampaignArmy.regenerateReserve`, called from `CampaignFlow.handleBattleEnded`). Benching is always
+  allowed, cap reached or not — `CampaignArmy.setFielded` only blocks moving a unit IN past the cap.
+- `goblinSlave` already has `campaignPlayerAvailable: false` (`UnitTypes.js`) — it's never offered to the player
+  through the normal hire/reward rollers in ANY army, that's pre-existing. The goblin campaign's free slave army
+  (from `CampaignConfig.freeSlaveArmyUnlockBattleIndex` onward, see `CampaignFlow._beginBattle`/`handleBattleEnded`)
+  bypasses this by calling `CampaignRoster.addUnit` directly, tagged `entry.freeSlave = true`, fielded beyond the
+  unit cap and stripped back out of the roster the instant the battle ends either way.
+- Gauntlet (goblin campaign, `CampaignGauntlet.js`): 3 units in, game picks 1 winner by power × last-battle-biome
+  matchup (`config/GauntletConfig.js`, invented categorical table — cavalry/ranged/infantry — not simulated).
+  Fill rate for eligibility is `aliveCount / baseSizeOf(entry)` (the x1 size), must be within 15% across all three.
+- Banners, captain capes, the Warlord cape and lance pennons are shared smooth cloth sheets (`render/mesh/ClothSheet.js`)
+  animated by that module's own rAF loop, not by SoldierView; the `staticCloth` setting (Graphics → Scene) freezes
+  them. Only ~1 lance in 5 has a pennon (`mesh/LancePennon.js`). rAF never fires in a hidden Browser pane: call
+  `stepCloth(t)` and render by hand to check cloth there.
+- On top of the cloth's own flap, banners/capes/pennons get an extra yaw from `SoldierView._applyWindYaw`: swung
+  toward `Wind.js`'s slowly-drifting prevailing direction while standing/marching, snapped to straight-backward
+  while `soldier.gaitRunning` (sprinting/charging overrides the wind). Each cloth sits in its own wrapper group
+  (`officerCapeYaw`, `warlordCapeYaw`, `lancePennonYaw`; the banner's own `bannerRoot` already IS the pivot) found
+  once per model build via `getObjectByName`, not per frame. Gated off whenever `clothIsStatic()`. The swing is
+  clamped to +-`WIND_MAX_SWING_RAD` off the cloth's own fly axis: past that it would sweep across the body and
+  clip through the carrier's own head (seen in-game at ~180 deg off axis) — real cloth pinned that close to the
+  body would snag on it first. Capes turn with `_setWorldYaw`; banners and pennons turn ONLY around their own
+  pole / lance shaft (`_swivelOnShaft`), any other axis lifts the hoist off the pole. Their twist is baked into
+  `rest()` and must be 0 at the hoist.

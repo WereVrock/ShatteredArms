@@ -166,6 +166,11 @@ export function createHobgoblinBody(teamColor, seed, blocky = false) {
   // Body-space skin: lower torso + head + nose + two ears.
   addBodySkin(group, skinMat, look, blocky);
   if (blocky) addBlockyFace(group);
+  group.userData.goreNeck = {
+    y: HOBGOBLIN_TOP_Y, z: HOBGOBLIN_TOP_Z,
+    headY: HOBGOBLIN_HEAD_Y - HOBGOBLIN_HEAD_RADIUS * 0.8, headZ: HOBGOBLIN_HEAD_Z,
+    r: 0.076, tilt: HOBGOBLIN_SLOUCH_RAD
+  };
 
   // Body-space armor: belt + helmet (merged).
   group.add(createHobgoblinBodyArmor(metalMat, {
@@ -197,6 +202,7 @@ export function createHobgoblinBody(teamColor, seed, blocky = false) {
     pauldronX: HOBGOBLIN_PAULDRON_X, pauldronY: HOBGOBLIN_PAULDRON_Y,
     pauldronRadius: HOBGOBLIN_PAULDRON_RADIUS
   });
+  if (crest.onHead) crest.mesh.userData.goreHead = true;
   if (crest.parent === 'body') group.add(crest.mesh);
   addUpperTorsoAndArmor(group, skinMat, metalMat, crest.parent === 'pivot' ? crest.mesh : null);
 
@@ -213,7 +219,8 @@ function addBodySkin(group, mat, look, blocky = false) {
   const earScale = HOBGOBLIN_EARS[look.ear];
   const earLength = HOBGOBLIN_EAR_LENGTH * earScale;
   const key = `hobgoblin.bodySkinGeo.${blocky ? 'blocky.' : ''}${look.nose}.${look.ear}`;
-  const geo = cachedGeometry(key, () => {
+  // Entry 0 is the lower torso; everything after it is the head.
+  const build = () => {
     const entries = [
       {
         geometry: new THREE.LatheGeometry(
@@ -292,10 +299,15 @@ function addBodySkin(group, mat, look, blocky = false) {
       });
     }
 
-    return mergeGeometries(entries);
-  });
+    return entries;
+  };
 
-  group.add(new THREE.Mesh(geo, mat));
+  const mesh = new THREE.Mesh(cachedGeometry(key, () => mergeGeometries(build())), mat);
+  mesh.userData.goreSplit = () => ({
+    stays: cachedGeometry(`${key}.torso`, () => mergeGeometries(build().slice(0, 1))),
+    head: cachedGeometry(`${key}.head`, () => mergeGeometries(build().slice(1)))
+  });
+  group.add(mesh);
 }
 
 // Tier 0 face: eyes under the helmet's brow ridge and two lower tusks. One
@@ -322,6 +334,7 @@ function addBlockyFace(group) {
     new THREE.MeshLambertMaterial({ vertexColors: true }));
   const mesh = new THREE.Mesh(geo, mat);
   mesh.userData.noShadow = true;
+  mesh.userData.goreHead = true;
   group.add(mesh);
 }
 

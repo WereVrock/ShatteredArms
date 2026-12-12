@@ -4,6 +4,7 @@ import { ChargobBeasts } from './ChargobBeasts.js';
 import { ChargobRing } from './ChargobRing.js';
 import { ChargobFear } from './ChargobFear.js';
 import { ChargobStray } from './ChargobStray.js';
+import { FocusPart } from './FocusPart.js';
 import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobTurn } from './ChargobTurn.js';
 import { ChargobFetch } from './ChargobFetch.js';
@@ -37,7 +38,6 @@ import { ChargobFile } from './ChargobFile.js';
 const _beasts = [];
 const _strays = [];
 const _handlers = [];
-const _pushers = [];
 const _enemies = [];
 const _query = [];
 
@@ -127,8 +127,8 @@ function scanEnemies(unit, herd, grid) {
 function readOrder(unit, herd, unitsById) {
   const focusId = unit.focusTargetUnitId || null;
   const focus = focusId && unitsById ? unitsById.get(focusId) : null;
-  if (focus && !focus.isDefeated()) {
-    const c = focus.getCenter();
+  if (focus && !FocusPart.gone(focus, unit.focusPart)) {
+    const c = FocusPart.center(focus, unit.focusPart);
     if (herd.seenFocus !== focusId) {
       herd.seenFocus = focusId;
       herd.phase = 'move';
@@ -314,20 +314,8 @@ export const ChargobHerd = {
     ChargobRing.drive(unit, herd, _beasts, speed.kv, speed.walk, combat);
     if (H.selfSave) ChargobHandlers.markSelfSave(_handlers, _enemies);
 
-    // Catcher hounds (experimental chargob) that are not chasing a stray push
-    // the beasts like handlers do.
-    _pushers.length = 0;
-    for (let i = 0; i < _handlers.length; i++) _pushers.push(_handlers[i]);
-    const catchers = unit.catchers;
-    for (let i = 0; i < catchers.length; i++) {
-      const h = catchers[i];
-      if (!h.isAlive() || h.catchId !== null || h.state === 'knockedDown'
-          || h.state === 'routing' || h.state === 'shattered') continue;
-      // Only from outside the herd: a hound inside would push beasts out of it.
-      const out = Math.hypot(h.pos.x - herd.cx, h.pos.z - herd.cz) / H.metersPerPx;
-      if (out >= herd.meanR) _pushers.push(h);
-    }
-    ChargobBeasts.step(unit, herd, _beasts, _pushers, _enemies, byId, speed.kv, dt);
+    ChargobBeasts.step(unit, herd, _beasts, _handlers, _enemies, byId, speed.kv, dt);
+    ChargobStray.bolt(unit, herd, _beasts, tick);
     ChargobStray.detect(herd, _beasts, dt);
     ChargobStray.step(herd, _strays, speed.kv, dt);
     ChargobFetch.lone(unit, _beasts, grid, tick);

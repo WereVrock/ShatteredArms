@@ -11,9 +11,13 @@ import { LodTier } from './LodConfig.js';
 import { getTeamColor } from './TeamColors.js';
 import { GraphicsMode } from './GraphicsMode.js';
 import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
-import { BloodPoolInstancer } from './BloodEffects.js';
+import { BloodPoolField } from './BloodEffects.js';
+import { GoreCuts } from './gore/GoreCuts.js';
+import { bipedFallYaw } from './CorpseGroundFit.js';
+import { raceOfSoldier } from '../config/RaceConfig.js';
 
 const HORSE_FLEE_CHANCE = 0.15;
+const GREEN_BLOOD_RACE_IDS = new Set(['goblin', 'hobgoblin']);
 
 // Chance per weapon type that it sticks in the ground. Others never do.
 const STICK_CHANCE = { spear: 0.40, shortSpear: 0.40, lance: 0.40, sword: 0.25 };
@@ -196,7 +200,8 @@ export class DeathEffects {
     this.instancer = instancer;
     this.props = new Set();
     this._planted = [];
-    this._bloodPool = new BloodPoolInstancer(scene);
+    this._cuts = new GoreCuts((p) => this._add(p), (p) => this._remove(p));
+    this._bloodPool = new BloodPoolField(scene);
   }
 
   // Call for every soldier view before its sync.
@@ -210,13 +215,19 @@ export class DeathEffects {
     if (view.deathHandled) return;
     view.deathHandled = true;
 
-    // A static decal, not an animation — spawn it even when
-    // disableAnimations is on (that flag is a perf knob for per-frame
-    // motion, not a reason to drop gore the player asked to see).
-    if (GraphicsMode.showGore) {
-      this._bloodPool.spawn(s.pos.x, ActiveTerrain.heightAt(s.pos.x, s.pos.z), s.pos.z);
+    // Blood and cuts are recorded for every death, whatever the gore setting
+    // says; update() decides whether they show.
+    // Bones don't bleed. A man on foot bleeds under where his body lands.
+    if (!this._inWater(s) && s.bodyVariant !== 'skeleton') {
+      const yaw = bipedFallYaw(s);
+      const reach = view.horseBase ? 0 : 0.4;
+      const greenBlood = GREEN_BLOOD_RACE_IDS.has(raceOfSoldier(s).id);
+      this._bloodPool.spawn(s.pos.x + Math.sin(yaw) * reach, s.pos.z + Math.cos(yaw) * reach, greenBlood);
     }
-    if (GraphicsMode.disableAnimations) return;
+    if (GraphicsMode.disableAnimations) {
+      this._cuts.add(view);
+      return;
+    }
 
     const type = s.unitTypeDef;
     const livingHorse = !!view.horseBase
@@ -237,9 +248,14 @@ export class DeathEffects {
       this._planted.push(weapon);
       if (this._planted.length > MAX_PLANTED) this._remove(this._planted.shift());
     }
+
+    // Last: a weapon already planted in the ground can't leave with a hand.
+    this._cuts.add(view);
   }
 
   update(dt, cameraPos) {
+    this._bloodPool.setVisible(GraphicsMode.goreEnabled);
+    this._cuts.update(dt, GraphicsMode.goreIntense);
     for (const prop of this.props) {
       if (!prop.update(dt, cameraPos)) this._remove(prop);
     }
@@ -251,6 +267,7 @@ export class DeathEffects {
   }
 
   _removePropsOf(soldierId) {
+    this._cuts.remove(soldierId);
     for (const prop of this.props) {
       if (prop.soldierId === soldierId) this._remove(prop);
     }

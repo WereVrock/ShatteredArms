@@ -4,7 +4,7 @@ import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobCharge } from './ChargobCharge.js';
 import { ChargobRing } from './ChargobRing.js';
 import { ChargobBody } from './ChargobBody.js';
-import { ChargobCatchers } from './ChargobCatchers.js';
+import { ChargobStray } from './ChargobStray.js';
 import { rand } from './Rng.js';
 
 // Beasts away from the handlers.
@@ -70,6 +70,7 @@ export const ChargobFetch = {
         b.beastStray = false;
         b.strayLed = false;
         b.strayOutTime = 0;
+        b.strayRun = 0;
         strays.splice(i, 1);
         beasts.push(b);
       }
@@ -80,8 +81,6 @@ export const ChargobFetch = {
       strays[i].strayLed = false;
       _byBeast.set(strays[i].id, strays[i]);
     }
-    // Catcher hounds (experimental chargob) take the strays they run down.
-    for (const id of ChargobCatchers.update(unit, herd, strays, handlers)) _byBeast.delete(id);
 
     const busy = unit._busyHandlers;
     const soldiers = unit.soldiers;
@@ -134,7 +133,9 @@ export const ChargobFetch = {
       const tx = b.pos.x + dx / len * stand;
       const tz = b.pos.z + dz / len * stand;
       ChargobHandlers.steer(h.pos.x, h.pos.z, tx, tz, _obst, _wp);
-      if (Math.hypot(h.pos.x - b.pos.x, h.pos.z - b.pos.z) <= H.fetchReach * S) b.strayLed = true;
+      // A bolting stray cannot be caught before it has slowed to a walk.
+      if (ChargobStray.walking(b)
+          && Math.hypot(h.pos.x - b.pos.x, h.pos.z - b.pos.z) <= H.fetchReach * S) b.strayLed = true;
       ChargobHandlers.glide(h,
         (_wp.x - h.pos.x) / S * H.handSteer, (_wp.z - h.pos.z) / S * H.handSteer,
         herd.enemies, kv, dt, walkSpeed);

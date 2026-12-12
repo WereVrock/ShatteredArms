@@ -2,6 +2,8 @@ import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobHerdConfig } from '../config/ChargobHerdConfig.js';
 import { unitHasClass, UnitClass, getRangedRange } from '../config/UnitClasses.js';
 import { rand } from './Rng.js';
+import { CavalryRideThrough } from './CavalryRideThrough.js';
+import { FocusPart } from './FocusPart.js';
 
 // Assigns nearest-enemy targets. Soldiers in their post-order disengage grace
 // period are skipped entirely (can't be re-engaged) so a player order to pull
@@ -97,6 +99,8 @@ export class TargetingSystem {
       const unit = unitsById.get(soldier.unitId);
       const underOrder = !!(unit && unit.hasActiveOrder);
       const isRanged = unitHasClass(soldier.unitTypeDef, UnitClass.RANGED);
+      // Cavalry under an order rides on through contact instead of engaging.
+      const ridingThrough = CavalryRideThrough.update(soldier, unit);
 
       // --- Focus-target branch ---
       // Two sources of "prefer this enemy unit": the player's right-click
@@ -111,12 +115,14 @@ export class TargetingSystem {
         : null;
       if (unit && focusId) {
         const focusUnit = unitsById.get(focusId);
+        const part = unit.focusTargetUnitId === focusId ? unit.focusPart : null;
+        const focusKey = part === null ? focusId : `${focusId}/${part}`;
         let focusDefeated = true;
         if (focusUnit) {
-          focusDefeated = this._focusDefeatedCache.get(focusId);
+          focusDefeated = this._focusDefeatedCache.get(focusKey);
           if (focusDefeated === undefined) {
-            focusDefeated = focusUnit.isDefeated();
-            this._focusDefeatedCache.set(focusId, focusDefeated);
+            focusDefeated = FocusPart.gone(focusUnit, part);
+            this._focusDefeatedCache.set(focusKey, focusDefeated);
           }
         }
         if (focusDefeated) {
@@ -157,10 +163,10 @@ export class TargetingSystem {
           // (e.g. the goblin archer's 12) is respected here the same
           // way it already is in _searchRadiusFor and in
           // RangedCombatSystem's fire check.
-          let focusSoldiers = this._focusAliveCache.get(focusId);
+          let focusSoldiers = this._focusAliveCache.get(focusKey);
           if (focusSoldiers === undefined) {
-            focusSoldiers = focusUnit.getAliveSoldiers();
-            this._focusAliveCache.set(focusId, focusSoldiers);
+            focusSoldiers = FocusPart.members(focusUnit, part);
+            this._focusAliveCache.set(focusKey, focusSoldiers);
           }
           // Player clicked the enemy's hounds: go for them, not the handlers.
           if (unit.focusHoundsOnly && unit.focusTargetUnitId === focusId
@@ -179,7 +185,7 @@ export class TargetingSystem {
           if (nearest) {
             soldier.targetId = nearest.id;
             const dist = Math.sqrt(nearestDistSq);
-            if (dist <= CombatConfig.engagementRange) {
+            if (dist <= CombatConfig.engagementRange && !ridingThrough) {
               soldier.state = 'engaged';
             } else if (isRanged &&
                        dist <= this._reach(soldier) &&
@@ -282,7 +288,7 @@ export class TargetingSystem {
       // stop treating that slot as more important than the fight that just
       // started and become eligible for the rally branch above immediately,
       // instead of only after they personally arrive.
-      if (dist <= CombatConfig.engagementRange) {
+      if (dist <= CombatConfig.engagementRange && !ridingThrough) {
         const contactUnit = unitsById.get(soldier.unitId);
         if (contactUnit) contactUnit.interruptOrderForContact();
       }
@@ -308,7 +314,7 @@ export class TargetingSystem {
         continue;
       }
 
-      if (dist <= CombatConfig.engagementRange) {
+      if (dist <= CombatConfig.engagementRange && !ridingThrough) {
         soldier.state = 'engaged';
         continue;
       }

@@ -9,7 +9,8 @@ import { generateAIRoster, processAISurvivors } from './CampaignBattleBuilder.js
 import { aliveRankAndFile, countAfterOfficerLosses, escapedRankAndFile, officerXpShare } from './OfficerOutcome.js';
 import { CampaignConfig } from './CampaignConfig.js';
 import { UnitTypes } from '../config/UnitTypes.js';
-import { UnitFamilies, armyRaceId } from './UnitFamilies.js';
+import { UnitFamilies, armyRaceId, GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS } from './UnitFamilies.js';
+import { isGauntletEligible, fillRatesClose, fillRateOf, runGauntlet, eliteTypeIdFor } from './CampaignGauntlet.js';
 import { unitIconSvg } from '../ui/UnitIcon.js';
 import { attachRankBadge } from '../ui/UnitRank.js';
 import { CardPickerView } from '../ui/CardPickerView.js';
@@ -753,6 +754,15 @@ _showChampionPicker(state) {
     // No mid-battle state can survive past this point — the battle has
     // ended and the player is in a picker or game-over screen.
     state.battleSnapshot = null;
+
+    // The goblin campaign's free slave army (see _beginBattle) is extra
+    // and temporary: it fights this one battle beyond the normal unit cap
+    // and is dropped from the roster right away regardless of the outcome
+    // — won or lost, destroyed or not, it never persists or costs upkeep.
+    if (state.roster.some(e => e.freeSlave)) {
+      state.roster = state.roster.filter(e => !e.freeSlave);
+    }
+
     const redUnits = simulation.units.filter(u => u.teamId === 'red');
     const playerWon = redUnits.every(u => u.isDefeated());
 
@@ -973,10 +983,32 @@ _showChampionPicker(state) {
         state.gold += merc.goldPerWin;
       }
     }
+
+    // Goblin campaign: unlocks once, at the end of the configured battle
+    // (default Battle 3). From then on _beginBattle adds a free, temporary
+    // slave unit to every battle, and the hire pool below drops slaves and
+    // elites — elites from then on come only from the Gauntlet.
+    if (state.armyRace === 'goblin' && !state.freeSlaveArmyUnlocked
+        && state.battleIndex === CampaignConfig.freeSlaveArmyUnlockBattleIndex) {
+      state.freeSlaveArmyUnlocked = true;
+      window.alert(
+        'Your clan has proven itself. From now on, a free slave army will '
+        + 'join your force at the start of every battle — it fights for free '
+        + 'and melts away again once the battle ends. Slaves and elite '
+        + 'goblins no longer appear for hire; earn an elite from now on by '
+        + 'sending three units through the new "Gauntlet" option here.'
+      );
+    }
+
+    // Units left out of the battle just fought heal back up a little on
+    // their own — see CampaignArmy.regenerateReserve.
+    CampaignArmy.regenerateReserve(state.roster, CampaignConfig.reserveRegenRate);
+
     state.phase = 'pick-reward';
     state.lastBattleOutcome = 'won';
     state.rewardOptions = generateRewards(
-      state.roster, state.champion?.def?.passive || null, state.armyRace
+      state.roster, state.champion?.def?.passive || null, state.armyRace,
+      state.freeSlaveArmyUnlocked ? GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS : null
     );
     state.recoveredThisReward = false;
     state.upgradedThisReward = false;
@@ -1248,6 +1280,21 @@ _showDifficultyPicker(state) {
     // continues.
     cards.push(this._buildArmyCard(state));
 
+    // Goblin campaign Gauntlet: needs at least 3 eligible units on the
+    // roster (fielded or in reserve — benching one to enter it is fine).
+    if (state.armyRace === 'goblin'
+        && state.roster.filter(isGauntletEligible).length >= 3) {
+      cards.push({
+        id: 'gauntlet',
+        name: 'Gauntlet',
+        description: 'Pick three units of similar strength. One becomes an '
+          + 'elite veteran, keeping its own xp plus half of what the other '
+          + 'two had. The other two are lost.',
+        imageHtml: '',
+        disabled: false
+      });
+    }
+
     // Champion sheet. Always shown when a champion exists so the player
     // can inspect the tree even with no unspent points; the description
     // flags whether there is anything to spend.
@@ -1301,6 +1348,12 @@ _showDifficultyPicker(state) {
           this._showUpgradePicker(state);
           return;
         }
+        if (cardDef.id === 'gauntlet') {
+          state.phase = 'pick-gauntlet';
+          CampaignState.save(state);
+          this._showGauntletPicker(state);
+          return;
+        }
         if (cardDef.id === 'army') {
           this.armyManager.open(state, {
             onChange: () => CampaignState.save(state),
@@ -1349,6 +1402,79 @@ _showDifficultyPicker(state) {
       onBack: () => this._promptPickerExit(state),
       backLabel: 'Exit campaign'
     });
+  }
+
+  // --- Gauntlet (goblin campaign only) ----------------------------------
+
+  // Pick exactly three eligible units; the game rolls a power-weighted
+  // random winner nudged by the last battle's biome (see
+  // CampaignGauntlet.runGauntlet) — nobody fights it out on a battlefield.
+  _showGauntletPicker(state) {
+    this._showCamp(state);
+    this._setActivePicker(state, () => this._showGauntletPicker(state));
+    const eligible = state.roster.filter(isGauntletEligible);
+    const cards = eligible.map(entry => this._buildGauntletCard(entry));
+
+    this.picker.show({
+      title: 'Gauntlet',
+      subtitle: 'Choose exactly three units of similar strength (fill rates '
+        + 'within 15% of each other). The game picks one winner — the other '
+        + 'two are lost.',
+      infoElement: this._buildInfoElement(state),
+      cards,
+      mode: 'multi',
+      minSelections: 3,
+      maxSelections: 3,
+      confirmLabel: 'Run the Gauntlet',
+      onCardRightClick: (cardDef, el) => this._openCardInfo(cardDef, el),
+      onConfirm: (ids) => this._resolveGauntlet(state, ids),
+      onBack: () => this._showRewardPicker(state),
+      backLabel: '← Back'
+    });
+  }
+
+  _buildGauntletCard(entry) {
+    const typeDef = UnitTypes[entry.typeId];
+    const eliteDef = UnitTypes[eliteTypeIdFor(entry.typeId)];
+    const rate = Math.round(fillRateOf(entry) * 100);
+    return {
+      id: entry.id,
+      name: typeDef.displayName,
+      description: `${entry.aliveCount} soldiers, ${rate}% strength → `
+        + `winner becomes ${eliteDef ? eliteDef.displayName : 'an elite'}`,
+      imageHtml: unitIconSvg(typeDef, false),
+      ...this._optionalPower(typeDef, false, entry.aliveCount),
+      typeId: entry.typeId,
+      isUndead: false,
+      aliveCount: entry.aliveCount,
+      maxCount: entry.maxCount,
+      teamId: 'blue'
+    };
+  }
+
+  _resolveGauntlet(state, ids) {
+    const entries = ids.map(id => state.roster.find(e => e.id === id)).filter(Boolean);
+    if (entries.length !== 3 || !fillRatesClose(entries)) {
+      window.alert('Those three units’ fill rates are too far apart '
+        + '(must be within 15% of each other). Pick three that are closer '
+        + 'in strength.');
+      this._showGauntletPicker(state);
+      return;
+    }
+
+    const result = runGauntlet(state.roster, ids, state.lastBiomeId);
+    if (!result) {
+      this._showGauntletPicker(state);
+      return;
+    }
+
+    const winnerName = UnitTypes[result.winner.typeId].displayName;
+    const pct = Math.round(result.winnerChance * 100);
+    CampaignState.save(state);
+    window.alert(`${winnerName} survives the Gauntlet (had a ${pct}% chance) `
+      + 'and gains veteran status, having absorbed half the fallen units’ '
+      + 'experience.');
+    this._showRewardPicker(state);
   }
 
   // --- Heal picker ------------------------------------------------------
@@ -1782,6 +1908,18 @@ _buildInfoElement(state) {
     // simulation runs.
     this._setActivePicker(null, null);
     CampaignArmy.normalize(state.roster, CampaignArmy.capFor(state.champion));
+
+    // Goblin campaign: once unlocked (see handleBattleEnded), a free slave
+    // unit joins THIS battle only, fielded beyond the normal cap — added
+    // after normalize() so the cap check above cannot bump it to reserve.
+    // It is stripped back out of the roster at the top of the next
+    // handleBattleEnded regardless of how the battle goes.
+    if (state.armyRace === 'goblin' && state.freeSlaveArmyUnlocked) {
+      const slave = CampaignRoster.addUnit(state.roster, 'goblinSlave', false);
+      slave.freeSlave = true;
+      slave.fielded = true;
+    }
+
     state.battleIndex = battleIndex;
     state.phase = 'battle';
 

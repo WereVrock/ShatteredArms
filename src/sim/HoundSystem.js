@@ -1,5 +1,6 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { HoundPack } from './HoundPack.js';
+import { FocusPart } from './FocusPart.js';
 import { rand } from './Rng.js';
 
 // Per-tick behaviour of goblin hounds (unit.companions, see HoundPack).
@@ -126,10 +127,12 @@ export class HoundSystem {
   // Returns true when the hound is (still) attacking.
   _attack(hound, unitsById, byId, owner) {
     const targetUnit = unitsById.get(hound.houndTargetUnitId);
-    if (!targetUnit || targetUnit.isDefeated()) {
+    const part = hound.houndTargetPart ?? null;
+    if (!targetUnit || FocusPart.gone(targetUnit, part)) {
       this._stopAttack(hound);
       return false;
     }
+    if (part !== null) return this._attackPart(hound, targetUnit, part);
 
     let target = hound.targetId !== null ? byId.get(hound.targetId) : null;
     if (!target || !target.isAlive() || target.unitId !== targetUnit.id) {
@@ -177,9 +180,26 @@ export class HoundSystem {
     return true;
   }
 
+  // Sent at chargob beasts (FocusPart): runs straight at the nearest one.
+  _attackPart(hound, targetUnit, part) {
+    let target = null;
+    let best = Infinity;
+    for (const b of FocusPart.members(targetUnit, part)) {
+      const d = (b.pos.x - hound.pos.x) ** 2 + (b.pos.z - hound.pos.z) ** 2;
+      if (d < best) { best = d; target = b; }
+    }
+    const engage = CombatConfig.engagementRange;
+    hound.targetId = target.id;
+    hound.gaitRunning = true;
+    hound.houndWaypoint = null;
+    hound.state = best <= engage * engage ? 'engaged' : 'impetuous';
+    return true;
+  }
+
   _stopAttack(hound) {
     hound.houndMode = 'leashed';
     hound.houndTargetUnitId = null;
+    hound.houndTargetPart = null;
     hound.targetId = null;
     hound.houndWaypoint = null;
     hound.houndFlankTarget = null;

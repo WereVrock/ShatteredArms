@@ -32,6 +32,7 @@ import * as THREE from 'three';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
 import { createOfficerInsignia, officerDefOf } from './mesh/OfficerInsignia.js';
+import { createBannerKit, POLE_LENGTH, POLE_LEAN, HOIST_DROP } from './mesh/BannerBuilder.js';
 import { ShieldViewFactory } from './ShieldViewFactory.js';
 import { getTeamColor } from './TeamColors.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
@@ -58,6 +59,13 @@ const KNEE_SWING_RAD = 0.80;
 // the two pose arrays based on soldier.gaitRunning.
 const RUN_LEG_SWING_RAD = 0.85;
 const RUN_KNEE_SWING_RAD = 1.10;
+
+// Which shared cloth sheet (banner, cape, pennon phase) this soldier uses:
+// spread by the model seed so neighbours do not flap in lockstep.
+function clothSlot() {
+  const seed = SoldierMeshFactory.getSeed();
+  return Number.isFinite(seed) ? Math.abs(Math.floor(seed)) % 4 : 0;
+}
 
 // Deterministic per-soldier size jitter (+-5%), applied to the outer group so
 // it scales mount and rider together. Local mulberry32 + a distinct salt so
@@ -442,7 +450,7 @@ function attachStaticLegs(body, bodyVariant) {
 }
 
 export class SoldierModelComposer {
-static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = null) {
+static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = null, bannerman = false) {
     // An officer carries a sword and wears insignia (see OfficerInsignia.js).
     if (officerRank) {
       unitTypeDef = officerDefOf(unitTypeDef);
@@ -558,7 +566,9 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     // Crew-served weapon: the SHOOTER carries nothing (the carrier holds
     // the weapon). crewRole is null for every non-crew caller.
     const crewShooter = crewRole === 'shooter';
-    if (!isRiderless && !crewShooter) {
+    // A bannerman carries no weapon mesh — the banner stands in for it
+    // (see Bannerman.js / BannerBuilder.js), whatever the unit's weapon.
+    if (!isRiderless && !crewShooter && !bannerman) {
       const useBeastScythe = unitTypeDef.scytheWeapon === true;
       // A megabowman CARRIER gets the dedicated triple-prod arbalest,
       // not the standard bow. Distinguished by `rangedWeaponType ===
@@ -637,7 +647,34 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     }
 
     if (officerRank && !isRiderless && !isSkeleton && !isGoblinWarlord) {
-      body.add(createOfficerInsignia(officerRank, bodyVariant, unitTypeDef.hasShield));
+      body.add(createOfficerInsignia(
+        officerRank, bodyVariant, unitTypeDef.hasShield, SoldierMeshFactory.getTier(), clothSlot()));
+    }
+
+    // Banner (see BannerBuilder.js): the pole is gripped in the free
+    // (non-weapon) hand, mirroring the sword hand anchor across the body's
+    // centreline, and leaning outward as it rises so it clears the
+    // shoulder. The cloth is sewn to the pole below its tip (HOIST_DROP)
+    // and streams out sideways (local -X, continuing the pole's own
+    // outward lean) as a flat sheet facing front/back, like a real flag's
+    // profile silhouette — not hanging straight down off the top like a
+    // sock on a stick, and not edge-on to the camera. Human-only
+    // (Bannerman.eligible), so bodyVariant here is always 'blob' — no
+    // per-race fitting needed. The cloth flaps by itself (mesh/ClothSheet.js).
+    let banner = null;
+    if (bannerman && !isRiderless && !isSkeleton) {
+      const kit = createBannerKit(color, unitTypeDef.id, clothSlot());
+      const hand = SWORD_ARM_ANCHORS.blob;
+      const bx = -hand.handX;
+      const along = (d) => [bx - d * Math.sin(POLE_LEAN), hand.handY + d * Math.cos(POLE_LEAN), hand.handZ];
+      const [midX, midY, midZ] = along(POLE_LENGTH / 2);
+      kit.pole.position.set(midX, midY, midZ);
+      kit.pole.rotation.z = POLE_LEAN;
+      const [hoistX, hoistY, hoistZ] = along(POLE_LENGTH - HOIST_DROP);
+      kit.bannerRoot.position.set(hoistX, hoistY, hoistZ);
+      body.add(kit.pole);
+      body.add(kit.bannerRoot);
+      banner = { root: kit.bannerRoot };
     }
 
     // +-5% size variation per soldier, mount and rider together, so no two
@@ -653,6 +690,6 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       }
     });
 
-    return { group, rider, body, shield, weapon, weaponArm, horseBase };
+    return { group, rider, body, shield, weapon, weaponArm, horseBase, banner };
   }
 }

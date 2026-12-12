@@ -109,6 +109,18 @@ export const CampaignArmy = {
     return moved;
   },
 
+  // Heals every unit NOT fielded for the battle that just ended by `rate`
+  // of its max soldiers, capped at max. "Sitting out a fight and resting
+  // up" — a benched unit is never worse off for having been left home, so
+  // there is no reason not to rotate units through the reserve.
+  regenerateReserve(roster, rate) {
+    for (const entry of this.reserveEntries(roster)) {
+      if (entry.aliveCount >= entry.maxCount) continue;
+      const healed = Math.round(entry.maxCount * rate);
+      entry.aliveCount = Math.min(entry.maxCount, entry.aliveCount + healed);
+    }
+  },
+
   // Repairs a roster that violates the cap (old saves, cheats): the champion
   // is forced fielded, then the last non-champion fielded entries are moved
   // to reserve until the fielded count fits.

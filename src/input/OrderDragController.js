@@ -6,6 +6,7 @@ import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { setAttackCursor } from '../ui/MedievalTheme.js';
 import { Gait } from '../sim/Gait.js';
 import { CrewPairing } from '../sim/CrewPairing.js';
+import { FocusPart } from '../sim/FocusPart.js';
 
 const LINE_GAP_BETWEEN_UNITS = 1.0;
 
@@ -176,7 +177,8 @@ export class OrderDragController {
         // Unit hit resolution is now screen-space projected, so pass the
         // raw client coordinates of the click. See
         // SelectionController.pickUnitAtScreen for the full rationale.
-        const clickedUnitId = this.selectionController.pickUnitAtScreen(e.clientX, e.clientY);
+        const clickedUnitId = this.selectionController.pickUnitAtScreen(
+          e.clientX, e.clientY, selected[0].teamId);
         if (clickedUnitId) {
           const clickedUnit = this.selectionController.unitsById.get(clickedUnitId);
           if (clickedUnit && !selected.includes(clickedUnit)) {
@@ -189,7 +191,8 @@ export class OrderDragController {
                 this._flashFormationCommit(selected, center.x, center.z, undefined, null);
               }
             } else {
-              this._issueAttackOrder(selected, clickedUnit, this.selectionController.lastPickHound);
+              this._issueAttackOrder(selected, clickedUnit,
+                this.selectionController.lastPickHound, this.selectionController.lastPickPart);
             }
             e.preventDefault();
             return;
@@ -489,7 +492,8 @@ export class OrderDragController {
       return;
     }
 
-    const hoveredId = this.selectionController.pickUnitAtScreen(ev.clientX, ev.clientY);
+    const hoveredId = this.selectionController.pickUnitAtScreen(
+      ev.clientX, ev.clientY, selection.values().next().value.teamId);
     if (hoveredId === null || hoveredId === undefined) {
       this._setAttackCursor(false);
       return;
@@ -941,17 +945,18 @@ _updateGhostPreview(selectedUnits) {
 
   // houndsOnly: the click landed on one of the enemy's hounds, so the
   // attackers go for the hounds, not the handlers.
-  _issueAttackOrder(selectedUnits, enemyUnit, houndsOnly = false) {
+  // part: which part of a chargob unit was clicked (FocusPart).
+  _issueAttackOrder(selectedUnits, enemyUnit, houndsOnly = false, part = null) {
     this._runIfDoubleClick(selectedUnits);
     let issued = false;
     for (const unit of selectedUnits) {
       if (unit.id === enemyUnit.id) continue;
       if (unit.teamId === enemyUnit.teamId) continue;
-      unit.issueAttackOrder(enemyUnit, houndsOnly);
+      unit.issueAttackOrder(enemyUnit, houndsOnly, part);
       issued = true;
     }
     if (issued) {
-      const c = enemyUnit.getCenter();
+      const c = FocusPart.center(enemyUnit, part);
       this.orderPreviewView.flashAttackTarget(c.x, c.z);
     }
   }

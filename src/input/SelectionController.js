@@ -1,4 +1,5 @@
 // ===== SelectionController.js =====
+import { FocusPart } from '../sim/FocusPart.js';
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 
@@ -124,7 +125,9 @@ export class SelectionController {
   // that land well above the segment, so the only effect of a small
   // over-estimate is that a click just past the top of the helmet still
   // counts as a hit — which is what a player expects anyway.
-  pickUnitAtScreen(clientX, clientY) {
+  // attackerTeam: set when picking an attack target, so charging beasts of
+  // the other side (no longer part of their unit's selection) count too.
+  pickUnitAtScreen(clientX, clientY, attackerTeam = null) {
     const canvasRect = this.canvas.getBoundingClientRect();
     const camera = this.sceneSetup.camera;
     const v = this._projVec;
@@ -135,11 +138,15 @@ export class SelectionController {
     let bestDistSq = radiusSq;
     let bestDepth = Infinity;
     let bestHound = false;
+    let bestPart = null;
     // Set for callers: was the nearest hit one of a unit's hounds (not a soldier)?
     this.lastPickHound = false;
+    // Which part of a chargob unit was hit (FocusPart), null for soldiers.
+    this.lastPickPart = null;
 
     for (const unit of this.units) {
-      const alive = unit.getAliveSoldiers().concat(this._beastPickPoints(unit));
+      const alive = unit.getAliveSoldiers().concat(this._beastPickPoints(unit,
+        attackerTeam !== null && unit.teamId !== attackerTeam));
       if (alive.length === 0) continue;
 
       for (const s of alive) {
@@ -203,12 +210,14 @@ export class SelectionController {
             bestDepth = footZ;
             bestUnit = unit;
             bestHound = s.isHoundPick === true;
+            bestPart = s.part ?? null;
           }
         }
       }
     }
 
     this.lastPickHound = bestHound;
+    this.lastPickPart = bestPart;
     return bestUnit ? bestUnit.id : null;
   }
 
@@ -295,7 +304,7 @@ export class SelectionController {
   // Chargob beasts live in unit.companions, not in unit.soldiers. Each beast
   // gives three pick points along its body (rump, centre, head) so a click on
   // any part of the long body selects the whole unit.
-  _beastPickPoints(unit) {
+  _beastPickPoints(unit, withCharging = false) {
     if (unit.companionKind !== 'chargob') {
       // Hounds: a click on a hound picks (or targets) its whole unit.
       const hounds = [];
@@ -306,11 +315,12 @@ export class SelectionController {
     }
     const out = [];
     for (const b of unit.companions) {
-      if (!b.isAlive() || b.beastDetached) continue;
+      if (!b.isAlive() || (b.beastDetached && !withCharging)) continue;
+      const part = FocusPart.ofBeast(b);
       const fx = Math.sin(b.facing);
       const fz = Math.cos(b.facing);
       for (const off of [-0.7, 0, 1.2]) {
-        out.push({ pos: { x: b.pos.x + fx * off, z: b.pos.z + fz * off } });
+        out.push({ pos: { x: b.pos.x + fx * off, z: b.pos.z + fz * off }, part });
       }
     }
     return out;

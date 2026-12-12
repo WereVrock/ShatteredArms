@@ -45,6 +45,7 @@ import { isRanged } from '../config/UnitClasses.js';
 import { SettingsStore } from './settings/SettingsStore.js';
 import { Gait } from '../sim/Gait.js';
 import { CrewPairing } from '../sim/CrewPairing.js';
+import { crewIcon } from './CrewIcon.js';
 
 // Time (ms) the Leave battle button stays armed after its first click.
 const LEAVE_CONFIRM_MS = 2500;
@@ -94,12 +95,10 @@ const WALK_FEET = boot('translate(1.5 5)') + boot('translate(12.5 8)')
   + `<path d="M1 20.5 H23" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`;
 const RUN_FEET = boot('translate(5.5 12.5) rotate(38 4 5)') + boot('translate(13 4) rotate(-28 4 5)')
   + `<path d="M1.5 4 H10 M3.5 8 H9.5 M1 21.5 H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`;
-// Marks the crew run button, which can sit next to the ordinary one.
-const CREW_MARK = `<rect x="18.5" y="0" width="5" height="4.5" fill="currentColor"/>`;
 
-function gaitIcon(running, crew = false) {
+function gaitIcon(running) {
   return `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-  ${running ? RUN_FEET : WALK_FEET}${crew ? CREW_MARK : ''}
+  ${running ? RUN_FEET : WALK_FEET}
 </svg>`;
 }
 
@@ -342,7 +341,7 @@ export class CommandBarView {
 
     // Crew run button. Replaces the Run button for crew-served units; hidden
     // unless a crew unit is selected.
-    this._crewBtn = this._buildButton('Leave carrier', gaitIcon(false, true), () => {
+    this._crewBtn = this._buildButton('Leave carrier', crewIcon(false), () => {
       if (this._crewBtn.disabled) return;
       this._setCrewDontWait(!this._crewToggleActive);
     });
@@ -651,7 +650,7 @@ export class CommandBarView {
     }
     if (toggleActive !== this._lastCrewToggleActive) {
       this._crewBtn.classList.toggle('run-on', toggleActive);
-      this._crewBtn.innerHTML = gaitIcon(toggleActive, true);
+      this._crewBtn.innerHTML = crewIcon(toggleActive);
       this._crewBtn.title = toggleActive
         ? 'Leave carrier: On — the shooters run ahead, the carriers follow on foot'
         : 'Leave carrier: Off — the whole unit moves at the carriers\' pace';

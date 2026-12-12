@@ -119,6 +119,8 @@ export class Unit {
     // Player attack order was clicked on the enemy's hounds: soldiers target
     // them instead of the handlers (see TargetingSystem focus branch).
     this.focusHoundsOnly = false;
+    // Which part of a chargob unit the attack order is aimed at (FocusPart).
+    this.focusPart = null;
 
     // Fire-at-will toggle. When false, this unit's ranged soldiers do not
     // fire at enemies on their own — the player has to select the unit and
@@ -193,6 +195,16 @@ export class Unit {
     // unit's champion still alive?" reads championSoldier.isAlive().
     this.championSoldier = null;
 
+    // Banner state (see Bannerman.js). hasBanner is set once at build time
+    // by Bannerman.attach for units that got the extra banner-carrier seat;
+    // bannerCarrierId tracks which living soldier currently holds it (null
+    // while it's down). Every other field stays at its default for a unit
+    // with no banner.
+    this.hasBanner = false;
+    this.bannerCarrierId = null;
+    this.bannerDown = false;
+    this.bannerDownTicks = 0;
+
     // Lateral formation spread factor. 1.0 = normal spacing; above 1.0 =
     // the formation has widened its ranks to open a corridor for a
     // friendly different-unit soldier passing through. Applied to the
@@ -252,9 +264,6 @@ export class Unit {
     // Companion soldiers (goblin hounds). NOT part of `soldiers`; see
     // HoundPack. BattleSimulation.getAllSoldiers() includes them.
     this.companions = [];
-    // Catcher hounds of an experimental chargob (see ChargobCatchers). Not in
-    // `companions`, which the chargob code treats as beasts only.
-    this.catchers = [];
     // Ticks left in which hounds are not released automatically (set by a
     // recall).
     this.houndAutoSuppress = 0;
@@ -411,6 +420,8 @@ isDefeated() {
   }
 
   setCrewDontWait(on) {
+    // Shooters called back: CrewRegroup runs on the next tick.
+    if (this.crewDontWait && !on) this._crewRegroupPending = true;
     this.crewDontWait = !!on;
   }
 
@@ -437,6 +448,7 @@ isDefeated() {
       if (!h.isAlive() || h.houndMode !== 'leashed') continue;
       h.houndMode = 'attacking';
       h.houndTargetUnitId = targetUnitId;
+      h.houndTargetPart = null;
       h.targetId = null;
       sent++;
     }
@@ -445,12 +457,13 @@ isDefeated() {
 
   // Sends the whole living pack (re-targeting hounds already out). Returns
   // false when the unit has no hounds to send.
-  sendHounds(targetUnitId) {
+  sendHounds(targetUnitId, part = null) {
     if (this.companionKind === 'chargob') return false;
     let any = false;
     for (const h of this.companions) {
       if (!h.isAlive() || h.houndMode === 'rogue') continue;
-      if (h.houndTargetUnitId !== targetUnitId) h.targetId = null;
+      if (h.houndTargetUnitId !== targetUnitId || h.houndTargetPart !== part) h.targetId = null;
+      h.houndTargetPart = part;
       h.houndMode = 'attacking';
       h.houndTargetUnitId = targetUnitId;
       any = true;
@@ -684,6 +697,10 @@ getCenter() {
 
     // Crew-served units: repair shooter/carrier pairs (no-op otherwise).
     CrewPairing.update(this);
+    if (this._crewRegroupPending) {
+      this._crewRegroupPending = false;
+      CrewRegroup.start(this);
+    }
     // A survivor was re-paired: lay the pairs out again so each pair stands
     // together (cells keep their side of the formation).
     if (this._crewRelayout) {
@@ -750,8 +767,8 @@ getCenter() {
     let target = null;
     if (this.focusTargetUnitId && unitsById) {
       const focusUnit = unitsById.get(this.focusTargetUnitId);
-      if (focusUnit && !focusUnit.isDefeated()) {
-        const center = focusUnit.getCenter();
+      if (focusUnit && !FocusPart.gone(focusUnit, this.focusPart)) {
+        const center = FocusPart.center(focusUnit, this.focusPart);
         const standoff = this._focusTargetStandoff(focusUnit);
         if (standoff > 0) {
           // Ranged unit: advance the anchor toward a standoff point in
@@ -813,6 +830,7 @@ getCenter() {
 
     FormationSqueeze.update(this, alive, terrain);
     this._applyFormationAt(this.formationMarchOrigin.x, this.formationMarchOrigin.z, this.formationFacing, terrain, alive, deltaSeconds);
+    CrewRegroup.steer(this, alive);
 
     // Record this tick's follower distance for next tick's gate. Measured
     // after _applyFormationAt so the stored value always corresponds to
@@ -1079,8 +1097,8 @@ _releaseSoldiersInBreakoffRange(aliveSoldiers, target) {
   getOrderDestination(unitsById) {
     if (this.focusTargetUnitId && unitsById) {
       const focusUnit = unitsById.get(this.focusTargetUnitId);
-      if (focusUnit && !focusUnit.isDefeated()) {
-        const c = focusUnit.getCenter();
+      if (focusUnit && !FocusPart.gone(focusUnit, this.focusPart)) {
+        const c = FocusPart.center(focusUnit, this.focusPart);
         return {
           x: c.x,
           z: c.z,
@@ -1582,14 +1600,14 @@ issueMoveOrder(x, z, facing, options = {}) {
   // houndsOnly: the player clicked the enemy's hounds, so TargetingSystem
   // aims at them instead of the handlers (falls back to the handlers once
   // no hound is left alive).
-  issueAttackOrder(enemyUnit, houndsOnly = false) {
+  issueAttackOrder(enemyUnit, houndsOnly = false, part = null) {
     if (this.rootIntent) return;
     this.orderSerial++;
     const newTargetId = enemyUnit ? enemyUnit.id : null;
 
     // An attack order is for the pack: the hounds run, the handlers stay
     // where they are. Only a unit with no hounds left marches on the target.
-    if (enemyUnit && this.sendHounds(enemyUnit.id)) return;
+    if (enemyUnit && this.sendHounds(enemyUnit.id, part)) return;
 
     this.focusHoundsOnly = !!enemyUnit && houndsOnly === true;
 
@@ -1601,9 +1619,10 @@ issueMoveOrder(x, z, facing, options = {}) {
     // the formation while its soldiers are mid-turn. Skip entirely and
     // let the existing focus continue. A null target (clear the order)
     // falls through so the reset still happens.
-    if (this.focusTargetUnitId === newTargetId && newTargetId !== null) {
+    if (this.focusTargetUnitId === newTargetId && this.focusPart === part && newTargetId !== null) {
       return;
     }
+    this.focusPart = part;
 
     this.focusTargetUnitId = newTargetId;
     this.hasActiveOrder = false;
@@ -1621,7 +1640,9 @@ issueMoveOrder(x, z, facing, options = {}) {
     // the enemy from there — instead of inheriting a stale anchor from
     // the previous order and dragging slots across the map away from
     // their soldiers.
-    const center = this.getCenter();
+    // A crew unit anchors on whoever leads it (carriers, or the released
+    // shooters), see CrewRegroup.
+    const center = CrewPairing.isCrewUnit(this) ? this._bestFitAnchor() : this.getCenter();
     this.formationMarchOrigin = { x: center.x, z: center.z };
 
     // formationFacing intentionally untouched — rotation-on-turn disabled.
@@ -1683,7 +1704,7 @@ previewFormationSlots(x, z, facing, widthUnits) {
     if (count === 0) return [];
 
     // A chargob herd is not a grid: the ghost is the herd as it stands (live
-    // beasts, handlers and catcher hounds) moved and turned to the destination.
+    // beasts and handlers) moved and turned to the destination.
     if (this._herd && this.companionKind === 'chargob') {
       return this._previewHerdSlots(x, z, facing);
     }
@@ -1744,9 +1765,6 @@ previewFormationSlots(x, z, facing, widthUnits) {
       if (b.isAlive() && !b.beastDetached && !b.beastStray) add(b);
     }
     for (const h of this.getAliveSoldiers()) add(h);
-    for (const h of this.catchers) {
-      if (h.isAlive()) add(h);
-    }
     return out;
   }
 
@@ -1793,13 +1811,14 @@ previewFormationSlots(x, z, facing, widthUnits) {
   }
 
   // Anchor that makes the recomputed slots land on the soldiers' CURRENT
-  // positions (least-squares over all living soldiers):
+  // positions (least-squares over all living soldiers; a crew unit fits only
+  // its leading role):
   //   slot_i = anchor + rotate(offset_i, facing)
   //   => anchor = pos_i - rotate(offset_i, facing), averaged.
   // Uses the current formationFacing and formationOffset values, so call it
   // after both are final for the order being issued.
   _bestFitAnchor() {
-    const alive = this.getAliveSoldiers();
+    const alive = CrewRegroup.anchorSoldiers(this, this.getAliveSoldiers());
     if (alive.length === 0) {
       return { x: this.formationMarchOrigin.x, z: this.formationMarchOrigin.z };
     }
@@ -1861,24 +1880,8 @@ previewFormationSlots(x, z, facing, widthUnits) {
     //      each soldier's current position; strays walk the short
     //      remainder. "Reform here" means around where the unit
     //      actually is, not around a stale pre-march anchor.
-    const alive = this.getAliveSoldiers();
-    if (alive.length === 0) return;
-
-    const cos = Math.cos(this.formationFacing);
-    const sin = Math.sin(this.formationFacing);
-
-    let sumX = 0;
-    let sumZ = 0;
-    for (const s of alive) {
-      const off = s.formationOffset;
-      // rotate(offset, facing) — same formula as _applyFormationAt.
-      const rotatedX = off.x * cos + off.z * sin;
-      const rotatedZ = -off.x * sin + off.z * cos;
-      sumX += s.pos.x - rotatedX;
-      sumZ += s.pos.z - rotatedZ;
-    }
-    const anchorX = sumX / alive.length;
-    const anchorZ = sumZ / alive.length;
+    if (this.getAliveSoldiers().length === 0) return;
+    const { x: anchorX, z: anchorZ } = this._bestFitAnchor();
 
     this.formationOrigin = { x: anchorX, z: anchorZ };
     this.formationMarchOrigin = { x: anchorX, z: anchorZ };
@@ -1897,8 +1900,13 @@ previewFormationSlots(x, z, facing, widthUnits) {
     const dz = this.orderTarget.z - center.z;
     // The centre alone is not enough: orderTarget is where the ANCHOR ends up,
     // and the centre rests half a formation depth ahead of it.
-    if (Math.sqrt(dx * dx + dz * dz) <= arrivalRadius ||
-        UnitMarch.settledAtDestination(this)) {
+    // A crew unit's centre can sit on the goal while its two halves are still
+    // far apart, so there only the settled block counts, carriers included.
+    const arrived = CrewPairing.isCrewUnit(this)
+      ? UnitMarch.settledAtDestination(this) && !CrewRegroup.carriersWalking(this)
+      : Math.sqrt(dx * dx + dz * dz) <= arrivalRadius ||
+        UnitMarch.settledAtDestination(this);
+    if (arrived) {
       this.hasActiveOrder = false;
       this.orderTarget = null;
       this._marchDestination = null;
@@ -1910,6 +1918,7 @@ previewFormationSlots(x, z, facing, widthUnits) {
 // Imported lazily via module-level constant to avoid a circular import between
 // Unit and CombatConfig at load time (Unit is foundational, config is data-only).
 import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
+import { FocusPart } from './FocusPart.js';
 import { isRanged, getRangedRange, isMounted } from '../config/UnitClasses.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { FormationDisorder } from './FormationDisorder.js';
@@ -1927,6 +1936,7 @@ import { CrewPairing } from './CrewPairing.js';
 import { BattleWithdrawal } from './BattleWithdrawal.js';
 import { HoundPack } from './HoundPack.js';
 import { CrewFormation } from './CrewFormation.js';
+import { CrewRegroup } from './CrewRegroup.js';
 import { ChargobPack } from './ChargobPack.js';
 import { ChargobPoke } from './ChargobPoke.js';
 import { ChargobAbandon } from './ChargobAbandon.js';

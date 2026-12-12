@@ -56,9 +56,9 @@ function rollKit(k) {
 
 function collar(list, k, dye, detail) {
   const base = partMatrix(0, 0.60, 0.62, 0.4, 0, 0);
-  const radial = detail.collar ? 18 : 10;
+  const radial = detail.collar ? 18 : detail.kitCoarse ? 7 : 10;
   const ring = (tube, color, shift) => {
-    const g = new THREE.TorusGeometry(0.255, tube, 6, radial);
+    const g = new THREE.TorusGeometry(0.255, tube, detail.kitCoarse ? 3 : 6, radial);
     g.scale(0.93, 1.02, 1);
     const m = base.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, shift));
     list.push({ geometry: paint(g, color), matrix: m });

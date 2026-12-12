@@ -154,6 +154,9 @@ export const CampaignConfig = {
     // counterparts. See the long note in the previous revision for why
     // the doubled size is declared directly here rather than derived
     // from RaceConfig.goblin.unitSizeMultiplier.
+    // Same size as a goblin swordsman (what it's stripped down from) —
+    // without this entry a bought/recruited goblinSlave had no size at all.
+    goblinSlave: 30,
     goblinSwordsman: 30,
     goblinSwordsmanNoShield: 30,
     goblinSpearman: 30,
@@ -207,5 +210,24 @@ export const CampaignConfig = {
   // Minimum empty space between the side edges of neighbouring units in a
   // rank. Units are spaced by max(unitSpacing, half-widths + this), so wide
   // (large) units are pushed apart instead of overlapping.
-  unitClearance: 1.0
+  unitClearance: 1.0,
+
+  // --- Reserve regeneration ----------------------------------------------
+  // A unit NOT fielded for a battle (it sat in reserve) heals this fraction
+  // of its max soldiers once the battle resolves. See
+  // CampaignArmy.regenerateReserve, called from CampaignFlow.handleBattleEnded.
+  reserveRegenRate: 0.15,
+
+  // --- Goblin campaign: free slave army + Gauntlet -----------------------
+  // 0-based battleIndex of the battle after which the free slave army
+  // unlocks (2 = after Battle 3). See CampaignFlow.handleBattleEnded
+  // (announcement + flag) and _beginBattle (spawns the temporary unit).
+  freeSlaveArmyUnlockBattleIndex: 2,
+  // Gauntlet eligibility: the spread between the highest and lowest of the
+  // three chosen units' fill rates (aliveCount / their x1 version's max
+  // soldiers) must be at most this. See CampaignGauntlet.fillRatesClose.
+  gauntletFillRateTolerance: 0.15,
+  // The gauntlet's winner keeps roughly its own soldier count, jittered by
+  // up to this fraction either way ("they also receive from others").
+  gauntletSoldierJitter: 0.10
 };

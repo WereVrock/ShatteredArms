@@ -121,13 +121,20 @@ export class Soldier {
     this.chargeSpeedCapTicks = 0;
     this.chargeSpeedCapMult = 1;
     // Set by the brace-counter coin flip's "swerve" outcome
-    // (CombatResolutionSystem._startChargeSwerve): while this counts down,
+    // (ChargeImpact.startSwerve): while this counts down,
     // MovementSystem.js steers the soldier along chargeSwerveDir instead of
     // its normal order/target, so it visibly bolts clear of the spearman
     // it failed to break before its own AI resumes. targetId/state are
     // never touched, so control reverts automatically at 0.
     this.chargeSwerveTicks = 0;
     this.chargeSwerveDir = { x: 0, z: 1 };
+    // Cavalry ride-through (sim/CavalryRideThrough.js): straight line held
+    // for rideThroughTicks, plus the bogged-down measurement.
+    this.rideThroughTicks = 0;
+    this.rideThroughHeading = 0;
+    this.rideStuckTicks = 0;
+    this.rideStuckX = 0;
+    this.rideStuckZ = 0;
     // Logical state the soldier held when the current stagger landed.
     // Read by CombatResolutionSystem.update on stagger expiry so an
     // arrow-staggered soldier who was marching when hit returns to
@@ -264,6 +271,10 @@ export class Soldier {
     this.combatMods = null;
     // Officer definition { rank, name } (see Officers), or null.
     this.officer = null;
+    // True for the one soldier of a (Human) unit currently carrying its
+    // banner. Set by Bannerman.attach/update — see Bannerman.js. An extra
+    // seat on top of the unit's requested size, like officers.
+    this.bannerman = false;
     // Raw in-battle XP accumulated for this soldier. Read by the campaign
     // layer at battle end. Reset at battle start by construction.
     this.championXpRaw = 0;

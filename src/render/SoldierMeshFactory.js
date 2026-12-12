@@ -64,6 +64,13 @@ import { createClub, createGiantClub } from './mesh/ClubBuilder.js';
 import { createBattleAxe } from './mesh/BattleAxeBuilder.js';
 import { createHorseBase } from './mesh/HorseBuilder.js';
 import { createSkeletonHorseBase } from './mesh/SkeletonHorseBuilder.js';
+import {
+  createSimpleHorseBase,
+  createUltraSimpleHorseBase,
+  createMediumSkeletonHorseBase,
+  createSimpleSkeletonHorseBase,
+  createUltraSimpleSkeletonHorseBase
+} from './mesh/HorseLowModels.js';
 import { createBeastMount, createCloseupBeastMount } from './mesh/BeastMountBuilder.js';
 import {
   createMediumBeastMount,
@@ -104,8 +111,6 @@ import {
   createSimpleLance,
   createSimpleSword,
   createSimpleCrudeSword,
-  createSimpleHorseBase,
-  createSimpleSkeletonHorseBase,
   createSimpleHorseHead,
   createSimpleSkull,
   createSimpleArrowProjectile,
@@ -125,7 +130,6 @@ import {
   createMediumSword,
   createMediumCrudeSword,
   createMediumHorseBase,
-  createMediumSkeletonHorseBase,
   createMediumHorseHead,
   createMediumSkull,
   createMediumArrowProjectile,
@@ -143,8 +147,6 @@ import {
   createUltraSimpleLance,
   createUltraSimpleSword,
   createUltraSimpleCrudeSword,
-  createUltraSimpleHorseBase,
-  createUltraSimpleSkeletonHorseBase,
   createUltraSimpleHorseHead,
   createUltraSimpleSkull,
   createUltraSimpleQuiver
@@ -275,7 +277,8 @@ export const SoldierMeshFactory = {
       (seed) => createHorseBase(seed, true));
     return () => pickHorse(seedArg());
   })(),
-  // The seed picks bone shade, a missing rib, tail and head pose (tiers 0-1).
+  // The seed picks bone shade (every tier), a missing rib, tail and head pose
+  // (tiers 0-1).
   createSkeletonHorseBase: (() => {
     const pickSkelHorse = pick((seed) => createSkeletonHorseBase(false, seed), createMediumSkeletonHorseBase,
       createSimpleSkeletonHorseBase, createUltraSimpleSkeletonHorseBase, (seed) => createSkeletonHorseBase(true, seed));

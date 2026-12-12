@@ -35,8 +35,21 @@
 //                     that biome on the whole map. Optional so older
 //                     saves continue to work.
 
+import { UnitTypes } from '../config/UnitTypes.js';
+
 const ACTIVE_KEY = 'battle-prototype-active-custom-battle-v1';
 const LAST_SETUP_KEY = 'battle-prototype-last-custom-setup-v1';
+
+// Unit types that were merged into another one; saved rosters may still hold them.
+const RENAMED_TYPE_IDS = { goblinChargobExp: 'goblinChargob' };
+
+// Renames old type ids and drops entries whose type no longer exists
+// (building one crashes the battle on the loading screen).
+function migrateRoster(roster) {
+  return roster
+    .map(e => (e && RENAMED_TYPE_IDS[e.typeId]) ? { ...e, typeId: RENAMED_TYPE_IDS[e.typeId] } : e)
+    .filter(e => e && UnitTypes[e.typeId]);
+}
 
 // Shared load/validate logic. Both slots use the same shape and the same
 // corruption guard: both rosters must be arrays, or the whole payload is
@@ -50,6 +63,8 @@ function parsePayload(raw) {
         || !Array.isArray(parsed.redRoster)) {
       return null;
     }
+    parsed.blueRoster = migrateRoster(parsed.blueRoster);
+    parsed.redRoster = migrateRoster(parsed.redRoster);
     return parsed;
   } catch (e) {
     return null;

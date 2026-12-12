@@ -8,6 +8,7 @@ import { HoundPack } from './HoundPack.js';
 import { CrewFormation } from './CrewFormation.js';
 import { ChargobPack } from './ChargobPack.js';
 import { Officers } from './Officers.js';
+import { Bannerman } from './Bannerman.js';
 
 // Builds a Unit with soldiers arranged in a grid formation. isUndead is set
 // once on the Unit and passed down to every soldier — whole-unit trait, not
@@ -49,7 +50,8 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     const sizeMult = raceOf(unitTypeDef).unitSizeMultiplier;
     const size = Math.max(1, Math.round(rows * cols * sizeMult));
     const officers = Officers.plan(unitTypeDef, size, isUndead);
-    const totalSoldiers = size + officers.length;
+    const hasBanner = Bannerman.eligible(unitTypeDef, isUndead, size);
+    const totalSoldiers = size + officers.length + (hasBanner ? 1 : 0);
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
         id, teamId, unitTypeDef, originX, originZ, facing, count: totalSoldiers, spacing, isUndead, officers
@@ -95,6 +97,7 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     unit.formationOrigin = { x: originX, z: originZ };
     unit.finalizeFormationOffsets(effectiveCols);
     Officers.attach(unit, officers);
+    if (hasBanner) Bannerman.attach(unit);
     ChargobPack.attach(unit);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
@@ -120,7 +123,8 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
       return unit;
     }
     const officers = Officers.plan(unitTypeDef, size, isUndead, officerLevel, officersMissing);
-    const count = size + officers.length;
+    const hasBanner = Bannerman.eligible(unitTypeDef, isUndead, size);
+    const count = size + officers.length + (hasBanner ? 1 : 0);
 
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
@@ -167,6 +171,7 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
     // same code path.
     unit.finalizeFormationOffsets(cols);
     Officers.attach(unit, officers);
+    if (hasBanner) Bannerman.attach(unit);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
     ChargobPack.attach(unit);
@@ -186,9 +191,10 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
       }));
     }
 
-    const cols = FormationFactory.columnsForCount(count, unitTypeDef);
-    unit.finalizeFormationOffsets(cols);
+    // Officers first: the crew layout leaves them out of the pairs.
     Officers.attach(unit, officers);
+    const cols = FormationFactory.columnsForCount(count - (officers?.length ?? 0), unitTypeDef);
+    unit.finalizeFormationOffsets(cols);
     CrewPairing.assignInitialRoles(unit);
 
     const cos = Math.cos(facing);

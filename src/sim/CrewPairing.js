@@ -62,12 +62,19 @@ export const CrewPairing = {
     return !!(lead && lead.unitTypeDef.crew);
   },
 
-  // Pairs soldiers by index: soldiers[2p] is the carrier and soldiers[2p+1]
+  // True when a soldier who should have a role has none. Officers never do:
+  // they are not part of a crew, they follow the shooters (CrewFormation).
+  needsRoles(soldiers) {
+    return soldiers.some(s => !s.officer && !s.crewRole);
+  },
+
+  // Pairs the rank and file by index: crew[2p] is the carrier and crew[2p+1]
   // its shooter. With an odd count the last soldier is a lone shooter. This
   // is the cell order CrewFormation lays out for a fresh unit.
-  assignByIndex(soldiers) {
+  assignByIndex(all) {
+    for (let i = 0; i < all.length; i++) all[i].crewPartnerId = null;
+    const soldiers = all.filter(s => !s.officer);
     const n = soldiers.length;
-    for (let i = 0; i < n; i++) soldiers[i].crewPartnerId = null;
     for (let i = 0; i + 1 < n; i += 2) {
       const carrier = soldiers[i];
       const shooter = soldiers[i + 1];
@@ -83,13 +90,7 @@ export const CrewPairing = {
   // assigns the roles). Only fills in roles that are still missing.
   assignInitialRoles(unit) {
     if (!CrewPairing.isCrewUnit(unit)) return;
-    const soldiers = unit.soldiers;
-    for (let i = 0; i < soldiers.length; i++) {
-      if (soldiers[i].crewRole === null || soldiers[i].crewRole === undefined) {
-        CrewPairing.assignByIndex(soldiers);
-        break;
-      }
-    }
+    if (CrewPairing.needsRoles(unit.soldiers)) CrewPairing.assignByIndex(unit.soldiers);
     CrewPairing.update(unit);
   },
 

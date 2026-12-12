@@ -72,10 +72,7 @@ const GOBLIN_TYPE_IDS = [
   'eliteGoblinArcher',
   'goblinMegabowman',
   'goblinHoundHandler',
-  'goblinChargob',
-  // Experimental chargob (fast beasts + catcher hounds). Inherits the
-  // campaign-unavailable flags from goblinChargob: Custom Battle only.
-  'goblinChargobExp'
+  'goblinChargob'
 ];
 
 // Hobgoblins: part of the pool and of the goblin race selection.
@@ -119,6 +116,24 @@ const ORC_TYPE_IDS = [
   'orcBeastRider'
 ];
 
+// Mercenary army roster, locked to an explicit whitelist rather than a
+// blacklist of other races: a new unit type must be added here by hand to
+// become recruitable as a mercenary. Humans and basic (non-elite) goblins
+// only — no hound handlers, chargobs or megabowmen (too strong/specialist
+// for a hired-sword army), no goblin elites, hobgoblins, or other races.
+const MERCENARY_TYPE_IDS = [
+  'spearman', 'spearmanNoShield',
+  'shortSpearman', 'shortSpearmanNoShield',
+  'swordsman', 'swordsmanNoShield',
+  'archer',
+  'horsemen', 'horsemenNoShield',
+  'goblinSwordsman', 'goblinSwordsmanNoShield',
+  'goblinSlave',
+  'goblinSpearman', 'goblinSpearmanNoShield',
+  'goblinShortSpearman', 'goblinShortSpearmanNoShield',
+  'goblinArcher'
+];
+
 const TROLL_TYPE_IDS = [
   'troll',
   'trollJuvenile',
@@ -146,7 +161,7 @@ export const ARMY_RACES = [
   {
     id: 'mercenaries',
     name: 'Mercenaries',
-    description: 'Humans, goblins and skeletons for hire. No goblin elites or hobgoblins.'
+    description: 'Humans, goblins and skeletons for hire. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
   },
   {
     // Custom Battle only: every unit that can rise undead, as skeletons.
@@ -194,9 +209,20 @@ export function visibleArmyRaces() {
   return ARMY_RACES.filter(r => !EXPERIMENTAL_ARMY_RACE_IDS.has(r.id));
 }
 
-function isEliteGoblin(typeId) {
-  return typeId.startsWith('eliteGoblin');
-}
+// Goblin army hires only (not AI, not other armies, not 'free'): once the
+// campaign's free slave army unlocks (see CampaignFlow.handleBattleEnded),
+// slaves no longer need recruiting and elites are earned only through the
+// Gauntlet (CampaignGauntlet.js) rather than bought outright. The caller
+// passes this in explicitly via `excludeTypeIds` once the flag is set — it
+// is not baked into the pool unconditionally, since it should not apply
+// from the very start of a goblin campaign.
+export const GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS = [
+  'goblinSlave',
+  'eliteGoblinSwordsman', 'eliteGoblinSwordsmanNoShield',
+  'eliteGoblinSpearman', 'eliteGoblinSpearmanNoShield',
+  'eliteGoblinShortSpearman', 'eliteGoblinShortSpearmanNoShield',
+  'eliteGoblinArcher'
+];
 
 function filterForArmy(typeIds, armyRace) {
   if (armyRace === 'goblin') {
@@ -210,10 +236,9 @@ function filterForArmy(typeIds, armyRace) {
     return typeIds.filter(id => UnitTypes[id] && raceSupportsUndead(UnitTypes[id]));
   }
   if (armyRace === 'mercenaries') {
-    // Humans and goblins only (skeletons come from the undead flag on those).
-    return typeIds.filter(id => !isEliteGoblin(id) && !HOBGOBLIN_TYPE_IDS.includes(id)
-      && !ELF_TYPE_IDS.includes(id) && !DWARF_TYPE_IDS.includes(id)
-      && !ORC_TYPE_IDS.includes(id) && !TROLL_TYPE_IDS.includes(id));
+    // Locked whitelist (see MERCENARY_TYPE_IDS) — skeletons still come from
+    // the undead flag on these, but no new unit type enters automatically.
+    return typeIds.filter(id => MERCENARY_TYPE_IDS.includes(id));
   }
   return typeIds;
 }
@@ -280,14 +305,19 @@ export const UnitFamilies = {
   // Flat pool used by the campaign's offer rollers and the AI roster
   // generator: every human family variant plus every goblin variant.
   // Optional `side` filters by campaign availability; with no side the
-  // full pool comes back (Custom Battle relies on this).
-  campaignPoolTypeIds(side = null, armyRace = 'free') {
+  // full pool comes back (Custom Battle relies on this). Optional
+  // `excludeTypeIds` drops specific ids on top (see
+  // GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS) — only the player-facing offer
+  // rollers pass one.
+  campaignPoolTypeIds(side = null, armyRace = 'free', excludeTypeIds = null) {
     // Set: goblinSlave is listed in both the goblin and the troll ids.
-    return filterForArmy(filterForSide(
+    const pool = filterForArmy(filterForSide(
       [...new Set([...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
         ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS])],
       side
     ), armyRace);
+    if (!excludeTypeIds || excludeTypeIds.length === 0) return pool;
+    return pool.filter(id => !excludeTypeIds.includes(id));
   },
 
   // Palette type ids for the Custom Battle setup screen. Always the full,
@@ -316,8 +346,8 @@ export const UnitFamilies = {
   // 'player'). No pairing rules, no family exclusion, duplicates allowed.
   // The isUndead flag is resolved against the type's race (see
   // resolveUndead): a goblin type always comes back living.
-  randomOffer({ skeletonChance = 0, side = 'player', armyRace = 'free' } = {}) {
-    const pool = this.campaignPoolTypeIds(side, armyRace);
+  randomOffer({ skeletonChance = 0, side = 'player', armyRace = 'free', excludeTypeIds = null } = {}) {
+    const pool = this.campaignPoolTypeIds(side, armyRace, excludeTypeIds);
     const typeId = pool[Math.floor(Math.random() * pool.length)];
     return {
       typeId,
@@ -327,8 +357,11 @@ export const UnitFamilies = {
 
   // Random goblin-only offer for `side` (default 'player'). Used by the
   // reward roller's guaranteed-goblin slot.
-  randomGoblinOffer({ skeletonChance = 0, side = 'player', armyRace = 'free' } = {}) {
-    const pool = filterForArmy(this.goblinTypeIds(side), armyRace);
+  randomGoblinOffer({ skeletonChance = 0, side = 'player', armyRace = 'free', excludeTypeIds = null } = {}) {
+    let pool = filterForArmy(this.goblinTypeIds(side), armyRace);
+    if (excludeTypeIds && excludeTypeIds.length > 0) {
+      pool = pool.filter(id => !excludeTypeIds.includes(id));
+    }
     const typeId = pool[Math.floor(Math.random() * pool.length)];
     return {
       typeId,

@@ -83,6 +83,9 @@ import { TerrainHoverTip } from './ui/TerrainHoverTip.js';
 import { LoadingScreen } from './ui/LoadingScreen.js';
 import { MusicManager } from './audio/MusicManager.js';
 import { SfxManager } from './audio/SfxManager.js';
+import { KeyBindings, isTypingTarget } from './input/KeyBindings.js';
+import { GameSpeedControl, GAME_SPEEDS } from './ui/GameSpeedControl.js';
+import { UiSfxManager } from './audio/UiSfxManager.js';
 
 // Boot flow: build the menu stack, then either resume whatever was running
 // before the last reload, or show the top-level menu.
@@ -169,17 +172,24 @@ const commandBarElement = document.getElementById('commandBar');
 
 let isPaused = false;
 
-// Single-player game speed: 1, 2 or 3. Keys 1 / 2 / 3 set it (pressing the
-// active speed again drops back to 1). Ignored in multiplayer and turn-based
-// local play, where the sim must stay in step. Reset by every battle start.
+// Game speed (one of GAME_SPEEDS). Set by the top-bar buttons or the speed
+// keys. Ignored in networked play, where both sims must stay in step. Reset
+// by every battle start.
 let gameSpeed = 1;
-const speedIndicator = document.getElementById('speedIndicator');
+const speedControl = new GameSpeedControl(document.getElementById('topBar'), {
+  onSpeed: (s) => {
+    setGameSpeed(s);
+    if (isPaused) togglePause();
+  },
+  onTogglePause: () => togglePause()
+});
 function setGameSpeed(s) {
   gameSpeed = s;
-  if (speedIndicator) {
-    speedIndicator.textContent = '×' + s;
-    speedIndicator.classList.toggle('hidden', s === 1);
-  }
+}
+const MAX_TICK_MS_PER_FRAME = 50;
+function stepGameSpeed(direction) {
+  const i = GAME_SPEEDS.indexOf(gameSpeed) + direction;
+  if (i >= 0 && i < GAME_SPEEDS.length) setGameSpeed(GAME_SPEEDS[i]);
 }
 
 // True while this module is still evaluating, i.e. while any battle started
@@ -363,6 +373,7 @@ TouchUi.init();
 // policy) — after that, category switches are instant.
 MusicManager.init();
 SfxManager.init();
+UiSfxManager.init();
 
 // Fantasy-themed cursor set + the themed tooltip stylesheet. Cursors
 // apply page-wide, so this must run at boot regardless of whether a
@@ -624,6 +635,9 @@ const mpLobby = new MPLobby({
   onClose: () => {
     isPaused = _pausedBeforePauseMenu;
     pauseIndicator.classList.toggle('hidden', !isPaused);
+    // Redraw the main menu: after a visit to Same Device, #mainMenu still
+    // holds that setup panel underneath the lobby.
+    menu.show();
   },
   onMatchStart: (info) => startMultiplayerBattle(info),
   onSameDevice: () => localMultiplayerSetup.show()
@@ -792,32 +806,35 @@ hudToggle.addEventListener('click', () => {
   hudElement.classList.toggle('hidden');
 });
 
+function togglePause() {
+  // Turn-based local MP owns the pause state via its turn machine; a
+  // manual toggle would fight it and the PAUSED indicator would misreport
+  // why the sim stopped.
+  if (localTurnBasedActive) return;
+  if (currentMPPause) {
+    currentMPPause.requestToggle();
+    // Indicator visibility is reconciled by the render loop each frame
+    // against currentMPPause.isPaused() — no direct toggle here.
+  } else {
+    isPaused = !isPaused;
+    pauseIndicator.classList.toggle('hidden', !isPaused);
+  }
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space') {
+  if (isTypingTarget(e.target)) return;
+  if (KeyBindings.matches(e, 'pause')) {
     e.preventDefault();
-    // Turn-based local MP owns the pause state via its turn machine;
-    // a Space-driven toggle would fight it and the PAUSED indicator
-    // would misreport why the sim stopped. Space is a no-op here.
-    if (localTurnBasedActive) return;
-    if (currentMPPause) {
-      currentMPPause.requestToggle();
-      // Indicator visibility is reconciled by the render loop each frame
-      // against currentMPPause.isPaused() — no direct toggle here.
-    } else {
-      isPaused = !isPaused;
-      pauseIndicator.classList.toggle('hidden', !isPaused);
-    }
+    togglePause();
     return;
   }
 
-  // Game speed: 1 / 2 / 3 (top row or numpad). Single player only.
-  const m = /^(?:Digit|Numpad)([123])$/.exec(e.code);
-  if (m && battleActive && !e.ctrlKey && !e.altKey && !e.metaKey &&
-      !(e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) {
-    if (localTurnBasedActive || currentMPPause) return;
-    const s = Number(m[1]);
-    setGameSpeed(s === gameSpeed ? 1 : s);
-  }
+  // Game speed. Not in networked play.
+  if (!battleActive || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (currentMPPause) return;
+  if (KeyBindings.matches(e, 'speedUp')) stepGameSpeed(1);
+  else if (KeyBindings.matches(e, 'speedDown')) stepGameSpeed(-1);
+  else if (KeyBindings.matches(e, 'speedNormal')) setGameSpeed(1);
 });
 
 // Escape opens the in-game menu; a second Escape closes it. Registered in
@@ -1536,6 +1553,10 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   const terrainBiome = snapshotTerrain
     ? (snapshotTerrain.biome || 'auto')
     : (scenario.terrainBiome || singleBiomeIdFor(terrainSeed));
+  // Campaign only: remember this battle's biome for the goblin Gauntlet
+  // (CampaignGauntlet.js), which reads the LAST battle's biome to nudge
+  // its weighted-random winner roll.
+  if (activeCampaignBattle) activeCampaignBattle.state.lastBiomeId = terrainBiome;
   const battleTerrain = setupBattleTerrain({
     simulation,
     sceneSetup,
@@ -1725,8 +1746,8 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       return true;
     };
 
-    orderDragController._issueAttackOrder = function (unitsArg, target, houndsOnly = false) {
-      mpGuest.sendOrder('attack', unitsArg.map(u => u.id), { targetUnitId: target.id, houndsOnly: !!houndsOnly });
+    orderDragController._issueAttackOrder = function (unitsArg, target, houndsOnly = false, part = null) {
+      mpGuest.sendOrder('attack', unitsArg.map(u => u.id), { targetUnitId: target.id, houndsOnly: !!houndsOnly, part });
       const c = target.getCenter();
       orderPreviewView.flashAttackTarget(c.x, c.z);
     };
@@ -1994,8 +2015,12 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     const frameDelta = (now - lastFrameTime) / 1000;
     lastFrameTime = now;
 
+    // Speed-up never applies to networked sims.
+    const speed = (mpPause || mpHost || mpGuest) ? 1 : gameSpeed;
+
     if (mpPause) mpPause.update(frameDelta);
-    if (localController) localController.update(frameDelta);
+    // Scaled so a turn-based interval always covers the same game time.
+    if (localController) localController.update(frameDelta * speed);
 
     // Effective pause state: MP pause controller OR local turn controller
     // OR the SP Space-bar flag. In MP the controller owns it; in SP the
@@ -2007,9 +2032,12 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     // Nothing can be seen without a GL context. A networked battle goes on.
     if (sceneSetup.contextLost && !mpPause) effectivePaused = true;
 
-    // Speed-up is single player only; networked / turn-based sims stay at 1.
-    const speed = (mpPause || mpHost || mpGuest || localController) ? 1 : gameSpeed;
     const visualDelta = effectivePaused ? 0 : frameDelta * speed;
+    // Turn-based owns the pause state, so only the speed buttons show there.
+    speedControl.sync(
+      battleActive && !mpPause && !mpHost && !mpGuest,
+      gameSpeed, effectivePaused, !localTurnBasedActive,
+      localController ? armyBarRedElement : null);
 
     // SP "PAUSED" indicator is suppressed in turn-based local MP. The sim
     // is legitimately frozen during every coin toss and every player's
@@ -2053,12 +2081,13 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
           turnCoinIndicatorEl.style.display = 'flex';
 
           // Recompute position each visible frame. getBoundingClientRect
-          // on a single small element is cheap, and it keeps the coin
-          // centred under the Restart button even if the top bar
+          // on two small elements is cheap, and it keeps the coin under
+          // the speed buttons, centred on Restart, even if the top bar
           // reflows.
           const r = restartButton.getBoundingClientRect();
+          const below = speedControl.el.getBoundingClientRect().bottom || r.bottom;
           turnCoinIndicatorEl.style.left = (r.left + r.width / 2 - 20) + 'px';
-          turnCoinIndicatorEl.style.top = (r.bottom + 6) + 'px';
+          turnCoinIndicatorEl.style.top = (below + 6) + 'px';
         } else {
           turnCoinIndicatorEl.style.display = 'none';
         }
@@ -2119,9 +2148,9 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
 
     let meleeEvents = [];
     let rangedEvents = [];
-    // Speed 1 keeps the original one-tick-per-interval pacing. At x2 / x3 a
-    // time accumulator runs several ticks per frame (capped so a slow frame
-    // cannot snowball).
+    // Speed 1 keeps the original one-tick-per-interval pacing. At any other
+    // speed a time accumulator runs zero or more ticks per frame (capped so
+    // a slow frame cannot snowball).
     let tickCount = 0;
     if (effectivePaused || speed === 1) {
       speedTickDebt = 0;
@@ -2139,7 +2168,11 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       if (speedTickDebt > tickIntervalMs) speedTickDebt = tickIntervalMs;
     }
     let anyTicked = false;
+    const tickStart = performance.now();
     for (let i = 0; i < tickCount; i++) {
+      // At high speed a big battle cannot always keep up: run fewer ticks
+      // rather than let the frame rate collapse.
+      if (i > 0 && performance.now() - tickStart > MAX_TICK_MS_PER_FRAME) break;
       const ticked = battleFlow.step();
       if (ticked) battleRenderer.noteSimTick();
       if (ticked) {

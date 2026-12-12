@@ -18,6 +18,13 @@ export class GraphicsMode {
     return !GraphicsMode.forceAnimations && !!SettingsStore.get().disableAnimations;
   }
 
+  // Banners, officer capes and lance pennons stop flapping and stay as
+  // static meshes (mesh/ClothSheet.js). The model viewer's forceAnimations
+  // does not override this one, so the static look can be previewed there.
+  static get staticCloth() {
+    return !!SettingsStore.get().staticCloth;
+  }
+
   // Optional detail-distance multiplier from the Graphics page. 1 (the
   // default) is the authored LOD thresholds; smaller values pull every
   // detail zone closer to the camera.
@@ -30,8 +37,17 @@ export class GraphicsMode {
     return !!SettingsStore.get().lodEnabled;
   }
 
-  static get showGore() {
-    return SettingsStore.get().showGore !== false;
+  // 'none' | 'low' | 'normal'.
+  static get goreLevel() {
+    return SettingsStore.get().goreLevel || 'low';
+  }
+
+  static get goreEnabled() {
+    return GraphicsMode.goreLevel !== 'none';
+  }
+
+  static get goreIntense() {
+    return GraphicsMode.goreLevel === 'normal';
   }
 
   // 'full' | 'background' | 'auto' — see SettingsStore's lodWarmup comment.

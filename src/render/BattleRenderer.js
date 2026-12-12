@@ -28,6 +28,9 @@ import { GroundFxView } from './GroundFxView.js';
 import { DeathEffects } from './DeathEffects.js';
 import { BloodSplatterView } from './BloodEffects.js';
 import { GraphicsMode } from './GraphicsMode.js';
+import { raceOfSoldier } from '../config/RaceConfig.js';
+
+const GREEN_BLOOD_RACE_IDS = new Set(['goblin', 'hobgoblin']);
 
 // Owns SoldierViews, active projectiles, short-lived effect views, and
 // per-unit range circles, drives per-frame sync from sim state, and
@@ -545,8 +548,9 @@ setPlayerTeamId(teamId) {
       dirX = Math.sin(angle); dirZ = Math.cos(angle);
     }
 
+    const greenBlood = GREEN_BLOOD_RACE_IDS.has(raceOfSoldier(defenderView.soldier).id);
     this.bloodSplatters.push(
-      new BloodSplatterView(dPos.x, dPos.z, dirX, dirZ, this.sceneSetup.scene, intense)
+      new BloodSplatterView(dPos.x, dPos.z, dirX, dirZ, this.sceneSetup.scene, intense, greenBlood)
     );
   }
 

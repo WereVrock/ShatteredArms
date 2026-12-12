@@ -4,7 +4,8 @@
 //   graphics  — Scene / Quality / Soldiers sections (see _showGraphics)
 //   gameplay  — the double-click direct-march toggle
 //   ui        — HUD visibility toggles (FPS, army bar overlays, banners)
-//   audio     — background-music on/off and volume
+//   audio     — master volume, and on/off + volume for music, battle
+//               sounds and UI sounds
 //
 // Pure DOM overlay — knows only about SettingsStore, not about the game,
 // the renderer, or the scene. One instance per page, opened from both the
@@ -20,6 +21,7 @@
 // accent) so the two panels read as one family.
 import { SettingsStore } from './SettingsStore.js';
 import { UiFontScale } from './UiFontScale.js';
+import { KeyBindingsPage } from './KeyBindingsPage.js';
 
 export class SettingsPanel {
   // onRunGraphicsBenchmark: optional callback for the "Re-run device test"
@@ -58,10 +60,14 @@ export class SettingsPanel {
     this._bannerSizeSelect = null;
     this._legacyBannersToggle = null;
     this._waterEffectsToggle = null;
+    this._staticClothToggle = null;
     this._cullDistantObstaclesToggle = null;
     this._musicEnabledToggle = null;
     this._musicVolumeRow = null;
-    this._goreToggle = null;
+    this._masterVolumeRow = null;
+    this._uiSfxEnabledToggle = null;
+    this._uiSfxVolumeRow = null;
+    this._goreLevelSelect = null;
 
     // Page listeners. Fired with the page name on every page transition:
     //   'root'      — top-level category list
@@ -102,6 +108,7 @@ export class SettingsPanel {
   // for one logical transition.
   close() {
     if (this.el.style.display === 'none') return;
+    if (this._keysPage) this._keysPage.cancel();
     this.el.style.display = 'none';
     this._notifyPage(null);
   }
@@ -206,7 +213,18 @@ export class SettingsPanel {
     this._panel.appendChild(this._buildNavRow('Gameplay', () => this._showGameplay()));
     this._panel.appendChild(this._buildNavRow('UI', () => this._showUI()));
     this._panel.appendChild(this._buildNavRow('Audio', () => this._showAudio()));
+    this._panel.appendChild(this._buildNavRow('Controls', () => this._showControls()));
     this._notifyPage('root');
+  }
+
+  _showControls() {
+    this._clearToggleRefs();
+    this._panel.innerHTML = '';
+    this._panel.appendChild(this._buildTitleRow('Controls'));
+    this._keysPage = new KeyBindingsPage((text) => this._buildSectionHeader(text));
+    this._panel.appendChild(this._keysPage.el);
+    this._panel.appendChild(this._buildBackRow(() => this._showMain()));
+    this._notifyPage('controls');
   }
 
   // The Graphics page is organised into three visual sections — Scene,
@@ -251,6 +269,12 @@ _showGraphics() {
       'Animated ripples, caustics, sun glints and shore foam on lakes. ' +
       'Turn off for a flat static tint on weak hardware — takes effect immediately.';
     this._panel.appendChild(this._waterEffectsToggle);
+
+    this._staticClothToggle = this._buildToggleRow('Static cloth (no flapping)', 'staticCloth');
+    this._staticClothToggle.title =
+      'Banners, officer capes and lance pennons stop waving in the wind and ' +
+      'stay as still meshes. Slightly cheaper — takes effect immediately.';
+    this._panel.appendChild(this._staticClothToggle);
 
     // --- Quality -----------------------------------------------------
     // The big levers — shadow pass, resolution multiplier, anti-aliasing.
@@ -495,10 +519,19 @@ _showGameplay() {
       'or buggy.';
     this._panel.appendChild(this._experimentalToggle);
 
-    this._goreToggle = this._buildToggleRow('Gore and blood', 'showGore');
-    this._goreToggle.title =
-      'Blood splatter on a landed hit and blood pools under the fallen.';
-    this._panel.appendChild(this._goreToggle);
+    this._goreLevelSelect = this._buildSelectRow(
+      'Gore',
+      'goreLevel',
+      [
+        { value: 'none', label: 'None' },
+        { value: 'low', label: 'Low' },
+        { value: 'normal', label: 'Normal' }
+      ]
+    );
+    this._goreLevelSelect.title =
+      'None: no blood. Low: blood splatter and pools. Normal: more splatter, ' +
+      'and some of the dead lose a head, leg or hand. Can be changed at any time.';
+    this._panel.appendChild(this._goreLevelSelect);
 
     // "Formation drag: start from current shape" (the virtual-cursor
     // drag setting) was removed because the feature was buggy in
@@ -651,18 +684,27 @@ _showGameplay() {
     this._notifyPage('ui');
   }
 
-  // Audio page: background-music controls. MusicManager subscribes to
-  // SettingsStore on its own — flipping the Music checkbox writes the
-  // value, MusicManager reacts, and the running track fades out (or a
-  // new one fades in) within ~1 s. The volume slider updates the
-  // currently playing track live; further track changes inherit the new
-  // level. The two controls are deliberately independent of any other
-  // category, so a player tuning battle volume never needs to touch
-  // graphics settings.
+  // Audio page: a master fader plus three independent on/off + volume
+  // pairs (music, battle sounds, UI sounds). MusicManager / SfxManager /
+  // UiSfxManager each subscribe to SettingsStore on their own — flipping a
+  // checkbox or dragging a slider here just writes the value, and the
+  // manager reacts (MusicManager fades the current track over ~1 s). The
+  // controls are deliberately independent of any other settings category,
+  // so a player tuning volume never needs to touch graphics settings.
   _showAudio() {
     this._clearToggleRefs();
     this._panel.innerHTML = '';
     this._panel.appendChild(this._buildTitleRow('Audio'));
+
+    // Master fader: multiplies the three category volumes below. Always
+    // enabled (there's no "master off" toggle — set it to 0 for that).
+    this._masterVolumeRow = this._buildSliderRow(
+      'Master volume', 'masterVolume', { min: 0, max: 1, step: 0.05 }
+    );
+    this._masterVolumeRow.title =
+      'Overall level. Multiplies the Music, Battle sounds and UI sounds ' +
+      'volumes below.';
+    this._panel.appendChild(this._masterVolumeRow);
 
     this._musicEnabledToggle = this._buildToggleRow('Music', 'musicEnabled');
     this._musicEnabledToggle.title =
@@ -681,12 +723,24 @@ _showGameplay() {
     );
     this._panel.appendChild(this._sfxVolumeRow);
 
-    // Re-sync whenever the Music toggle changes so the volume slider
+    this._uiSfxEnabledToggle = this._buildToggleRow('UI sounds', 'uiSfxEnabled');
+    this._uiSfxEnabledToggle.title =
+      'Button clicks and checkbox/select toggles in menus and settings.';
+    this._panel.appendChild(this._uiSfxEnabledToggle);
+    this._uiSfxVolumeRow = this._buildSliderRow(
+      'UI sound volume', 'uiSfxVolume', { min: 0, max: 1, step: 0.05 }
+    );
+    this._panel.appendChild(this._uiSfxVolumeRow);
+
+    // Re-sync whenever an enabled toggle changes so its volume slider
     // disables / re-enables at once. The store subscription would catch
     // this too, but doing it directly keeps the visual state in lockstep
     // with the click — no perceptible lag between unchecking and the
     // slider dimming.
     this._musicEnabledToggle._checkbox.addEventListener('change', () => {
+      this._syncFromStore();
+    });
+    this._uiSfxEnabledToggle._checkbox.addEventListener('change', () => {
       this._syncFromStore();
     });
 
@@ -699,6 +753,8 @@ _showGameplay() {
 
 
   _clearToggleRefs() {
+    if (this._keysPage) this._keysPage.cancel();
+    this._keysPage = null;
     this._shadowRow = null;
     this._renderScaleSelect = null;
     this._groundToggle = null;
@@ -719,8 +775,9 @@ _showGameplay() {
     this._bannerSizeSelect = null;
     this._legacyBannersToggle = null;
     this._waterEffectsToggle = null;
+    this._staticClothToggle = null;
     this._cullDistantObstaclesToggle = null;
-    this._goreToggle = null;
+    this._goreLevelSelect = null;
     this._moraleBarToggle = null;
     this._fatigueBarToggle = null;
     this._unitFlagsToggle = null;
@@ -736,8 +793,11 @@ _showGameplay() {
     this._animRateSelect = null;
     this._musicEnabledToggle = null;
     this._musicVolumeRow = null;
+    this._masterVolumeRow = null;
     this._sfxEnabledToggle = null;
     this._sfxVolumeRow = null;
+    this._uiSfxEnabledToggle = null;
+    this._uiSfxVolumeRow = null;
   }
 
   // --- builders -------------------------------------------------------------
@@ -1387,6 +1447,7 @@ _showGameplay() {
     if (this._fieldEdgeToggle)     this._fieldEdgeToggle._checkbox.checked     = !!s.fieldEdge;
     if (this._fogToggle)           this._fogToggle._checkbox.checked           = !!s.fog;
     if (this._waterEffectsToggle)  this._waterEffectsToggle._checkbox.checked  = s.waterEffects !== false;
+    if (this._staticClothToggle) this._staticClothToggle._checkbox.checked = s.staticCloth === true;
     if (this._cullDistantObstaclesToggle) this._cullDistantObstaclesToggle._checkbox.checked = s.cullDistantObstacles === true;
     if (this._fpsToggle)           this._fpsToggle._checkbox.checked           = !!s.showFps;
     if (this._lodToggle) {
@@ -1418,7 +1479,7 @@ _showGameplay() {
     if (this._disableAnimationsToggle) this._disableAnimationsToggle._checkbox.checked = !!s.disableAnimations;
     if (this._doubleClickToggle)   this._doubleClickToggle._checkbox.checked   = !!s.doubleClickDirectMarch;
     if (this._experimentalToggle)  this._experimentalToggle._checkbox.checked  = !!s.enableTestFeatures;
-    if (this._goreToggle)          this._goreToggle._checkbox.checked          = s.showGore !== false;
+    if (this._goreLevelSelect)     this._goreLevelSelect._select.value         = s.goreLevel || 'low';
     if (this._powerScaleToggle)    this._powerScaleToggle._checkbox.checked    = !!s.showPowerScale;
     if (this._powerSwordsToggle)   this._powerSwordsToggle._checkbox.checked   = !!s.showPowerSwords;
     if (this._bannerSizeSelect)    this._bannerSizeSelect._select.value        = s.bannerSize || 'small';
@@ -1443,6 +1504,20 @@ _showGameplay() {
       const vol = typeof s.sfxVolume === 'number' ? s.sfxVolume : 0.6;
       this._sfxVolumeRow._slider.value = String(vol);
       this._sfxVolumeRow._readout.textContent = Math.round(vol * 100) + '%';
+    }
+    if (this._uiSfxEnabledToggle) this._uiSfxEnabledToggle._checkbox.checked = s.uiSfxEnabled !== false;
+    if (this._uiSfxVolumeRow) {
+      const vol = typeof s.uiSfxVolume === 'number' ? s.uiSfxVolume : 0.6;
+      this._uiSfxVolumeRow._slider.value = String(vol);
+      this._uiSfxVolumeRow._readout.textContent = Math.round(vol * 100) + '%';
+      const enabled = s.uiSfxEnabled !== false;
+      this._uiSfxVolumeRow._slider.disabled = !enabled;
+      this._uiSfxVolumeRow.style.opacity = enabled ? '1' : '0.45';
+    }
+    if (this._masterVolumeRow) {
+      const vol = typeof s.masterVolume === 'number' ? s.masterVolume : 1;
+      this._masterVolumeRow._slider.value = String(vol);
+      this._masterVolumeRow._readout.textContent = Math.round(vol * 100) + '%';
     }
     if (this._musicEnabledToggle) {
       this._musicEnabledToggle._checkbox.checked = s.musicEnabled !== false;

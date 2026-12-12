@@ -58,3 +58,16 @@ death7      pain1                           DeltaCode           freesound.org/pe
 thud1       Body fall                       DylanTheFish        freesound.org/people/DylanTheFish/sounds/417994/
 thud2       BODY FALL - V HVY - DIRT        leonelmail          freesound.org/people/leonelmail/sounds/504626/
 thud3       Body falling on the ground 1    ihitokage           freesound.org/people/ihitokage/sounds/395331/
+
+=== UI sounds (CC0, no credit required) — src/audio/UiSfxCatalog.js ===
+
+uiclick1    SFX UI Button Click            suntemple           freesound.org/people/suntemple/sounds/253168/
+uiclick2    UI Click 1                     CAT-FOX_ALEX        freesound.org/people/CAT-FOX_ALEX/sounds/883620/
+uihover1    UIHover2.wav                   wobesound           freesound.org/people/wobesound/sounds/488382/
+uihover2    UI hover item                  steaq               freesound.org/people/steaq/sounds/757328/
+uiconfirm1  UI_Confirm                     MATUSTRM            freesound.org/people/MATUSTRM/sounds/836200/
+uiconfirm2  UI Notification - Success      lowve               freesound.org/people/lowve/sounds/772277/
+uierror1    ui error1                      Tissman             freesound.org/people/Tissman/sounds/563583/
+uierror2    PC Game UI Error               plasterbrain        freesound.org/people/plasterbrain/sounds/423169/
+uitoggle1   UI Toggle Switch On            Qvantor             freesound.org/people/Qvantor/sounds/878244/
+uitoggle2   Click 01_Minimal UI Sounds     cabled_mess         freesound.org/people/cabled_mess/sounds/370962/

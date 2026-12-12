@@ -124,8 +124,8 @@ function subdivide(pos, n) {
 // Maps a design point (u right, v up, in metres) onto the plate.
 function surfaceMapper(place, ctx) {
   const lift = LIFT;
-  if (place.kind === 'cyl') {
-    const belt = place.parent === 'body';
+  if (place.kind === 'cyl' || place.kind === 'belt') {
+    const belt = place.kind === 'belt';
     return (u, v) => {
       const y = (belt ? ctx.beltY : place.y0) + v;
       const r = (belt ? ctx.beltRadius : radiusAt(ctx.upperProfile, y) + ctx.pad) + lift;
@@ -188,5 +188,6 @@ function crestMaterial() {
 export function createHobgoblinCrest(look, ctx) {
   const mesh = new THREE.Mesh(crestGeometry(look, ctx), crestMaterial());
   mesh.userData.noShadow = true;
-  return { mesh, parent: PLACES[look.crestPlace].parent };
+  const place = PLACES[look.crestPlace];
+  return { mesh, parent: place.parent, onHead: place.kind === 'helm' };
 }

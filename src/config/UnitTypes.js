@@ -45,6 +45,7 @@ import { UnitClass } from './UnitClasses.js';
 import { Property } from './Properties.js';
 import { CombatConfig } from './CombatConfig.js';
 import { RunConfig } from './RunConfig.js';
+import { buildCustomRaceUnitTypes } from './CustomRaceUnitTypes.js';
 
 // breakoffRange: world-units distance from the block's live march target
 // (destination point for a move order, enemy unit center for an attack
@@ -719,7 +720,7 @@ const goblinWarlordRetinue = {
 // combat profile, no blade bonuses). Owns `hounds.perHandler` hounds, which
 // live in unit.companions (see HoundPack). Unlike other goblins it is NOT
 // expendable.
-const goblinHoundHandler = goblinOf(swordsman, 'goblinHoundHandler', 'Slickhound Handler', {
+const goblinHoundHandler = goblinOf(swordsman, 'goblinHoundHandler', 'Hound Masters', {
   discipline: 'low',
   hasShield: false,
   shieldSide: null,
@@ -831,7 +832,7 @@ const goblinChargobBeast = {
 // see ChargobPack) and do not fight while a beast stands in the line.
 // baseUnitSize is the base roster size (handlers), read by RosterScaling.
 // Closed to the campaign until CampaignConfig has a size entry for it.
-const goblinChargob = goblinOf(shortSpearman, 'goblinChargob', 'Chargob', {
+const goblinChargob = goblinOf(shortSpearman, 'goblinChargob', 'Chargob Shepherds', {
   discipline: 'low',
   hasShield: false,
   shieldSide: null,
@@ -844,305 +845,32 @@ const goblinChargob = goblinOf(shortSpearman, 'goblinChargob', 'Chargob', {
   campaignPlayerAvailable: false,
   campaignAiAvailable: false,
   campaignAvailable: false,
-  description: 'Handlers with short spears drive savage chargob beasts, one beast to every three handlers. The beasts fight in the front line while the handlers hold back; once the last beast is gone the handlers fall back. Order the handlers to goad beasts into a charge: three of them must prod a beast from behind for two seconds. A badly mauled beast may also break through on its own, and with too few handlers left the beasts break loose. Beasts are replaced in full after the battle.'
+  description: 'Handlers with short spears drive savage chargob beasts, one beast to every three handlers. The beasts fight in the front line while the handlers hold back; once the last beast is gone the handlers fall back. Stress from dying handlers makes beasts bolt; a stray runs off, slows to a walk and a goblin runs to fetch it. Enemies can attack the herd, the handlers, or any single stray or charging beast. Order the handlers to goad beasts into a charge: three of them must prod a beast from behind for two seconds. A badly mauled beast may also break through on its own, and with too few handlers left the beasts break loose. Beasts are replaced in full after the battle.'
 });
 
-// EXPERIMENTAL chargob (sandbox test): a faster beast and catcher hounds.
-// The beast RUNS (charge, strays) at 1.2x the goblin handlers' run speed; the
-// goblins alone cannot catch such a stray, so the unit also fields one hound
-// per three handlers (rounded up, see ChargobPack.attach) that run it down.
-// Walk speed is the standard beast's, so the herd marches as before.
+// The beast RUNS (charge, bolting strays) at 1.2x the goblins' run, and so do
+// the herding goblins at most (without the cap the herd drives them far
+// faster). The orc rider keeps the plain beast's numbers above.
 const GOBLIN_RUN_SPEED = goblinChargob.baseMoveSpeed * RunConfig.infantryRunMult;
-const EXP_BEAST_RUN_MULT = 1.2;
-const goblinChargobBeastExp = {
+goblinChargob.herdMaxSpeed = GOBLIN_RUN_SPEED * 1.2;
+const shepherdBeast = {
   ...goblinChargobBeast,
-  id: 'goblinChargobBeastExp',
-  displayName: 'Chargob Beast (Exp)',
-  runSpeedMult: GOBLIN_RUN_SPEED * EXP_BEAST_RUN_MULT / goblinChargobBeast.baseMoveSpeed,
-  strayRuns: true,
-  description: goblinChargobBeast.description + ' Experimental: runs 1.2x as fast as a goblin.'
-};
-// Catcher hound: the goblin hound, but fast enough to out-run a stray beast
-// clearly (run 1.9x the goblin's, 1.6x the beast's). The plain hound's run
-// (1.3x the goblin's) only gains 10% on a beast and took ~13 s per stray.
-const goblinCatcherHound = {
-  ...goblinHound,
-  id: 'goblinCatcherHound',
-  displayName: 'Catcher Slickhound',
-  runSpeedMult: 2.2,
-  description: 'A very fast slickhound that runs down strayed chargob beasts.'
-};
-const goblinChargobExp = {
-  ...goblinChargob,
-  id: 'goblinChargobExp',
-  displayName: 'Chargob (Exp)',
-  chargob: { beastTypeId: 'goblinChargobBeastExp', handlersPerBeast: 3, catchers: { typeId: 'goblinCatcherHound', handlersPer: 3 } },
-  description: 'Experimental chargob: the beasts run 1.2x as fast as a goblin, and one slickhound to every three handlers (rounded up) runs down the strays.'
+  runSpeedMult: GOBLIN_RUN_SPEED * 1.2 / goblinChargobBeast.baseMoveSpeed
 };
 
-// ---------------------------------------------------------------------------
-// Elves, dwarves and orcs. Custom Battle / multiplayer only: every type below
-// is closed to the campaign on both sides. The race record (RaceConfig.js)
-// carries the shared numbers; bodyVariant equals the race id and selects the
-// body look (render/mesh/RaceBodies.js). Weapons are the existing weapon
-// types, so every combat table and AI rule applies unchanged.
-// ---------------------------------------------------------------------------
-
-function customRaceOf(base, race, id, displayName, massMult, overrides = {}) {
-  return {
-    ...base,
-    id,
-    displayName,
-    race,
-    bodyVariant: race,
-    mass: (base.mass ?? 1.0) * massMult,
-    spriteColor: RACE_SPRITE_COLOR[race],
-    campaignPlayerAvailable: false,
-    campaignAiAvailable: false,
-    campaignAvailable: false,
-    ...overrides
-  };
-}
-
-const RACE_SPRITE_COLOR = { elf: '#7fbf8a', dwarf: '#b0703a', orc: '#5f7f3a', troll: '#8a9080' };
-
-// --- Elves: light, fast, accurate -------------------------------------------
-const ELF_MASS = 0.9;
-
-const elfSwordsman = customRaceOf(swordsman, 'elf', 'elfSwordsman', 'Blade Dancer', ELF_MASS, {
-  discipline: 'high',
-  attackSpeedMultiplier: 1.35,
-  helmetType: 'crestedHelm',
-  // Leaps into the enemy ranks, over a spear wall (sim/LeapSystem.js).
-  leapAttack: true,
-  description: 'Graceful duellist with very fast attacks. Leaps over a spear wall into the ranks behind it. Steady and quick, but very fragile.'
-});
-const elfSwordsmanNoShield = withoutShield(elfSwordsman, 'elfSwordsmanNoShield', 'Blade Dancer (No Shield)', 'hood');
-
-const elfSpearman = customRaceOf(spearman, 'elf', 'elfSpearman', 'Glade Spearman', ELF_MASS, {
-  discipline: 'high',
-  helmetType: 'conicalHelm',
-  description: 'Disciplined long spearman, quicker than any human. Braces against cavalry; fragile if caught from the side.'
-});
-const elfSpearmanNoShield = withoutShield(elfSpearman, 'elfSpearmanNoShield', 'Glade Spearman (No Shield)', 'hood');
-
-const elfArcher = customRaceOf(archer, 'elf', 'elfArcher', 'Ranger', ELF_MASS, {
-  discipline: 'high',
-  rangedRange: 26.0,
-  // Faster draw than a human archer's default 35 ticks (CombatConfig.
-  // rangedCooldownTicks) — the quickest hands of any archer in the game.
-  rangedCooldownTicks: 26,
-  // Never misses: each arrow follows its man (ProjectileSystem), so the
-  // scatter number is only for show. A quarter of blockable arrows get
-  // through the shield.
-  rangedPerfectAim: true,
-  rangedShieldPierce: 0.25,
-  rangedAccuracy: 0.6,
-  raceModifiers: { damageMult: 1.25 },
-  description: 'Longbow marksman who never misses, and one arrow in four slips past a shield. Longest reach of any archer; helpless in melee.'
-});
-
-const elfHorsemen = customRaceOf(horsemen, 'elf', 'elfHorsemen', 'Silver Rider', ELF_MASS, {
-  baseHp: 46,
-  baseMoveSpeed: 2.9,
-  discipline: 'high',
-  helmetType: 'plumedHelm',
-  description: 'Light cavalry on swift horses. Not as heavy as human horsemen but much faster. Hunts archers and routers; a braced spear wall will still kill him.'
-});
-
-// --- Dwarves: slow, armoured, stubborn --------------------------------------
-const DWARF_MASS = 1.3;
-// Dwarves lumber even more than their walk pace suggests: a weaker running
-// burst than other infantry (walk speed is unaffected — see Gait.js, the
-// walk gait is normalised to a fixed pace regardless of this multiplier).
-const DWARF_RUN_MULT = RunConfig.infantryRunMult * 0.8;
-
-const dwarfWarrior = customRaceOf(swordsman, 'dwarf', 'dwarfWarrior', 'Ironguard', DWARF_MASS, {
-  discipline: 'high',
-  attackSpeedMultiplier: 1.0,
-  baseHp: 46,
-  helmetType: 'nasalHelm',
-  runSpeedMult: DWARF_RUN_MULT,
-  // Shield root (RootSystem.js): the front-rank man can plant his shield
-  // and brace — x3 mass, -30% damage taken, but cannot walk or turn and
-  // swings at half speed. Only while his shield holds.
-  canRoot: true,
-  description: 'Mailed dwarf with sword and shield. Slow, but arrows and blades barely hurt him and he does not break. Fewer soldiers per unit. Can root the front rank in place to brace against a charge.'
-});
-const dwarfWarriorNoShield = withoutShield(dwarfWarrior, 'dwarfWarriorNoShield', 'Ironguard (No Shield)', 'nasalHelm');
-
-const dwarfSpearman = customRaceOf(spearman, 'dwarf', 'dwarfSpearman', 'Stonewall Spearman', DWARF_MASS, {
-  discipline: 'high',
-  helmetType: 'conicalHelm',
-  runSpeedMult: DWARF_RUN_MULT,
-  canRoot: true,
-  description: 'Immovable long spearman. A slow, armoured spear wall that braces against cavalry and shrugs off arrows. Can root the front rank in place to brace against a charge.'
-});
-const dwarfSpearmanNoShield = withoutShield(dwarfSpearman, 'dwarfSpearmanNoShield', 'Stonewall Spearman (No Shield)', 'roundCap');
-
-const dwarfShortSpearman = customRaceOf(shortSpearman, 'dwarf', 'dwarfShortSpearman', 'Delver', DWARF_MASS, {
-  discipline: 'high',
-  helmetType: 'nasalHelm',
-  runSpeedMult: DWARF_RUN_MULT,
-  canRoot: true,
-  description: 'Stocky short spearman. Cannot brace, but is hard to kill and deadly to cavalry. Can root the front rank in place to brace against a charge.'
-});
-const dwarfShortSpearmanNoShield = withoutShield(dwarfShortSpearman, 'dwarfShortSpearmanNoShield', 'Delver (No Shield)', 'roundCap');
-
-const dwarfCrossbowman = customRaceOf(archer, 'dwarf', 'dwarfCrossbowman', 'Thunderer', DWARF_MASS, {
-  discipline: 'high',
-  rangedWeaponType: 'crossbow',
-  rangedRange: 24.0,
-  rangedAccuracy: 1.6,
-  rangedCooldownTicks: 80,
-  baseUnitSize: 10,
-  helmetType: 'conicalHelm',
-  runSpeedMult: DWARF_RUN_MULT,
-  description: 'Heavy crossbow. Slow to reload, but every bolt hits hard and punches through armour. Slow and helpless in melee.'
-});
-
-// --- Orcs: big, brutal, short-tempered --------------------------------------
-const ORC_MASS = 1.5;
-// Orcs lumber: a much weaker running burst than other infantry.
-const ORC_RUN_MULT = RunConfig.infantryRunMult * 0.7;
-
-const orcWarrior = customRaceOf(swordsman, 'orc', 'orcWarrior', 'Orc Warrior', ORC_MASS, {
-  discipline: 'low',
-  runSpeedMult: ORC_RUN_MULT,
-  attackSpeedMultiplier: 1.1,
-  helmetType: 'nasalHelm',
-  description: 'Hulking brawler with a crude blade. Hits much harder and takes more punishment than a human, but tires fast and loses heart sooner.'
-});
-const orcWarriorNoShield = withoutShield(orcWarrior, 'orcWarriorNoShield', 'Orc Warrior (No Shield)', 'bandedHelm');
-
-const orcSpearman = customRaceOf(spearman, 'orc', 'orcSpearman', 'Orc Spearman', ORC_MASS, {
-  discipline: 'low',
-  runSpeedMult: ORC_RUN_MULT,
-  helmetType: 'roundCap',
-  description: 'Big orc with a long spear. Strong, but badly disciplined; his wall breaks easily when pressed.'
-});
-const orcSpearmanNoShield = withoutShield(orcSpearman, 'orcSpearmanNoShield', 'Orc Spearman (No Shield)', 'roundCap');
-
-const orcArcher = customRaceOf(archer, 'orc', 'orcArcher', 'Orc Archer', ORC_MASS, {
-  discipline: 'low',
-  runSpeedMult: ORC_RUN_MULT,
-  rangedRange: 17.0,
-  rangedAccuracy: 2.8,
-  baseUnitSize: 10,
-  helmetType: 'roundCap',
-  description: 'Short bows and poor aim, but the arrows come in thick and hit hard. Needs to close in before shooting.'
-});
-
-const orcBrute = customRaceOf(swordsman, 'orc', 'orcBrute', 'Orc Brute', ORC_MASS * 1.15, {
-  discipline: 'low',
-  runSpeedMult: ORC_RUN_MULT,
-  baseHp: 56,
-  attackSpeedMultiplier: 0.9,
-  hasShield: false,
-  shieldSide: null,
-  helmetType: 'bandedHelm',
-  // Look only: fights and swings as a swordsman.
-  weaponModel: 'battleAxe',
-  raceModifiers: { damageMult: 1.25, maxMoraleAdd: 0.1 },
-  baseUnitSize: 10,
-  description: 'Orc champion of the horde. No shield, a huge double-bladed axe and great strength; the steadiest and most dangerous of the orcs.'
-});
-
-// Orc on a chargob: one soldier is beast and rider together. Mass and HP are
-// the two added up, the beast sets the pace and carries its spear weakness.
-const orcBeastRider = customRaceOf(hobgoblinSwordsman, 'orc', 'orcBeastRider', 'Orc Chargob Rider', 1, {
-  displayName: 'Orc Chargob Rider',
-  discipline: 'low',
-  mountType: 'chargob',
-  mass: goblinChargobBeast.mass + swordsman.mass * ORC_MASS,   // 5.0
-  // x orc hpMultiplier 1.65 = ~470: the beast's 400 plus an orc's 69.
-  baseHp: 284,
-  // x orc moveSpeedMultiplier 0.9 = the beast's walk.
-  baseMoveSpeed: goblinChargobBeast.baseMoveSpeed / 0.9,
-  runSpeedMult: goblinChargobBeast.runSpeedMult,
-  // One blow for blade and tusks: fewer, heavier hits than an orc warrior.
-  attackSpeedMultiplier: 1.0,
-  raceModifiers: { damageMult: 1.7 },
-  // The beast does the legwork.
-  fatigueDrainMultiplier: 0.6,
-  incomingDamageMultipliers: { spear: 1.5, shortSpear: 1.5 },
-  collisionRadius: goblinChargobBeast.collisionRadius,
-  formationSpacing: 1.8,
-  preferredRows: 1,
-  baseUnitSize: 5,
-  helmetType: 'nasalHelm',
-  // Pierce Spearwall — see goblinChargobBeast's comment on the flag.
-  pierceSpearwall: true,
-  // Physical bulk category — see goblinChargobBeast's comment on the flag.
-  isLarge: true,
-  // No officers (none in OfficerConfig): one death must not shatter so few.
-  description: 'Orc astride a chargob. Few, huge and very hard to kill, hitting with blade and tusks at once. Slow, no charging cavalry, and weak to spears.'
-});
-delete orcBeastRider.excludesProperties;
-delete orcBeastRider.championBodyVariant;
-
-// --- Trolls ------------------------------------------------------------------
-// Trolls eat their young and drive them into every hardship: the two young
-// types are WORTHLESS (their rout or death shakes nobody else). All trolls
-// regenerate (race). No troll unit has officers (none in OfficerConfig).
-// bodyVariant differs per age: it picks the height of the model.
-const trollAdult = customRaceOf(swordsman, 'troll', 'troll', 'Troll', 1, {
-  weaponType: 'giantClub',
-  // Giant, not large: a separate, heavier bulk category from the troll
-  // juvenile/chargob/cavalry 'large' tag — see DefenderCategoryDamageModifiers.giant.
-  isGiant: true,
-  // The body weighs twice what the club strikes with.
-  mass: 12,
-  areaStrike: { mass: 6, radius: 1.4 },
-  baseHp: 300,
-  raceModifiers: { maxMoraleAdd: 0.25 },
-  // Measured: the unit of 3 beats one human infantry unit, usually loses to two.
-  powerScale: 2.8,
-  baseMoveSpeed: 1.15,
-  attackSpeedMultiplier: 0.2,
-  runSpeedMult: ORC_RUN_MULT,
-  discipline: 'normal',
-  hasShield: false,
-  shieldSide: null,
-  helmetType: null,
-  collisionRadius: 0.7,
-  formationSpacing: 2.2,
-  preferredRows: 1,
-  baseUnitSize: 3,
-  description: 'Giant twice the height of a man. Each sweep of the giant club strikes everyone around the target and sends them flying. Wounds close by themselves.'
-});
-
-const trollJuvenile = customRaceOf(swordsman, 'troll', 'trollJuvenile', 'Troll Juvenile', 1, {
-  bodyVariant: 'trollJuvenile',
-  isLarge: true,
-  mass: 2.2,
-  clubWeapon: true,
-  noSwordSpecialistBonuses: true,
-  baseHp: 100,
-  discipline: 'low',
-  hasShield: false,
-  shieldSide: null,
-  helmetType: null,
-  collisionRadius: 0.35,
-  formationSpacing: 1.0,
-  baseUnitSize: 6,
-  raceModifiers: { damageMult: 1.4, maxMoraleAdd: -0.2 },
-  extraProperties: [Property.WORTHLESS],
-  description: 'Young troll the size of an orc, swinging a club. Tough and regenerating. The adults do not care what happens to it.'
-});
-
-const trollYoungling = customRaceOf(shortSpearman, 'troll', 'trollYoungling', 'Troll Youngling', 1, {
-  bodyVariant: 'trollYoungling',
-  mass: 1.1,
-  baseHp: 55,
-  discipline: 'low',
-  hasShield: false,
-  shieldSide: null,
-  helmetType: null,
-  baseUnitSize: 12,
-  raceModifiers: { maxMoraleAdd: -0.4 },
-  extraProperties: [Property.WORTHLESS],
-  description: 'Man-sized troll child with a short spear, driven ahead of the grown ones. Regenerates, breaks easily, and nobody mourns it.'
+// Elves, dwarves, orcs and trolls: Custom Battle / multiplayer only, derived
+// from the human/goblin base types above. Built by a factory instead of a
+// plain import from CustomRaceUnitTypes.js — that file importing back from
+// here would be a circular module dependency.
+const {
+  elfSwordsman, elfSwordsmanNoShield, elfSpearman, elfSpearmanNoShield, elfArcher, elfHorsemen,
+  dwarfWarrior, dwarfWarriorNoShield, dwarfSpearman, dwarfSpearmanNoShield,
+  dwarfShortSpearman, dwarfShortSpearmanNoShield, dwarfCrossbowman,
+  orcWarrior, orcWarriorNoShield, orcSpearman, orcSpearmanNoShield, orcArcher, orcBrute, orcBeastRider,
+  trollAdult, trollJuvenile, trollYoungling
+} = buildCustomRaceUnitTypes({
+  swordsman, spearman, archer, horsemen, shortSpearman, hobgoblinSwordsman, goblinChargobBeast,
+  withoutShield
 });
 
 export const UnitTypes = {
@@ -1184,10 +912,7 @@ export const UnitTypes = {
   goblinHoundHandler,
   goblinHound,
   goblinChargob,
-  goblinChargobBeast,
-  goblinChargobExp,
-  goblinChargobBeastExp,
-  goblinCatcherHound,
+  goblinChargobBeast: shepherdBeast,
 
   horsemen,
   horsemenNoShield: withoutShield(horsemen, 'horsemenNoShield', 'Horsemen (No Shield)', 'crestedHelm'),

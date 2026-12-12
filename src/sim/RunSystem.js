@@ -45,9 +45,13 @@ export class RunSystem {
     unit.gaitRunning = unitRuns;
 
     const delay = RunConfig.spearLowerDelayTicks;
+    const ownRun = (s) => (unitRuns && this._soldierRuns(s)) || this._crewCatchUp(s, alive);
+    // A crew unit's officer keeps the shooters' pace: he runs only while one
+    // of them runs, and otherwise walks into his place.
+    const shootersRun = alive.some(s => s.crewRole === 'shooter' && ownRun(s));
     for (let i = 0; i < alive.length; i++) {
       const s = alive[i];
-      const runs = (unitRuns && this._soldierRuns(s)) || this._crewCatchUp(s, alive);
+      const runs = s.officer && s.unitTypeDef.crew ? shootersRun && ownRun(s) : ownRun(s);
       s.gaitRunning = runs;
       if (runs) s.gaitHoldTicks = delay;
       else if (s.gaitHoldTicks > 0) s.gaitHoldTicks--;
@@ -117,9 +121,11 @@ _unitRuns(unit, alive) {
   }
 
   // A crew shooter that has fallen off its slot (its partner moved on, or
-  // it was re-paired) runs back to it, whatever the unit's run setting.
+  // it was re-paired) runs back to it, whatever the unit's run setting. So
+  // does a crew unit's officer, who follows the shooters.
   _crewCatchUp(s, soldiers) {
-    if (s.crewRole !== 'shooter') return false;
+    const officer = !!(s.officer && s.unitTypeDef.crew);
+    if (s.crewRole !== 'shooter' && !officer) return false;
     if (s.state !== 'idle' && s.state !== 'marching' && s.state !== 'ranged') return false;
     if (!Gait.soldierCanRun(s)) return false;
     const d = CombatConfig.crew?.catchUpDistance ?? 1.5;

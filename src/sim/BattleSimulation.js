@@ -9,6 +9,7 @@ import { CombatResolutionSystem } from './CombatResolutionSystem.js';
 import { RangedCombatSystem } from './RangedCombatSystem.js';
 import { ProjectileSystem } from './ProjectileSystem.js';
 import { MoraleSystem } from './MoraleSystem.js';
+import { Bannerman } from './Bannerman.js';
 import { CollisionSystem } from './CollisionSystem.js';
 import { BoundsSystem } from './BoundsSystem.js';
 import { TerrainCollisionSystem } from './TerrainCollisionSystem.js';
@@ -168,7 +169,7 @@ getAllSoldiers() {
     // same references, no behavioural difference. Called once per frame
     // by main.js for the renderer sync, so this is on the render hot path.
     let total = 0;
-    for (const unit of this.units) total += unit.soldiers.length + unit.companions.length + unit.catchers.length;
+    for (const unit of this.units) total += unit.soldiers.length + unit.companions.length;
     const all = new Array(total);
     let idx = 0;
     for (const unit of this.units) {
@@ -179,10 +180,6 @@ getAllSoldiers() {
       const companions = unit.companions;
       for (let i = 0; i < companions.length; i++) {
         all[idx++] = companions[i];
-      }
-      const catchers = unit.catchers;
-      for (let i = 0; i < catchers.length; i++) {
-        all[idx++] = catchers[i];
       }
     }
     return all;
@@ -294,6 +291,10 @@ getAllSoldiers() {
     // Positions and routing flags have changed since the grid rebuild; the
     // morale neighbour gate needs the current ones.
     this.proximityMap.rebuild(allSoldiers);
+    // Banner carrier falling/reassignment and its morale malus, read by
+    // moraleSystem's regen/delta pass right below as part of this tick's
+    // starting morale.
+    Bannerman.update(this.units, this._soldiersById);
     this.moraleSystem.update(allSoldiers, this.unitsById, this.debugHistoryEnabled);
     if (prof) prof.mark('morale');
     // Late pass: melee shoves and knockback may have moved soldiers into terrain.

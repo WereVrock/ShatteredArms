@@ -7,6 +7,7 @@
 // up / pressing W moves the view forward into the screen (feels like pulling
 // the world toward you), matching the requested reversed convention.
 import { panScale } from '../render/ViewRange.js';
+import { KeyBindings } from './KeyBindings.js';
 
 // Shift + WASD / arrows.
 const FAST_PAN_MULT = 3.5;
@@ -92,11 +93,11 @@ export class CameraController {
 
     window.addEventListener('keydown', (e) => {
       this.shiftDown = e.shiftKey;
-      this.keysDown.add(e.key.toLowerCase());
+      this.keysDown.add(e.code);
     });
     window.addEventListener('keyup', (e) => {
       this.shiftDown = e.shiftKey;
-      this.keysDown.delete(e.key.toLowerCase());
+      this.keysDown.delete(e.code);
     });
     // A keyup lost to an alt-tab would otherwise leave the camera sliding.
     window.addEventListener('blur', () => { this.keysDown.clear(); this.shiftDown = false; });
@@ -124,10 +125,12 @@ _panRelativeToCamera(rightAmount, forwardAmount) {
     let right = 0, forward = 0;
 
     // W/S inverted per request: was forward += / -=, now swapped.
-    if (this.keysDown.has('w') || this.keysDown.has('arrowup')) forward -= panSpeed;
-    if (this.keysDown.has('s') || this.keysDown.has('arrowdown')) forward += panSpeed;
-    if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) right -= panSpeed;
-    if (this.keysDown.has('d') || this.keysDown.has('arrowright')) right += panSpeed;
+    const held = (id, arrow) =>
+      this.keysDown.has(KeyBindings.code(id)) || this.keysDown.has(arrow);
+    if (held('camForward', 'ArrowUp')) forward -= panSpeed;
+    if (held('camBack', 'ArrowDown')) forward += panSpeed;
+    if (held('camLeft', 'ArrowLeft')) right -= panSpeed;
+    if (held('camRight', 'ArrowRight')) right += panSpeed;
 
     if (right !== 0 || forward !== 0) {
       this._panRelativeToCamera(right, forward);

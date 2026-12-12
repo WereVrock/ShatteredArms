@@ -57,6 +57,7 @@
 // Geometries and materials are cached (see MeshCache.js). Textures are
 // baked once per team and cached inside the material factory.
 import * as THREE from 'three';
+import { clothGeometry, steps } from './ClothSheet.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import {
@@ -481,16 +482,42 @@ export function createWarlordTabard(clothMat, {
 export function createWarlordCape(clothMat, {
   topY, bottomY, topRadius, bottomRadius, cachePrefix
 }) {
+  // The same open tapered shell, as a smooth waving cloth (ClothSheet.js):
+  // pinned at the top, billowing out behind toward the hem. u runs across
+  // the arc exactly like CylinderGeometry's own UVs, so the baked heraldry
+  // texture still lands where it did.
   const height = topY - bottomY;
-  const geo = cachedGeometry(`${cachePrefix}.capeGeo`, () =>
-    new THREE.CylinderGeometry(
-      topRadius, bottomRadius,
-      height, 12, 1, true,
-      Math.PI * 0.40, Math.PI * 1.20
-    ));
+  // Positions are relative to a pivot at topY (where the cape is pinned):
+  // see the wrapper group below, which SoldierView yaws toward the downwind
+  // direction (standing) or straight backward (running).
+  const geo = clothGeometry(`${cachePrefix}.capeCloth`, () => ({
+    us: steps(0, 1, 18),
+    vs: steps(0, 1, 8),
+    phase: 0.7,
+    rest(u, v) {
+      const th = Math.PI * 0.40 + u * Math.PI * 1.20;
+      const r = topRadius + (bottomRadius - topRadius) * v;
+      return [r * Math.sin(th), -v * height, r * Math.cos(th)];
+    },
+    flapDir(u) {
+      const th = Math.PI * 0.40 + u * Math.PI * 1.20;
+      return [Math.sin(th), 0.25, Math.cos(th)];
+    },
+    wave(u, v, t) {
+      const a = 0.045 * Math.pow(v, 1.4);
+      return a * (0.55 + 0.45 * Math.sin(v * 5 - t * 3.6 + u * 5)
+        + 0.25 * Math.sin(u * 11 + v * 3 - t * 5.7));
+    },
+    color: () => 0xffffff,
+    uv: (u, v) => [u, 1 - v]
+  }));
   const mesh = new THREE.Mesh(geo, clothMat);
-  mesh.position.set(0, (topY + bottomY) / 2, 0);
-  return mesh;
+  mesh.name = 'warlordCape';
+  const wrap = new THREE.Group();
+  wrap.name = 'warlordCapeYaw';
+  wrap.position.y = topY;
+  wrap.add(mesh);
+  return wrap;
 }
 
 // --- cape heraldry texture -------------------------------------------------

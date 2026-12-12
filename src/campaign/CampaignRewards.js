@@ -17,7 +17,11 @@ import { CampaignConfig } from './CampaignConfig.js';
 
 // Returns [{ typeId, isUndead }, ...]. `roster` is accepted for API
 // compatibility with the previous signature and is currently unused.
-export function generateRewards(roster, modifiers = null, armyRace = 'free') {
+// `excludeTypeIds` drops specific type ids from every roll — used once the
+// goblin campaign's free slave army unlocks (see
+// UnitFamilies.GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS and
+// CampaignFlow.handleBattleEnded).
+export function generateRewards(roster, modifiers = null, armyRace = 'free', excludeTypeIds = null) {
   const offers = [];
 
   // Champion passives can shift the base skeleton chance for this reward
@@ -27,7 +31,7 @@ export function generateRewards(roster, modifiers = null, armyRace = 'free') {
   const skeletonChance = CampaignConfig.skeletonOfferChance * skeletonMult;
 
   for (let i = 0; i < CampaignConfig.rewardBaseOffers; i++) {
-    offers.push(UnitFamilies.randomOffer({ skeletonChance, armyRace }));
+    offers.push(UnitFamilies.randomOffer({ skeletonChance, armyRace, excludeTypeIds }));
   }
 
   // Champion passive: guaranteed goblin offer. If the base roll produced
@@ -35,14 +39,14 @@ export function generateRewards(roster, modifiers = null, armyRace = 'free') {
   // than appending keeps the offer count stable across champions.
   if (modifiers?.guaranteedGoblinOffer
       && !offers.some(o => UnitFamilies.isGoblinTypeId(o.typeId))) {
-    offers[offers.length - 1] = UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace });
+    offers[offers.length - 1] = UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace, excludeTypeIds });
   }
 
   const hasGoblin = offers.some(o => UnitFamilies.isGoblinTypeId(o.typeId));
   if (!hasGoblin) return offers;
 
   // Guaranteed goblin slot.
-  offers.push(UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace }));
+  offers.push(UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace, excludeTypeIds }));
 
   // Optional duplicate-goblin slot.
   if (Math.random() < CampaignConfig.rewardDuplicateGoblinChance) {

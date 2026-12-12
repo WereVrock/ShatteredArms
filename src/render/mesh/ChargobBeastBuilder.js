@@ -174,6 +174,11 @@ const LEG_BASE = [
   [0.095, 0.31], [0.000, 0.335]
 ];
 
+// Same leg outline (hoof, ankle, thigh) in four spans, for the far tiers.
+const LEG_LOW = [
+  [0.000, -0.18], [0.095, -0.16], [0.072, -0.09], [0.115, 0.20], [0.000, 0.335]
+];
+
 // --- detail profiles ---------------------------------------------------
 const DETAIL = {
   detailed: {
@@ -189,16 +194,16 @@ const DETAIL = {
     tailMode: 'one', staticLegs: false
   },
   simple: {
-    key: 's', sub: 1, step: 2, radial: 7, sw: 5, sh: 4, tubeSteps: 3, tubeRadial: 4,
-    coneSeg: 4, ico: 0, legSeg: 5, spikes: 0, face: false, collar: false, noseRing: false,
+    key: 's', sub: 1, step: 2, radial: 7, sw: 4, sh: 3, tubeSteps: 3, tubeRadial: 3,
+    coneSeg: 4, ico: 0, legSeg: 4, lowLeg: true, kitCoarse: 0.5, spikes: 0, face: false, collar: false, noseRing: false,
     tusks: true, ears: false, eyes: false, pupils: false,
     tailMode: 'baked', staticLegs: false
   },
   ultra: {
-    key: 'u', sub: 1, step: 3, radial: 5, sw: 4, sh: 3, tubeSteps: 2, tubeRadial: 3,
-    coneSeg: 3, ico: 0, legSeg: 4, spikes: 0, face: false, collar: false, noseRing: false,
+    key: 'u', sub: 1, step: 3, radial: 5, sw: 4, sh: 2, tubeSteps: 2, tubeRadial: 3,
+    coneSeg: 3, ico: 0, legSeg: 4, lowLeg: true, spikes: 0, face: false, collar: false, noseRing: false,
     tusks: false, ears: false, eyes: false, pupils: false,
-    tailMode: 'none', staticLegs: true
+    tailMode: 'baked', staticLegs: true
   }
 };
 
@@ -845,7 +850,7 @@ function tailBeforeRender() {
 // =========================================================================
 
 function buildLegGeometry(d, v) {
-  const profile = LEG_BASE.map(([r, y]) => new THREE.Vector2(r * v.legK, y));
+  const profile = (d.lowLeg ? LEG_LOW : LEG_BASE).map(([r, y]) => new THREE.Vector2(r * v.legK, y));
   const g = new THREE.LatheGeometry(profile, d.legSeg);
   const pos = g.attributes.position;
   const col = new Float32Array(pos.count * 3);
@@ -1153,7 +1158,10 @@ function kitSurface(v) {
 function addTeamKit(group, d, v, variant, teamColor, seed, bodyMat) {
   const kit = chargobKitIndex(seed);
   const geo = cachedGeometry(`chargob.kit.${d.key}.${variant}.${kit}.${teamColor}`,
-    () => buildChargobKitGeometry(d, kitSurface(v), kit, teamColor));
+    () => {
+      const surf = d.kitCoarse ? { ...kitSurface(v), coarse: d.kitCoarse } : kitSurface(v);
+      return buildChargobKitGeometry(d, surf, kit, teamColor);
+    });
   const mesh = new THREE.Mesh(geo, bodyMat);
   mesh.userData.noShadow = true;
   group.add(mesh);

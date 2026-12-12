@@ -142,7 +142,7 @@ export class ArmyManagerView {
   _buildReservePane(model) {
     const { pane, grid } = this._createPane(
       'reserve', 'Reserve', String(model.reserve.length),
-      'Stays home. Will not join the next battle'
+      'Stays home, heals 15% of its soldiers back after the battle'
     );
     for (const card of model.reserve) {
       grid.appendChild(this._buildCard(card, 'reserve', true));
@@ -154,7 +154,10 @@ export class ArmyManagerView {
     const footer = el('div', 'amv-footer');
     footer.appendChild(el('div', 'amv-hint',
       'Drag between areas to change who fights, drop one unit on another to '
-      + 'swap them, or double-click a unit to send it to the other area.'));
+      + 'swap them, or double-click a unit to send it to the other area. '
+      + 'You can bench any unit any time, even with open slots left — a '
+      + 'rested unit heals 15% of its soldiers back after each battle it '
+      + 'sits out.'));
     const done = el('button', 'amv-btn amv-primary', 'Done');
     done.type = 'button';
     done.addEventListener('click', () => this.close());

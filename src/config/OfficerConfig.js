@@ -69,7 +69,6 @@ const NAMES = {
   orcArcher: ['Skrit', 'Narza', 'Burz'],
   orcBrute: ['Gorbash', 'Ogra', 'Thrak'],
   goblinChargob: ['Goad', 'Hobb', 'Prod'],
-  goblinChargobExp: ['Goad', 'Hobb', 'Prod'],
 };
 
 // Officer definitions { rank, name } of a unit type at an upgrade level, or

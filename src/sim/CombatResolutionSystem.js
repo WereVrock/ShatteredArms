@@ -1,4 +1,5 @@
 import { CombatConfig, WeaponMatchup, SkeletonDamageModifiers, DefenderCategoryDamageModifiers } from '../config/CombatConfig.js';
+import { cutWeaponOf } from '../config/GoreConfig.js';
 import { OfficerStats } from '../config/OfficerConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
 import { isCavalry, isLarge, isGiant } from '../config/UnitClasses.js';
@@ -14,8 +15,10 @@ import { SpearWallConfig } from '../config/SpearWallConfig.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { ChargobCharge } from './ChargobCharge.js';
 import { BloodFury } from './BloodFury.js';
+import { ChargeImpact } from './ChargeImpact.js';
 import { TerrainConfig } from '../config/TerrainConfig.js';
 import { rand } from './Rng.js';
+import { BannerConfig } from '../config/BannerConfig.js';
 
 // Fraction of a blood guard's combat XP that is additionally credited to
 // the champion they guard. See CombatResolutionSystem._accrueChampionXp.
@@ -262,7 +265,14 @@ _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
     // staggerThreshold) live in CombatConfig.WeaponMatchup — that file
     // carries its own TOOLTIP MIRROR note.
     // -------------------------------------------------------------------
-    const matchup = WeaponMatchup[attacker.unitTypeDef.weaponMatchupKey ?? attacker.unitTypeDef.weaponType];
+    // Bannerman (see Bannerman.js): a shielded one only blocks, never
+    // swings — the banner stays in both hands as cover. An unshielded one
+    // jabs with the banner pole instead of the unit's real weapon,
+    // regardless of what that weapon is.
+    if (attacker.bannerman && attacker.hasShield) return;
+    const matchup = attacker.bannerman
+      ? BannerConfig.jab
+      : WeaponMatchup[attacker.unitTypeDef.weaponMatchupKey ?? attacker.unitTypeDef.weaponType];
     if (!matchup) return;
 
     // --- Champion XP accrual ---------------------------------------------
@@ -323,7 +333,7 @@ _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
     let angleForFlank = angleOff;
     let sideThresholdDeg = CombatConfig.flank.sideArcDeg;
     if (defenderIsSpearman) {
-      angleForFlank = this._computeAngleOffUnitFacing(defender, attacker.pos, unitsById);
+      angleForFlank = ChargeImpact.computeAngleOffUnitFacing(defender, attacker.pos, unitsById);
       sideThresholdDeg = CombatConfig.spearHandling.wallBrokenArcDeg;
     }
 
@@ -426,6 +436,21 @@ const baseSpeedMult = frontalVsSpearman
       && attacker.unitTypeDef.noChargeImpact !== true
       && (!isPassingAttack || !attacker.contactChargeBonusSpent);
     const massRatio = attacker.effectiveMass / defender.effectiveMass;
+    // A routing/shattered defender, or one whose own front isn't facing the
+    // charger (flank.sideArcDeg or wider off angleOff), isn't bracing
+    // against the hit — he's fleeing or already turned away. The charger's
+    // OWN momentum check (impactSlowMassRatio, below) treats such a
+    // defender's mass as divided by impactSlowUnpreparedMassDivisor, so
+    // riding through a broken or flanked target barely checks the
+    // charger's stride. This affects ONLY the impact-slow speed cap —
+    // knockback, throw and bonus damage all keep using the real massRatio
+    // above. See explanation/combat/charge.txt IMPACT_SLOW_UNPREPARED.
+    const defenderUnprepared =
+      defender.state === 'routing' || defender.state === 'shattered' ||
+      angleOff >= CombatConfig.flank.sideArcDeg;
+    const impactSlowMassRatio = defenderUnprepared
+      ? attacker.effectiveMass / (defender.effectiveMass / chargeCfg.impactSlowUnpreparedMassDivisor)
+      : massRatio;
     // Pierce Spearwall (UnitTypes.pierceSpearwall — chargob beast, chargob
     // rider): not classed CAVALRY (so it gets none of the AI's cavalry
     // tactics), but it still interacts with the brace counter below, at a
@@ -454,14 +479,14 @@ const baseSpeedMult = frontalVsSpearman
     // charge in full below (defenderBraced cleared) — at double the
     // counter damage. Any OTHER charger (ordinary cavalry) that survives
     // does NOT get to land it: a coin flip decides whether it grinds to a
-    // dead stop or swerves off for a moment instead (_startChargeSwerve),
+    // dead stop or swerves off for a moment instead (ChargeImpact.startSwerve),
     // and defenderBraced stays true either way. This is what lets a
     // narrow chargob column punch a hole through the wall at a real cost,
     // while a lone ordinary rider still loses a head-on charge into a
     // braced spearman.
     let defenderBraced = braceStrength > 0;
     if (defenderBraced) {
-      this._applyBraceCounter(defender, attacker, braceStrength, pierceSpearwall);
+      ChargeImpact.applyBraceCounter(this, defender, attacker, braceStrength, pierceSpearwall);
       defender.braceCounterCooldownTicks = CombatConfig.brace.counterCooldownTicks;
       this.events.push({ type: 'brace', attackerId: attacker.id, defenderId: defender.id });
       if (!attacker.isAlive()) return;
@@ -472,7 +497,7 @@ const baseSpeedMult = frontalVsSpearman
         attacker.chargeSpeedCapMult = 0;
         attacker.chargeSpeedCapTicks = CombatConfig.brace.stopDurationTicks;
       } else {
-        this._startChargeSwerve(attacker, defender);
+        ChargeImpact.startSwerve(attacker);
       }
     }
 
@@ -559,7 +584,8 @@ const baseSpeedMult = frontalVsSpearman
       // A blocked hit is still a physical collision — the charger's own
       // stride still checks against the defender's mass (see the matching
       // call below the throw/shove block for the unblocked path).
-      if (isCharging) this._applyChargeImpactSlow(attacker, massRatio);
+      // Not into a brace: that outcome (stop / swerve) is already set above.
+      if (isCharging && !defenderBraced) ChargeImpact.applyImpactSlow(attacker, impactSlowMassRatio);
       return;
     }
 
@@ -690,7 +716,7 @@ const baseSpeedMult = frontalVsSpearman
 
       damage += bonusDamage;
 
-      this._applyThrow(attacker, defender);
+      ChargeImpact.applyThrow(attacker, defender);
 
       defender.state = 'knockedDown';
       defender.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks + chargeCfg.getUpTicks;
@@ -704,7 +730,7 @@ const baseSpeedMult = frontalVsSpearman
         massRatio >= chargeCfg.minMassRatioForKnockback) {
       const shove = (massRatio - 1) * chargeCfg.normalShovePerMassRatio;
       const capped = Math.min(chargeCfg.maxNormalShove, shove);
-      this._applyNudge(attacker, defender, capped);
+      ChargeImpact.applyNudge(attacker, defender, capped);
     }
 
     // Momentum check: a landed charge hit costs the charger speed, scaled
@@ -715,7 +741,7 @@ const baseSpeedMult = frontalVsSpearman
     // continuing speed is checked here. Applied on every landed hit, not
     // only ones that clear the knockback mass ratio, so an evenly-matched
     // charge still visibly checks the charger's stride.
-    if (isCharging) this._applyChargeImpactSlow(attacker, massRatio);
+    if (isCharging && !defenderBraced) ChargeImpact.applyImpactSlow(attacker, impactSlowMassRatio);
 
     // --- Officers ---------------------------------------------------------
     if (attacker.officer) damage *= OfficerStats[attacker.officer.rank].damageMult;
@@ -801,6 +827,12 @@ const baseSpeedMult = frontalVsSpearman
 
     this._applyDamageToSoldier(defender, damage, attacker, matchup);
 
+    // --- Protect the banner -----------------------------------------------
+    // The two nearest living teammates of a struck bannerman turn onto
+    // whoever just hit him, unless they're mid-charge (a charge is never
+    // broken for this).
+    if (defender.bannerman) this._protectBannerman(defender, attacker, unitsById);
+
     // --- Wide Arc ---------------------------------------------------------
     // Champion-only splash. Pick one other enemy in engagement range of
     // the attacker (excluding the primary target) and apply a fraction of
@@ -823,41 +855,6 @@ const baseSpeedMult = frontalVsSpearman
 
     // --- Heal on kill -----------------------------------------------------
     if (!defender.isAlive()) this._applyHealOnKill(attacker);
-  }
-
-  // One-tick nudge. Used for the small non-charge shove.
-// Angle from the DEFENDER'S UNIT formationFacing to the attacker, in
-  // degrees. Same convention as ShieldBlockCalculator.computeAngleOffShield
-  // (0 = directly ahead of the facing direction, 180 = directly behind),
-  // but the reference direction is the unit's facing, not the soldier's.
-  //
-  // Used only for spearwall coherence — the wall is a formation property,
-  // so the reference is the formation's facing. Falls back to the
-  // soldier's facing if the unit lookup misses (defensive; should never
-  // happen in normal play).
-  _computeAngleOffUnitFacing(defender, attackerPos, unitsById) {
-    const unit = unitsById ? unitsById.get(defender.unitId) : null;
-    const facing = unit ? unit.formationFacing : defender.facing;
-
-    const toAttacker = Math.atan2(
-      attackerPos.x - defender.pos.x,
-      attackerPos.z - defender.pos.z
-    );
-    let diff = Math.abs(toAttacker - facing);
-    diff = diff % (2 * Math.PI);
-    if (diff > Math.PI) diff = 2 * Math.PI - diff;
-    return diff * (180 / Math.PI);
-  }
-
-  // One-tick nudge. Used for the small non-charge shove.
-  _applyNudge(attacker, defender, distance) {
-    const dx = defender.pos.x - attacker.pos.x;
-    const dz = defender.pos.z - attacker.pos.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist <= 0.001) return;
-
-    defender.pos.x += (dx / dist) * distance;
-    defender.pos.z += (dz / dist) * distance;
   }
 
 // Second-rank spearmen strike back at an enemy who just attacked `defender`.
@@ -922,12 +919,12 @@ const baseSpeedMult = frontalVsSpearman
       const blocked = rand() < ShieldBlockCalculator.computeBlockChance(victim, attacker.pos, weaponType, true);
 
       if (ratio >= chargeCfg.minMassRatioForKnockback) {
-        this._applyFling(attacker, victim, blocked ? ratio * 0.5 : ratio);
+        ChargeImpact.applyFling(attacker, victim, blocked ? ratio * 0.5 : ratio);
         victim.state = 'knockedDown';
         victim.knockedDownTicksLeft = chargeCfg.knockedDownDurationTicks + chargeCfg.getUpTicks;
         this.events.push({ type: 'knockdown', attackerId: attacker.id, defenderId: victim.id });
       } else {
-        this._applyNudge(attacker, victim,
+        ChargeImpact.applyNudge(attacker, victim,
           Math.min(chargeCfg.maxNormalShove, ratio * chargeCfg.normalShovePerMassRatio));
       }
 
@@ -956,85 +953,6 @@ const baseSpeedMult = frontalVsSpearman
     }
   }
 
-  // Throw directly away from the striker, proportional to the mass ratio.
-  _applyFling(attacker, victim, ratio) {
-    const cfg = CombatConfig.charge;
-    const dx = victim.pos.x - attacker.pos.x;
-    const dz = victim.pos.z - attacker.pos.z;
-    const d = Math.sqrt(dx * dx + dz * dz);
-    if (d <= 0.001) return;
-    let vel = Math.min(cfg.maxKnockbackVelocity, ratio * CombatConfig.areaStrike.velocityPerRatio);
-    if (victim.isUndead) vel *= cfg.skeletonKnockbackMult;
-    victim.knockbackVel.x = (dx / d) * vel;
-    victim.knockbackVel.z = (dz / d) * vel;
-    victim.airborneTicksLeft = cfg.knockbackDurationTicks;
-    victim.airborneTotalTicks = cfg.knockbackDurationTicks;
-    victim.throwPeakHeight = Math.min(cfg.maxThrowHeight, vel * cfg.throwHeightPerVelocity);
-  }
-
-// Momentum check on a landed charge hit (see CombatConfig.charge
-  // .impactSlowDurationTicks for the rationale). Crude inelastic-collision
-  // model: the charger keeps speed fraction (massRatio - 1) / (massRatio + 1),
-  // clamped to [0, 1] so a lighter-or-equal-mass target stops the charger
-  // rather than throwing it into reverse. chargeSpeedCapTicks/Mult are read
-  // by MovementSystem to cap the soldier's step size for a short window
-  // after impact, after which it accelerates back to normal.
-  _applyChargeImpactSlow(attacker, massRatio) {
-    const retain = Math.max(0, Math.min(1, (massRatio - 1) / (massRatio + 1)));
-    attacker.currentSpeed *= retain;
-    attacker.chargeSpeedCapMult = retain;
-    attacker.chargeSpeedCapTicks = CombatConfig.charge.impactSlowDurationTicks;
-  }
-
-  // Coin-flip outcome B for an ordinary charger (no Pierce Spearwall) that
-  // survives a brace counter (see _resolveAttack): instead of landing the
-  // charge, the horse bolts sideways for swerveDurationTicks. Direction is
-  // perpendicular to the attacker's current facing, side picked at random.
-  // MovementSystem.js reads chargeSwerveTicks/Dir each tick and overrides
-  // normal order-following while it counts down; targetId/state are left
-  // untouched so the attacker's own AI simply resumes once it hits zero.
-  _startChargeSwerve(attacker, defender) {
-    const fx = Math.sin(attacker.facing);
-    const fz = Math.cos(attacker.facing);
-    const side = rand() < 0.5 ? 1 : -1;
-    attacker.chargeSwerveDir.x = -fz * side;
-    attacker.chargeSwerveDir.z = fx * side;
-    attacker.chargeSwerveTicks = CombatConfig.brace.swerveDurationTicks;
-  }
-
-// Charge throw: gives the defender a real velocity that MovementSystem
-  // integrates over the next few ticks. Distance scales with attacker
-  // momentum and inverse defender mass; skeletons fly further.
-  _applyThrow(attacker, defender) {
-    const cfg = CombatConfig.charge;
-    const dx = defender.pos.x - attacker.pos.x;
-    const dz = defender.pos.z - attacker.pos.z;
-    const d = Math.sqrt(dx * dx + dz * dz);
-    if (d <= 0.001) return;
-
-    const momentum = attacker.effectiveMass * attacker.currentSpeed;
-    const massRatio = attacker.effectiveMass / defender.effectiveMass;
-
-    let vel = momentum * cfg.knockbackVelocityPerMomentum;
-    vel *= Math.min(
-      cfg.maxThrowMassRatioScale,
-      massRatio / cfg.minMassRatioForKnockback
-    );
-    vel = Math.min(vel, cfg.maxKnockbackVelocity);
-
-    // Skeleton mult applied AFTER the cap so brittle bone really goes flying.
-    if (defender.isUndead) vel *= cfg.skeletonKnockbackMult;
-
-    defender.knockbackVel.x = (dx / d) * vel;
-    defender.knockbackVel.z = (dz / d) * vel;
-    defender.airborneTicksLeft = cfg.knockbackDurationTicks;
-    defender.airborneTotalTicks = cfg.knockbackDurationTicks;
-    defender.throwPeakHeight = Math.min(
-      cfg.maxThrowHeight,
-      vel * cfg.throwHeightPerVelocity
-    );
-  }
-
   // -------------------------------------------------------------------
   // TOOLTIP MIRROR
   //
@@ -1044,57 +962,25 @@ const baseSpeedMult = frontalVsSpearman
   //   - the brace conditions below (stationary this tick, facing within
   //     CombatConfig.brace.frontalArcDeg, spear not raised, brace not on
   //     cooldown),
-  //   - the outcome in _applyBraceCounter and the caller in _resolveAttack
-  //     — the charger takes counter damage first. A charger that dies to
-  //     it has his charge bonus/throw cancelled outright. A Pierce
-  //     Spearwall charger (UnitTypes.pierceSpearwall) that survives lands
-  //     the charge in full, at double counter damage. Any OTHER charger
-  //     that survives does NOT land it: a coin flip between stopping dead
-  //     or swerving off instead (_startChargeSwerve),
-  //   - the flank geometry in _computeAngleOffUnitFacing — a spearwall
-  //     is measured against the unit's formationFacing, not the
-  //     individual soldier's facing, so pivoting a single spearman does
-  //     not restore the wall.
+  //   - the outcome in ChargeImpact.applyBraceCounter and the caller in
+  //     _resolveAttack — the charger takes counter damage first. A
+  //     charger that dies to it has his charge bonus/throw cancelled
+  //     outright. A Pierce Spearwall charger (UnitTypes.pierceSpearwall)
+  //     that survives lands the charge in full, at double counter
+  //     damage. Any OTHER charger that survives does NOT land it: a coin
+  //     flip between stopping dead or swerving off instead
+  //     (ChargeImpact.startSwerve),
+  //   - the flank geometry in ChargeImpact.computeAngleOffUnitFacing — a
+  //     spearwall is measured against the unit's formationFacing, not
+  //     the individual soldier's facing, so pivoting a single spearman
+  //     does not restore the wall.
+  //
+  // The brace check itself (SpearBrace.assess) and the physical outcomes
+  // (ChargeImpact.applyBraceCounter / .startSwerve /
+  // .computeAngleOffUnitFacing) now live outside this class — see
+  // SpearBrace.js and ChargeImpact.js. explanation/combat/charge.txt has
+  // the full charge calculation in AI-readable form.
   // -------------------------------------------------------------------
-_isBracedSpearman(spearman, chargerPos, unitsById) {
-    return SpearBrace.assess(spearman, chargerPos, unitsById) > 0;
-  }
-
-_applyBraceCounter(spearman, charger, braceStrength = 1, pierceSpearwall = false) {
-    const matchup = WeaponMatchup[spearman.unitTypeDef.weaponType];
-    if (!matchup) return;
-
-    let dmg = matchup.damage;
-
-    const catMods = DefenderCategoryDamageModifiers.cavalry;
-    if (catMods) {
-      const mod = catMods[spearman.unitTypeDef.weaponType];
-      if (mod !== undefined) dmg *= mod;
-    }
-
-    dmg *= CombatConfig.brace.counterDamageMult;
-    // Pierce Spearwall (chargob beast / chargob rider): the one unit class
-    // that always lands its charge through a brace pays double for it.
-    if (pierceSpearwall) dmg *= CombatConfig.brace.pierceCounterDamageMult;
-    // Share of unraised spears in the front ranks around the struck man
-    // (see SpearBrace); a ragged or raised line punishes the charger less.
-    dmg *= braceStrength;
-
-    charger.hp -= dmg;
-    this.events.push({ type: 'braceCounter', attackerId: spearman.id, defenderId: charger.id });
-
-    if (charger.hp <= 0 && !holdsOn(charger)) {
-      charger.hp = 0;
-      charger.state = 'dead';
-      charger.targetId = null;
-      this.events.push({ type: 'death', defenderId: charger.id });
-      spearman.justKilled = true;
-      spearman.killsThisBattle++;
-      // A bracing spearman in the champion's retinue counts as a retinue
-      // kill - the roll runs through the same path as any other.
-      this._maybeRaiseThrallFromKiller(spearman, charger);
-    }
-  }
 
 // --- Champion / bodyguard helpers --------------------------------------
 
@@ -1188,6 +1074,30 @@ _applyBraceCounter(spearman, charger, braceStrength = 1, pierceSpearwall = false
       n++;
     }
     return n;
+  }
+
+  // The bannerman's nearest living teammates (up to BannerConfig
+  // .protectCount) retarget onto whoever just struck him, so the banner
+  // gets covered without the whole unit reacting. A soldier already
+  // charging (CombatConfig.charge.speedThreshold) is left alone — this
+  // never breaks a charge.
+  _protectBannerman(bannerSoldier, attacker, unitsById) {
+    const unit = unitsById ? unitsById.get(bannerSoldier.unitId) : null;
+    if (!unit) return;
+    const candidates = [];
+    for (const s of unit.soldiers) {
+      if (s === bannerSoldier || !s.isAlive()) continue;
+      if (s.currentSpeed >= toSimSpeed(CombatConfig.charge.speedThreshold)) continue;
+      const dx = s.pos.x - bannerSoldier.pos.x;
+      const dz = s.pos.z - bannerSoldier.pos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > BannerConfig.protectRadiusSq) continue;
+      candidates.push({ s, dSq });
+    }
+    candidates.sort((a, b) => a.dSq - b.dSq);
+    for (let i = 0; i < BannerConfig.protectCount && i < candidates.length; i++) {
+      candidates[i].s.targetId = attacker.id;
+    }
   }
 
   // Pick a bodyguard to absorb the champion's incoming hit. Criteria: same
@@ -1314,6 +1224,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
   // be read without a fresh table lookup.
   _applyDamageToSoldier(defender, damage, attacker, matchup) {
     defender.hp -= damage;
+    defender.lastHitWeapon = cutWeaponOf(attacker);   // for gore cut rates
     this.events.push({ type: 'hit', attackerId: attacker.id, defenderId: defender.id });
     AIDebugLog.combatHit(0, attacker.id, defender.id, damage,
       Math.max(0, defender.hp), defender.maxHp);

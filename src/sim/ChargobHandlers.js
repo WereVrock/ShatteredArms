@@ -109,7 +109,10 @@ export const ChargobHandlers = {
     if (!h.herdWalk) h.herdWalk = { x: 0, z: 0 };
     h.herdWalk.x = x;
     h.herdWalk.z = z;
-    h.herdSpeed = speed;
+    const max = h.unitTypeDef.herdMaxSpeed;
+    h.herdSpeed = speed !== null && max
+      ? Math.min(speed, max * CombatConfig.movement.globalSpeedScale)
+      : speed;
     h.herdWalkSet = true;
   },
 

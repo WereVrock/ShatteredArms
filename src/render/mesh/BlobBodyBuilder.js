@@ -25,6 +25,7 @@
 import * as THREE from 'three';
 import { HelmetFactory } from '../HelmetFactory.js';
 import { addLegs } from './LegBuilder.js';
+import { NECK_HUMAN } from '../gore/HeadCut.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import {
   buildHumanHeadGeometry,
@@ -113,6 +114,8 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
   const headMat = new THREE.MeshLambertMaterial({ color: look.skin });
   const headMesh = new THREE.Mesh(headGeo, headMat);
   headMesh.position.y = BLOB_HEAD_Y;
+  headMesh.userData.goreHead = true;
+  group.userData.goreNeck = NECK_HUMAN;
   group.add(headMesh);
 
   // Hair: style + colour from the look.
@@ -126,6 +129,7 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
   const hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
   const hairMesh = new THREE.Mesh(hairGeo, hairMat);
   hairMesh.position.y = BLOB_HEAD_Y;
+  hairMesh.userData.goreHead = true;
   group.add(hairMesh);
 
   if (blocky) {
@@ -135,6 +139,7 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
       cachedGeometry('blob.eyesGeo.blocky', buildHumanEyesGeometry), eyeMat);
     eyes.position.y = BLOB_HEAD_Y;
     eyes.userData.noShadow = true;
+    eyes.userData.goreHead = true;
     group.add(eyes);
   }
 
@@ -147,6 +152,7 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
     const faceMesh = new THREE.Mesh(faceGeo, hairMat);
     faceMesh.position.y = BLOB_HEAD_Y;
     faceMesh.userData.noShadow = true;
+    faceMesh.userData.goreHead = true;
     faceMesh.userData.facialHair = true;   // RaceBodies strips it from elves
     group.add(faceMesh);
   }
@@ -170,6 +176,7 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
       helmet.scale.set(hood ? 0.8 : 0.94, sy, hood ? 0.9 : 1);
       helmet.position.y = BLOB_HEAD_Y * (1 - sy);
     }
+    helmet.userData.goreHead = true;
     group.add(helmet);
   }
 

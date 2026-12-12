@@ -121,6 +121,7 @@ function featureMesh(geometry, material) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.y = HEAD_Y;
   mesh.userData.noShadow = true;
+  mesh.userData.goreHead = true;   // only used where the head is separate
   return mesh;
 }
 

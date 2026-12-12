@@ -16,15 +16,26 @@
 // menu overlay (30) so it opens cleanly from the main menu too.
 
 import { isTouchDevice } from '../input/TouchDevice.js';
+import { KeyBindings } from '../input/KeyBindings.js';
 
-const HELP_LINES = [
-  'Space — pause / unpause. Orders can still be issued while paused.',
-  '1 / 2 / 3 — game speed x1 / x2 / x3 (press the active one again for x1). Single player only.',
+const groupKeys = () => `${KeyBindings.label('group1')}…${KeyBindings.label('group9')}`;
+
+// A function so rebound keys (Settings → Controls) show up.
+const helpLines = () => [
+  `${KeyBindings.label('pause')} — pause / unpause. Orders can still be issued while paused.`,
+  `${KeyBindings.label('speedDown')} / ${KeyBindings.label('speedUp')} — slower / faster, ` +
+    `${KeyBindings.label('speedNormal')} — normal speed (or use the top buttons). Not in network play.`,
+  `Ctrl + ${groupKeys()} — save selected units as a group. ${groupKeys()} — select it ` +
+    '(twice to centre the camera). Shift adds.',
+  `${KeyBindings.label('makeSquad')} — join the selected army-bar cards into a squad.`,
+  'Keys can be changed in Settings → Controls.',
   'Left-click — select. Left-drag — box-select. Shift+drag — add to selection.',
   'Right-click / hold on ground — move + set facing (preview shown), release to march.',
   'Right-click enemy unit — attack that unit.',
   'Middle-mouse drag — orbit camera.',
-  'Left + right drag — pan camera. WASD — pan (camera-relative). Scroll — zoom.',
+  'Left + right drag — pan camera. ' +
+    ['camForward', 'camLeft', 'camBack', 'camRight'].map((id) => KeyBindings.label(id)).join(' ') +
+    ' / arrows — pan (camera-relative). Scroll — zoom.',
   'Right-click army-bar card — unit info.',
   'Double-click army-bar card — centre camera on unit.'
 ];
@@ -46,6 +57,7 @@ export class HelpPanel {
   }
 
   open() {
+    this._fillBody();
     this.el.style.display = 'flex';
   }
 
@@ -145,14 +157,19 @@ export class HelpPanel {
       color: '#cdd6e2'
     });
 
-    for (const line of (isTouchDevice() ? TOUCH_HELP_LINES : HELP_LINES)) {
-      const row = document.createElement('div');
-      row.textContent = line;
-      body.appendChild(row);
-    }
+    this._body = body;
 
     panel.appendChild(body);
     root.appendChild(panel);
     return root;
+  }
+
+  _fillBody() {
+    this._body.innerHTML = '';
+    for (const line of (isTouchDevice() ? TOUCH_HELP_LINES : helpLines())) {
+      const row = document.createElement('div');
+      row.textContent = line;
+      this._body.appendChild(row);
+    }
   }
 }

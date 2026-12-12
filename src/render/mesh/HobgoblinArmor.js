@@ -125,7 +125,9 @@ export function createHobgoblinBodyArmor(metalMat, {
   // Tier 0: the flat brow box poked out of the faceted dome as small blocks on
   // its sides. A faceted rim band round the dome takes its place, and the cheek
   // plates (if any) sit against the block head.
-  const geo = cachedGeometry(`${cachePrefix}.bodyArmorGeo.${helm}`, () => {
+  const key = `${cachePrefix}.bodyArmorGeo.${helm}`;
+  // The belt is first; everything after it is the helmet.
+  const build = () => {
     const brow = blocky
       ? {
         geometry: flat(new THREE.CylinderGeometry(headRadius + 0.027, headRadius + 0.027, 0.03, 10, 1, true)),
@@ -135,8 +137,7 @@ export function createHobgoblinBodyArmor(metalMat, {
         geometry: new THREE.BoxGeometry(0.200, 0.026, 0.040),
         matrix: partMatrix(0, headY + 0.035, headZ + headRadius * 0.85)
       };
-    return mergeGeometries([
-      ...helmFitting(helm, headY, headRadius, headZ, blocky),
+    return [
       // Belt: a solid ring at the waist, slightly proud of the torso.
       {
         geometry: new THREE.CylinderGeometry(
@@ -144,6 +145,7 @@ export function createHobgoblinBodyArmor(metalMat, {
         ),
         matrix: partMatrix(0, beltY, 0)
       },
+      ...helmFitting(helm, headY, headRadius, headZ, blocky),
       // Helmet dome, seated on the head.
       {
         geometry: new THREE.SphereGeometry(
@@ -154,9 +156,14 @@ export function createHobgoblinBodyArmor(metalMat, {
       },
       // Brow ridge: a thin band above the eyes.
       brow
-    ]);
+    ];
+  };
+  const mesh = new THREE.Mesh(cachedGeometry(key, () => mergeGeometries(build())), metalMat);
+  mesh.userData.goreSplit = () => ({
+    stays: cachedGeometry(`${key}.belt`, () => mergeGeometries(build().slice(0, 1))),
+    head: cachedGeometry(`${key}.helm`, () => mergeGeometries(build().slice(1)))
   });
-  return new THREE.Mesh(geo, metalMat);
+  return mesh;
 }
 
 // Small helmet fittings that tell one soldier from the next without changing

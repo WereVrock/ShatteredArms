@@ -399,6 +399,7 @@ _resolveHit(proj, defender, byId) {
     if (flatReduction) damage = Math.max(1, damage - flatReduction);
 
     defender.hp -= damage;
+    defender.lastHitWeapon = 'arrow';   // for gore cut rates
     this.events.push({
       type: 'hit',
       attackerId: proj.shooterSoldierId,

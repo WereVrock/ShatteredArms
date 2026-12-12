@@ -52,7 +52,7 @@ function hash32(n) {
   return n >>> 0;
 }
 
-function rollHorseLook(seed) {
+export function rollSkeletonHorseLook(seed) {
   let h = ((seed === undefined || seed === null)
     ? Math.floor(Math.random() * 0x7fffffff)
     : seed | 0) >>> 0;
@@ -131,7 +131,7 @@ const TAIL_SEGMENT_SPAN  = 0.22;
 // seed: soldier id; omit for a random look.
 export function createSkeletonHorseBase(blocky = false, seed) {
   const group = new THREE.Group();
-  const look = rollHorseLook(seed);
+  const look = rollSkeletonHorseLook(seed);
 
   const boneMat = look.bone === BONE_COLOR
     ? cachedMaterial('skelHorse.boneMat', () => new THREE.MeshLambertMaterial({ color: BONE_COLOR }))
@@ -224,6 +224,11 @@ export function createSkeletonHorseBase(blocky = false, seed) {
   const head = group.children[group.children.length - 1];
   head.rotation.x += look.headX;
   head.rotation.z += look.headZ;
+  head.userData.goreHead = true;
+  group.userData.goreNeck = {
+    y: HEAD_CENTER_Y, z: HEAD_CENTER_Z - 0.12,
+    headY: HEAD_CENTER_Y, headZ: HEAD_CENTER_Z - 0.12, r: 0.03, tilt: 0.75
+  };
 
   // --- tail group: four bone segments merged inside tail frame ---------
   addTail(group, boneMat, look.tail);

@@ -8,9 +8,11 @@
 // Goblins (common and elite) look exactly like a normal soldier of their unit
 // except for: a skull-pole rank marker (OfficerSkullPole.js — strapped to the
 // back if the unit carries a shield, held in the free hand otherwise), and,
-// for a captain only, a metal body plate. No helmet, crest, gorget, cloak or
-// sash. A shielded goblin officer's shield also carries a varied emblem
-// (ShieldBuilder.js createGoblinShield) instead of a plain disc.
+// for a captain only, a metal body plate. Elites additionally wear a skull
+// over the head as a helmet (addSkullHelmet, below), common goblins do not.
+// No steel helmet, crest, gorget, cloak or sash either way. A shielded goblin
+// officer's shield also carries a varied emblem (ShieldBuilder.js
+// createGoblinShield) instead of a plain disc.
 // Both fight with a sword whatever the unit carries (officerDefOf), so the
 // weapon never hides the rank. Colours avoid the team reds and blues.
 //
@@ -21,6 +23,8 @@ import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, paint, partMatrix } from './MeshMerge.js';
 import { addSash } from './OfficerSash.js';
 import { addSkullPole } from './OfficerSkullPole.js';
+import { addPoleHarness } from './OfficerPoleHarness.js';
+import { clothGeometry, clothMaterial, steps } from './ClothSheet.js';
 
 const STEEL = 0xa4a6b2;
 const STEEL_DARK = 0x7c7e8a;
@@ -28,6 +32,11 @@ const GOLD = 0xd8b030;
 const SILVER = 0xdfe3e8;
 const CLOAK = 0x5a2a6e;
 const CREST_LIGHT = 0xf0cf50;
+const BONE = 0xe6dcc0;
+const BONE_SHADE = 0xcdbf9a;
+const SOCKET = 0x1c140e;
+const ANTLER = 0x8f7248;
+const ANTLER_DARK = 0x6e5636;
 
 // Body-space fit per body variant. Chest points are [radius, y] BEFORE the
 // chest tilt; tilt rotates the upper body about the waist like the body does.
@@ -42,10 +51,13 @@ const FITS = {
   // adds a pole and a cloak or sash on top (addon), so the two kits never fight
   // over the same space.
   elite: {
-    addon: true, skullPole: true,
+    addon: true, skullPole: true, skullHelmet: true,
     k: 0.66, headY: 0.72, headZ: 0.125, domeR: 0.185,
     // Slimmer than the goblin plate: the sash lies on the elite's own shirt.
     chest: [[0.114, 0.40], [0.112, 0.46], [0.105, 0.52], [0.096, 0.59], [0.09, 0.62]],
+    // The body a lieutenant's harness vest lies on: the elite's t-shirt
+    // (GoblinEliteGear GOBLIN_TSHIRT_PROFILE), allowing for its bulk roll.
+    torso: [[0.40, 0.113], [0.46, 0.110], [0.52, 0.102], [0.59, 0.091], [0.66, 0.084]],
     shoulderX: 0.145, shoulderY: 0.60, pauldronR: 0.06, collarY: 0.66, collarR: 0.09,
     tilt: 0.40, waistY: 0.40, backZ: -0.15, frontZ: 0.14
   },
@@ -53,6 +65,9 @@ const FITS = {
     skullPole: true,
     k: 0.66, headY: 0.72, headZ: 0.125, domeR: 0.185,
     chest: [[0.135, 0.40], [0.145, 0.50], [0.135, 0.60], [0.105, 0.66]],
+    // Bare skin, so the harness vest lies much closer in than the plate above:
+    // GoblinBodyBuilder's own GOBLIN_UPPER_PROFILE.
+    torso: [[0.40, 0.100], [0.465, 0.092], [0.543, 0.080], [0.621, 0.063], [0.66, 0.050]],
     shoulderX: 0.145, shoulderY: 0.60, pauldronR: 0.06, collarY: 0.66, collarR: 0.09,
     tilt: 0.40, waistY: 0.40, backZ: -0.15, frontZ: 0.14
   },
@@ -100,14 +115,10 @@ function fitFor(bodyVariant) {
   return FITS.human;
 }
 
-function buildKit(rank, f, heldInHand) {
+function buildKit(rank, f, heldInHand, t0) {
   const captain = rank === 'captain';
   const entries = [];
-  const tiltM = new THREE.Matrix4()
-    .makeTranslation(0, f.waistY, 0)
-    .multiply(new THREE.Matrix4().makeRotationX(f.tilt))
-    .multiply(new THREE.Matrix4().makeScale(1, 1, f.depth || 1))
-    .multiply(new THREE.Matrix4().makeTranslation(0, -f.waistY, 0));
+  const tiltM = tiltMatrix(f);
   // add(geometry, colour, [x,y,z,rx,ry,rz], onChest). Chest parts follow the tilt.
   const add = (geo, hex, p = [0, 0, 0, 0, 0, 0], onChest = false) => {
     const m = partMatrix(...p);
@@ -116,9 +127,18 @@ function buildKit(rank, f, heldInHand) {
 
   if (f.skullPole) {
     addSkullPole(add, captain, heldInHand);
+    // Without a shield the pole is carried in the hand; strapped to the back
+    // it needs something to be strapped TO, so that officer wears a harness
+    // vest whose board the pole is lashed against (OfficerPoleHarness.js).
+    if (!heldInHand) addPoleHarness(add, f, captain);
     // Goblin and goblin-elite commanders otherwise look exactly like a
-    // normal soldier: no helmet crest, gorget, cloak or sash. The only
-    // other mark of rank is a captain's own metal body armour.
+    // normal soldier: no steel helmet, crest, gorget, cloak or sash. The
+    // other marks of rank are a captain's own metal body armour and, for
+    // the elites only, a skull worn over the head as a helmet.
+    // The tier-0 head is a narrow faceted block, not the tier-1 sphere, so
+    // the skull is squeezed onto it (HEAD_T0_SCALE) the same way the elite
+    // helm is (GoblinEliteBodyBuilder) — unscaled it hangs off both sides.
+    if (f.skullHelmet) addSkullHelmet(add, f, t0 ? HEAD_T0_SCALE : null);
     if (captain) addPlate(add, f, captain);
     return mergeColoredGeometries(entries);
   }
@@ -128,12 +148,12 @@ function buildKit(rank, f, heldInHand) {
   if (!f.addon && !f.bare) addPlate(add, f, captain);
 
   if (captain) {
-    // Gold gorget (a body with its own collar keeps it) and a purple cloak.
+    // Gold gorget (a body with its own collar keeps it). The purple cloak is
+    // its own waving mesh (capeMesh), pinned under these clasps.
     if (!f.addon && !f.bare) {
       add(new THREE.TorusGeometry(f.collarR, 0.026 * f.k + 0.008, 6, 14), GOLD,
         [0, f.collarY, 0, Math.PI / 2, 0, 0], true);
     }
-    addCloak(add, f);
     for (const side of [-1, 1]) {   // gold clasps where the cloak is pinned at the shoulders
       add(new THREE.SphereGeometry(0.022 * f.k + 0.008, 8, 6), GOLD,
         [side * (f.shoulderX + 0.02), f.shoulderY + 0.02, 0], true);
@@ -163,22 +183,28 @@ function addHelm(add, f, captain) {
   }
 
   if (captain) {
-    // Big gold fan crest from brow to nape, then a plume down the back of the neck.
-    const steps = 9;
-    const len = 0.44 * f.k;
-    for (let i = 0; i < steps; i++) {
-      const t = i / (steps - 1);
-      const h = (0.07 + 0.30 * Math.pow(Math.sin(Math.PI * (0.08 + 0.84 * t)), 0.8)) * f.k;
-      add(new THREE.BoxGeometry(0.05 * f.k + 0.01, h, len / steps * 1.15),
-        i % 2 ? GOLD : CREST_LIGHT,
-        [0, topY + h / 2 - 0.02 * f.k, f.headZ + len / 2 - t * len, -0.18 + 0.36 * t * 0]);
+    // A horsehair brush crest from brow to nape, back to the original
+    // direction: many thin bristle strands (not a few thick plates), each
+    // following the dome's own curve so the whole brush sits flush, with
+    // small per-strand jitter so it reads as hair rather than armour plate.
+    const strands = 19;
+    const len = Math.min(0.44 * f.k, domeR * 1.5);
+    const w = 0.016 * f.k + 0.004;
+    for (let i = 0; i < strands; i++) {
+      const t = i / (strands - 1);
+      const h = (0.08 + 0.32 * Math.pow(Math.sin(Math.PI * (0.06 + 0.88 * t)), 0.8)) * f.k;
+      const dz = len / 2 - t * len;
+      const phi = Math.asin(Math.max(-0.97, Math.min(0.97, dz / domeR)));
+      const footY = domeY + domeR * Math.cos(phi);
+      const jitterX = ((i % 3) - 1) * 0.012 * f.k;
+      const jitterRot = (i % 2) ? 0.05 : -0.04;
+      add(new THREE.BoxGeometry(w, h, len / strands * 1.3),
+        i % 3 === 0 ? GOLD : CREST_LIGHT,
+        [jitterX, footY + h / 2 - 0.02 * f.k, f.headZ + dz, phi + jitterRot]);
     }
-    add(new THREE.BoxGeometry(0.07 * f.k, 0.04 * f.k, len * 0.8), STEEL, [0, topY - 0.005, f.headZ]);
-    for (let i = 0; i < 4; i++) {
-      add(new THREE.BoxGeometry(0.05 * f.k, 0.09 * f.k, 0.045 * f.k),
-        i % 2 ? GOLD : CREST_LIGHT,
-        [0, topY - (0.06 + i * 0.085) * f.k, f.headZ - len / 2 - 0.03 * f.k - i * 0.012 * f.k]);
-    }
+    // Steel comb along the brush's base, holding the bristles.
+    add(new THREE.BoxGeometry(0.05 * f.k, 0.035 * f.k, len * 0.85), STEEL,
+      [0, topY - 0.012 * f.k, f.headZ]);
   } else {
     // Low silver ridge.
     const steps = 5;
@@ -192,9 +218,97 @@ function addHelm(add, f, captain) {
   }
 }
 
+// Wraps an add() so every part it places is scaled about the body origin,
+// exactly as a Group scale would do — the kit is one merged mesh, so the
+// scale has to ride on each part's own matrix.
+function squeezedAdd(add, [sx, sy, sz]) {
+  const S = new THREE.Matrix4().makeScale(sx, sy, sz);
+  return (geo, hex, p = [0, 0, 0, 0, 0, 0]) => {
+    const g = geo.clone();
+    g.applyMatrix4(partMatrix(...p));
+    g.applyMatrix4(S);
+    add(g, hex);
+  };
+}
+
+// Tier 0 swaps the goblin's sphere head (r 0.13) for a narrow faceted block
+// (BlockyHead.js GOBLIN: half-width 0.08, half-depth 0.112), so the skull is
+// squeezed in X and barely in Z to keep the same standoff off the crown.
+// Mirrors the elite helm's own tier-0 x-scale (0.76).
+const HEAD_T0_SCALE = [0.74, 1, 0.95];
+
+// A deer skull worn over the head as a helmet (elite goblin commanders only):
+// a flattened cranium sitting on the crown, a tapered muzzle drooping forward
+// over the brow, dark eye sockets and nostril, and a forked antler over each
+// temple. Facing +Z like the trophy-pole skulls (OfficerSkullPole.js).
+// `squeeze` ([sx, sy, sz] or null) shrinks the whole skull about the body
+// axis, for a head whose own width differs from the one it was fitted to.
+function addSkullHelmet(rawAdd, f, squeeze) {
+  const add = squeeze ? squeezedAdd(rawAdd, squeeze) : rawAdd;
+  const r = f.domeR * 1.05;
+  const cy = f.headY + r * 0.42;
+  const cz = f.headZ - r * 0.1;
+
+  // Braincase: flattened, sits over the crown.
+  const cranium = new THREE.SphereGeometry(r * 0.8, 10, 8);
+  cranium.scale(1, 0.65, 0.85);
+  add(cranium, BONE, [0, cy, cz]);
+
+  // Muzzle: a tapered snout drooping down and forward off the brow, narrow
+  // nose tip, flattened top-to-bottom like a real deer skull.
+  const snoutLen = r * 1.3;
+  const snoutBaseZ = cz + r * 0.55;
+  const snoutY = cy - r * 0.2;
+  const snout = new THREE.CylinderGeometry(r * 0.16, r * 0.42, snoutLen, 8);
+  snout.scale(1, 1, 0.5);
+  add(snout, BONE, [0, snoutY, snoutBaseZ + snoutLen / 2, Math.PI / 2, 0, 0]);
+  const noseTipZ = snoutBaseZ + snoutLen;
+
+  // Brow ridge above the eyes, dark sunken sockets, and the nostril recess.
+  add(new THREE.BoxGeometry(r * 0.75, r * 0.14, r * 0.3), BONE_SHADE,
+    [0, cy + r * 0.1, snoutBaseZ - r * 0.05]);
+  for (const side of [-1, 1]) {
+    add(new THREE.SphereGeometry(r * 0.16, 6, 5), SOCKET,
+      [side * r * 0.42, cy - r * 0.02, snoutBaseZ - r * 0.08]);
+  }
+  add(new THREE.BoxGeometry(r * 0.2, r * 0.16, r * 0.1), SOCKET,
+    [0, snoutY - r * 0.08, noseTipZ - r * 0.04]);
+
+  // A forked antler over each temple: a tapered main beam leaning up, back
+  // and outward from the braincase, with two shorter tines branching off
+  // near the top (one more upright, one swept further out).
+  for (const side of [-1, 1]) addAntler(add, side, r, cy, cz);
+}
+
+function addAntlerBone(add, base, dir, len, r0, r1, hex) {
+  const mid = base.clone().addScaledVector(dir, len / 2);
+  const euler = new THREE.Euler().setFromQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir));
+  add(new THREE.CylinderGeometry(r1, r0, len, 6), hex,
+    [mid.x, mid.y, mid.z, euler.x, euler.y, euler.z]);
+  return base.clone().addScaledVector(dir, len);
+}
+
+function addAntler(add, side, r, cy, cz) {
+  const base = new THREE.Vector3(side * r * 0.5, cy + r * 0.5, cz - r * 0.1);
+  const beamDir = new THREE.Vector3(0, 1, 0)
+    .applyEuler(new THREE.Euler(-0.5, 0, -side * 0.55)).normalize();
+  const beamLen = r * 1.5;
+  addAntlerBone(add, base, beamDir, beamLen, r * 0.085, r * 0.04, ANTLER);
+
+  const tineBase = base.clone().addScaledVector(beamDir, beamLen * 0.62);
+  const tineUp = new THREE.Vector3(0, 1, 0)
+    .applyEuler(new THREE.Euler(-0.08, 0, -side * 0.7)).normalize();
+  addAntlerBone(add, tineBase, tineUp, r * 0.75, r * 0.045, r * 0.018, ANTLER_DARK);
+  const tineOut = new THREE.Vector3(0, 1, 0)
+    .applyEuler(new THREE.Euler(-0.75, 0, -side * 0.3)).normalize();
+  addAntlerBone(add, tineBase, tineOut, r * 0.6, r * 0.045, r * 0.018, ANTLER_DARK);
+}
+
 // A draped cape: a curved sheet pinned at the shoulders, wrapped round the back,
-// flaring toward a wavy gold hem and rippled in folds (alternating shades).
-// Built in the chest frame as strips so every fold has its own shade.
+// flaring toward a gold hem, in folds of alternating shade. It is a smooth
+// waving cloth (ClothSheet.js) billowing out behind, shared per body fit and
+// phase slot, so it is NOT part of the merged kit.
 function cloakPoint(f, u, v) {
   const L = 0.72 * f.k;
   const R0 = f.shoulderX + 0.035;
@@ -205,34 +319,67 @@ function cloakPoint(f, u, v) {
   return [R * Math.sin(theta), f.shoulderY + 0.03 - v * L + hem, -R * Math.cos(theta) - 0.02 * f.k * v];
 }
 
-function cloakStrip(f, u0, u1, v0, v1, cols, rows) {
-  const pos = [];
-  const idx = [];
-  for (let j = 0; j <= rows; j++) {
-    for (let i = 0; i <= cols; i++) {
-      pos.push(...cloakPoint(f, u0 + (u1 - u0) * i / cols, v0 + (v1 - v0) * j / rows));
-    }
-  }
-  for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) {
-      const a = j * (cols + 1) + i, b = a + 1, c = a + cols + 1, d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+const CAPE_FOLDS = 10;
+const CAPE_HEM_V = 0.94;
+
+function tiltMatrix(f) {
+  return new THREE.Matrix4()
+    .makeTranslation(0, f.waistY, 0)
+    .multiply(new THREE.Matrix4().makeRotationX(f.tilt))
+    .multiply(new THREE.Matrix4().makeScale(1, 1, f.depth || 1))
+    .multiply(new THREE.Matrix4().makeTranslation(0, -f.waistY, 0));
 }
 
-function addCloak(add, f) {
-  const folds = 10;
-  for (let i = 0; i < folds; i++) {
-    const u0 = -1 + 2 * i / folds, u1 = -1 + 2 * (i + 1) / folds;
-    add(cloakStrip(f, u0, u1, 0, 0.94, 2, 6), i % 2 ? CLOAK : 0x44205a, [0, 0, 0, 0, 0, 0], true);
-    add(cloakStrip(f, u0, u1, 0.94, 1, 2, 1), GOLD, [0, 0, 0, 0, 0, 0], true);
-  }
+function capeSpec(f, slot) {
+  const tiltM = tiltMatrix(f);
+  const p = new THREE.Vector3();
+  const phase = slot * 1.29;
+  const amp = 0.055 * f.k;
+  return {
+    us: steps(-1, 1, CAPE_FOLDS * 2),
+    vs: steps(0, 1, 10, [CAPE_HEM_V]),
+    phase,
+    // Returned relative to a pivot at shoulder height (see capeMesh's wrapper
+    // group) so wind-yaw rotation swings the cape about the shoulders, not
+    // about the body's feet-level origin.
+    rest(u, v) {
+      p.set(...cloakPoint(f, u, v)).applyMatrix4(tiltM);
+      return [p.x, p.y - f.shoulderY, p.z];
+    },
+    // Out from the body (radially) and a little up: the cape lifts behind.
+    flapDir(u, v) {
+      const [x, , z] = cloakPoint(f, u, v);
+      const r = Math.hypot(x, z) || 1;
+      p.set(x / r, 0.3, z / r).transformDirection(tiltM);
+      return [p.x, p.y, p.z];
+    },
+    // Pinned at the shoulders (v = 0), a slow billow plus ripples running
+    // down to the hem and across the folds.
+    wave(u, v, t) {
+      const a = amp * Math.pow(v, 1.4);
+      return a * (0.55 + 0.45 * Math.sin(v * 5.5 - t * 3.8 + u * 2.4 + phase)
+        + 0.25 * Math.sin(u * 7 + v * 3 - t * 5.9 + phase * 1.3));
+    },
+    color(u, v) {
+      if (v > CAPE_HEM_V) return GOLD;
+      const fold = Math.floor((u + 1) / 2 * CAPE_FOLDS);
+      return fold % 2 ? CLOAK : 0x44205a;
+    }
+  };
+}
+
+// Wrapped in a group pivoted at shoulder height: SoldierView rotates this
+// group's yaw to swing the cape toward the downwind direction (standing)
+// or straight backward (running) — see SoldierView._applyWindYaw.
+function capeMesh(f, variantKey, slot) {
+  const geo = clothGeometry(`cape.${variantKey}.${slot}`, () => capeSpec(f, slot));
+  const mesh = new THREE.Mesh(geo, clothMaterial());
+  mesh.name = 'officerCape';
+  const wrap = new THREE.Group();
+  wrap.name = 'officerCapeYaw';
+  wrap.position.y = f.shoulderY;
+  wrap.add(mesh);
+  return wrap;
 }
 
 function addPlate(add, f, captain) {
@@ -268,16 +415,22 @@ function addPlate(add, f, captain) {
 // `hasShield` only matters for a goblin/goblin-elite kit (f.skullPole): with
 // a shield the off-hand is busy, so the trophy pole stays strapped to the
 // back as before; without one it moves into the free hand.
-export function createOfficerInsignia(rank, bodyVariant, hasShield = false) {
+// `tier` is the model LOD; only the skull helmet reads it (the tier-0 head is
+// a different shape). Tier 0 is falsy, so compare it, never test truthiness.
+// `clothSlot` picks the captain's cape's phase in the wind (ClothSheet.js).
+export function createOfficerInsignia(rank, bodyVariant, hasShield = false, tier = 1, clothSlot = 0) {
   const f = fitFor(bodyVariant);
   const variantKey = Object.keys(FITS).find(k => FITS[k] === f);
   const heldInHand = !!f.skullPole && !hasShield;
-  const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}.${heldInHand}`, () => buildKit(rank, f, heldInHand));
+  const t0 = f.skullHelmet && tier === 0;
+  const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}.${heldInHand}.${t0}`,
+    () => buildKit(rank, f, heldInHand, t0));
   const material = cachedMaterial('officer.kitMat', () =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   const group = new THREE.Group();
   group.name = `insignia.${rank}`;
   group.add(new THREE.Mesh(geo, material));
+  if (rank === 'captain' && !f.skullPole) group.add(capeMesh(f, variantKey, clothSlot));
   return group;
 }
 

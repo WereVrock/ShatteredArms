@@ -269,6 +269,12 @@ export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true,
   head.position.set(0, headY, headZ);
   head.rotation.set(look.headPitch, look.headYaw, look.headRoll);
   head.scale.setScalar(look.headScale);
+  head.userData.goreHead = true;
+  // The neck stump sits on top of the slouched torso, just under the head.
+  group.userData.goreNeck = {
+    y: headY - GOBLIN_HEAD_RADIUS * 0.6, z: headZ - 0.025,
+    headY: headY - GOBLIN_HEAD_RADIUS * 0.8, headZ, r: 0.052, tilt: 0.4
+  };
   group.add(head);
 
   const geo = blocky

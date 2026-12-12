@@ -114,7 +114,9 @@ export const ChargobHerdConfig = {
   strayMargin: 8,
   strayTime: 0.3,
   strayOutward: 10,
-  straySpeed: 35,
+  strayRunDist: 10,          // metres a stray runs before it slows to a walk
+  boltPerShock: 0.03,        // chance per second and beast to bolt, per shock
+  boltMax: 0.15,             // (shock = +1 per dead handler, see shockAdd)
   straySteer: 2,
   strayAvoidR: 120,
   strayDrift: 4,             // random change of a stray's heading (rad/s)
@@ -122,7 +124,7 @@ export const ChargobHerdConfig = {
   strayMaxSpan: 1.0,         // wider handler gaps (the front) are no line
 
   // --- Fetching strays (one handler per stray) ---
-  fetchFrac: 0.25,           // at most this share of the handlers fetches
+  fetchFrac: 0.4,            // at most this share of the handlers fetches
   fetchReach: 22,            // px, a fetcher this close leads the stray
   fetchSpeed: 45,            // speed of a led stray
   fetchEnemyR: 30,           // px, nobody fetches a stray this near an enemy

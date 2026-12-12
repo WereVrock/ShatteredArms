@@ -27,6 +27,7 @@ import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, partMatrix } from './MeshMerge.js';
 import { colored, shadedPart, addTaper, mountRng, weightedIndex } from './MountParts.js';
 import { horseBlockyHeadEntries } from './HorseHeadT0.js';
+import { NECK_HORSE } from '../gore/HeadCut.js';
 
 const HORSE_LEG_TOP_Y = 0.32;
 
@@ -81,12 +82,14 @@ export function createHorseBase(seed, blocky = false) {
   // Haunch radius MUST exceed 0.128 (distance from the hind-leg pivot to the
   // haunch axis) or the leg top hangs in empty air. The chest's front extent
   // (Z = +0.28) stays behind the neck base.
-  const bodyGeo = cachedGeometry(
-    `horse.v3.body.${HAS_CAPSULE ? 'cap' : 'cyl'}.${look.coat}.${look.blaze ? 1 : 0}.${look.mane}${blocky ? '.t0' : ''}`,
-    () => {
+  const bodyKey = `horse.v3.body.${HAS_CAPSULE ? 'cap' : 'cyl'}.${look.coat}.${look.blaze ? 1 : 0}.${look.mane}${blocky ? '.t0' : ''}`;
+  // Returns the parts that stay on the body and the parts of the head.
+  const buildBody = () => {
       const e = [];
-      const shade = (geo, m) => e.push(shadedPart(geo, m, C.top, C.side, C.belly));
-      const part = (geo, hex, m) => e.push(colored(geo, hex, m));
+      const head = [];
+      let into = e;
+      const shade = (geo, m) => into.push(shadedPart(geo, m, C.top, C.side, C.belly));
+      const part = (geo, hex, m) => into.push(colored(geo, hex, m));
 
       // Torso.
       const chestGeo = HAS_CAPSULE
@@ -102,15 +105,16 @@ export function createHorseBase(seed, blocky = false) {
       shade(new THREE.CylinderGeometry(0.075, 0.115, 0.32, 8),
         partMatrix(0, 0.55, 0.22, 0.75, 0, 0));
 
+      into = head;
       // Head. `along(s, up)` is a point s units down the head's axis from the
       // cranium centre (the axis tilts down toward the muzzle).
       if (blocky) {
-        e.push(...horseBlockyHeadEntries(C, look, {
+        head.push(...horseBlockyHeadEntries(C, look, {
           headY: HEAD_Y, headZ: HEAD_Z, pitch: HEAD_PITCH,
           white: WHITE, eye: EYE, nostril: NOSTRIL
         }));
         for (const side of [-1, 1]) {
-          addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
+          addTaper(head, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
             0.3, -side * 0.12, C.points);
         }
         part(new THREE.BoxGeometry(0.04, 0.05, 0.05), C.points,
@@ -135,7 +139,7 @@ export function createHorseBase(seed, blocky = false) {
           const eye = along(0.03, 0.015);
           part(new THREE.BoxGeometry(0.016, 0.022, 0.03), EYE,
             partMatrix(side * 0.058, eye[1], eye[2], HEAD_PITCH, 0, 0));
-          addTaper(e, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
+          addTaper(head, [side * 0.04, 0.822, 0.345], 0.085, 0.026, 0.004, 4,
             0.3, -side * 0.12, C.points);
         }
 
@@ -155,6 +159,7 @@ export function createHorseBase(seed, blocky = false) {
         }
       }
 
+      into = e;
       // Mane + tail. Style 0: ragged tufts, tail fans out in three.
       // Style 1: fuller, evener mane and one long tail.
       const tufts = look.mane === 0 ? 7 : 9;
@@ -182,10 +187,18 @@ export function createHorseBase(seed, blocky = false) {
         addTaper(e, dockTip, 0.34, 0.05, 0.012, 6, -2.9, 0, C.points);
       }
 
-      return mergeColoredGeometries(e);
-    }
-  );
-  group.add(new THREE.Mesh(bodyGeo, mat));
+      return { stays: e, head };
+  };
+  const body = new THREE.Mesh(cachedGeometry(bodyKey, () => {
+    const { stays, head } = buildBody();
+    return mergeColoredGeometries([...stays, ...head]);
+  }), mat);
+  body.userData.goreSplit = () => ({
+    stays: cachedGeometry(`${bodyKey}.torso`, () => mergeColoredGeometries(buildBody().stays)),
+    head: cachedGeometry(`${bodyKey}.head`, () => mergeColoredGeometries(buildBody().head))
+  });
+  group.add(body);
+  group.userData.goreNeck = NECK_HORSE;
 
   // --- four jointed legs, each hanging from a shoulder/hip pivot --------
   // Authored pivot-relative: top at Y = 0, hoof bottom at Y = -0.32. A sock
