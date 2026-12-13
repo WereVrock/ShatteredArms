@@ -14,6 +14,7 @@
 
 import { UNIT_LEVEL_THRESHOLDS, unitLevelForXp } from '../../campaign/UnitXp.js';
 import { HoundRoster } from '../../campaign/HoundRoster.js';
+import { baseSizeOf } from '../../campaign/UnitSize.js';
 import { mergedHoundCounts } from './mergedHoundCounts.js';
 
 function hasProgress(entry) {
@@ -86,4 +87,4 @@ export function mergeInRoster(roster, targetId, sourceId) {
 }
 
 // Soldier count of one unmerged unit of this entry's type.
-export { baseSizeOf as unmergedSize } from '../../campaign/UnitSize.js';
+export { baseSizeOf as unmergedSize };

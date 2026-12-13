@@ -31,6 +31,9 @@
   </select></label>
 </div>
 <div id="labels"></div>
+<!-- three.js and OrbitControls come from unpkg. This is a dev page, not the
+     game: it must open without a vendored copy (three-indir.bat is optional),
+     and the environment it is opened in has network access. -->
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
 </script>
@@ -40,16 +43,34 @@ import { OrbitControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/cont
 import { SoldierMeshFactory } from './src/render/SoldierMeshFactory.js';
 import { SoldierModelComposer } from './src/render/SoldierModelComposer.js';
 import { rootPlantPose, applyRootShieldPose } from './src/render/RootPlantMotion.js';
+import { rollGoblinLook, GOBLIN_HEAD_VARIANTS } from './src/render/mesh/GoblinLook.js';
 
 const q = new URLSearchParams(location.search);
-const tiers = (q.get('tiers') || '1,0').split(',').map(Number);
-const rows = (q.get('rows') || 'blob,skeleton,goblin,goblinElite').split(',');
+// heads=1: the goblin head variants side by side, front on and close-up.
+// A bare URL lands there too -- heads=0 or an explicit rows= opts out -- so a
+// plain preview or screenshot opens on the head variants, not the full cast.
+const HEADS = q.get('heads') !== '0' && !q.has('rows');
+const tiers = (q.get('tiers') || (HEADS ? '0' : '1,0')).split(',').map(Number);
+const rows = (q.get('rows') || (HEADS ? 'goblinHeads' : 'blob,skeleton,goblin,goblinElite')).split(',');
 const helmArg = q.get('helm');
 const weapon = q.get('weapon') || 'sword';
 const shield = q.get('shield') === '1';
 const seed0 = Number(q.get('seed') || 7);
-const SPACING = Number(q.get('spacing') || 1.0);
+const SPACING = Number(q.get('spacing') || (HEADS ? 0.62 : 1.0));
 const PER = Number(q.get('n') || 4);
+const HEAD_COLS = Number(q.get('cols') || 6);
+
+// One seed per goblin head variant: the look roll is seeded, so scanning seeds
+// until every variant index has one gives the same cast on every load.
+const HEAD_SEEDS = HEADS ? headVariantSeeds() : [];
+function headVariantSeeds() {
+  const found = new Map();
+  for (let seed = 1; found.size < GOBLIN_HEAD_VARIANTS && seed < 100000; seed++) {
+    const v = rollGoblinLook(seed).headVariant;
+    if (!found.has(v)) found.set(v, seed);
+  }
+  return [...found.entries()].sort((a, b) => a[0] - b[0]).map(([, seed]) => seed);
+}
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x7d96ad);
@@ -92,7 +113,9 @@ function addLabel(text, pos) {
 // One subject = { variant, helm, seed }.
 const subjects = [];
 for (const r of rows) {
-  if (r === 'blob' && !helmArg) {
+  if (r === 'goblinHeads') {
+    for (const seed of HEAD_SEEDS) subjects.push({ variant: 'goblin', helm: null, seed });
+  } else if (r === 'blob' && !helmArg) {
     HELMS.forEach((h, i) => subjects.push({ variant: 'blob', helm: h, seed: seed0 + i * 3 }));
   } else if (r === 'blob') {
     for (let i = 0; i < PER; i++) subjects.push({ variant: 'blob', helm: helmArg === 'none' ? null : helmArg, seed: seed0 + i * 5 });
@@ -103,11 +126,13 @@ for (const r of rows) {
 }
 
 // Layout: subjects along X, tiers along -Z.
-const perRow = Math.max(...rows.map((r) => (r === 'blob' && !helmArg ? HELMS.length : PER)));
+const perRow = Math.max(...rows.map((r) =>
+  (r === 'blob' && !helmArg ? HELMS.length : r === 'goblinHeads' ? HEAD_COLS : PER)));
 let idx = 0;
 let rowIndex = 0;
 for (const r of rows) {
-  const n = r === 'blob' && !helmArg ? HELMS.length : PER;
+  const heads = r === 'goblinHeads';
+  const n = heads ? HEAD_SEEDS.length : r === 'blob' && !helmArg ? HELMS.length : PER;
   for (let i = 0; i < n; i++) {
     const s = subjects[idx++];
     tiers.forEach((tier, ti) => {
@@ -125,15 +150,19 @@ for (const r of rows) {
         return;
       }
       SoldierMeshFactory.setTier(1);
-      const x = (i - (perRow - 1) / 2) * SPACING;
-      const z = -(rowIndex * tiers.length + ti) * SPACING * 1.1;
+      // A heads grid wraps after HEAD_COLS; every other row is a single line.
+      const cols = heads ? Math.min(HEAD_COLS, n) : perRow;
+      const rowOf = heads ? Math.floor(i / cols) : 0;
+      const x = ((heads ? i % cols : i) - (cols - 1) / 2) * SPACING;
+      const z = -((rowIndex + rowOf) * tiers.length + ti) * SPACING * 1.1;
       model.group.position.set(x, 0, z);
       model.group.traverse((o) => {
         if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; }
       });
       scene.add(model.group);
       spots.push({ x, z, tier, variant: s.variant, helm: s.helm, model });
-      if (i === 0) addLabel(`${r} · tier ${tier}`, new THREE.Vector3(x - SPACING * 0.9, 0.1, z));
+      if (heads) addLabel(`v${i}`, new THREE.Vector3(x, 1.32, z));
+      else if (i === 0) addLabel(`${r} · tier ${tier}`, new THREE.Vector3(x - SPACING * 0.9, 0.1, z));
     });
   }
   rowIndex++;
@@ -141,9 +170,21 @@ for (const r of rows) {
 
 const controls = new OrbitControls(camera, renderer.domElement);
 const cx = 0;
-const cz = -((rowIndex * tiers.length - 1) * SPACING * 1.1) / 2;
-controls.target.set(cx, 0.7, cz);
-camera.position.set(cx, 3.2 + rowIndex * 0.6, cz + 7 + rowIndex * 1.4);
+// Centre on the rows actually laid out (a heads grid has more rows than `rows`).
+const zs = spots.map((s) => s.z);
+const cz = zs.length ? (Math.min(...zs) + Math.max(...zs)) / 2 : 0;
+if (HEADS) {
+  // Front on and close: the skull width/depth difference has to read here.
+  // Distance from the grid's half width and the camera's horizontal half
+  // angle, so a narrow window does not crop the outer columns.
+  controls.target.set(cx, 1.0, cz);
+  const halfW = (HEAD_COLS / 2) * SPACING;
+  const hFov = 2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect);
+  camera.position.set(cx, 1.15, cz + (halfW / Math.tan(hFov / 2)) * 1.06);
+} else {
+  controls.target.set(cx, 0.7, cz);
+  camera.position.set(cx, 3.2 + rowIndex * 0.6, cz + 7 + rowIndex * 1.4);
+}
 controls.update();
 
 function go(pos, target) {

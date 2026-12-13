@@ -906,10 +906,17 @@ triggerAttackAnim() {
       const shieldFacing = partFacing + twist;
       const sinF = Math.sin(shieldFacing);
       const cosF = Math.cos(shieldFacing);
+      // This carry height was authored on the stock goblin build. A runt's
+      // shield rode up over its head and a hulk's sank into its chest, so the
+      // body's own published proportions scale the whole offset: the shield
+      // now travels to the shoulder of the build wearing it. Unset — so 1 —
+      // for every body that does not publish them.
+      const anchorK = this.body.userData.anchorScaleY || 1;
+      const anchorW = this.body.userData.anchorScaleX || 1;
       this.shield.position.set(
-        cosF * lateral + sinF * forward,
-        0.55,
-        -sinF * lateral + cosF * forward
+        (cosF * lateral + sinF * forward) * anchorW,
+        0.55 * anchorK,
+        (-sinF * lateral + cosF * forward) * anchorW
       );
       this.shield.rotation.order = 'YXZ';
       this.shield.rotation.set(

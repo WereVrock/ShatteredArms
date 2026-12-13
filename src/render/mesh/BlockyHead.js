@@ -259,17 +259,24 @@ const GOBLIN_RINGS = [
 ];
 
 // Head block and brow ridge, head-local. `squashY` is the variant's vertical
-// squash (0.89-0.93); it stretches the rings so individuals still differ.
-// The brow stays within the flat front face: wider, it stuck out past the
-// chamfers. Helmeted heads (elite dome) leave it out.
-export function goblinBlockyHeadEntries(squashY, brow = true) {
+// squash (0.86-0.97), `widthK` / `depthK` its width and depth; all three
+// stretch the rings, so variants differ in SHAPE, not only in size. The brow
+// box is scaled with them so it stays inside the flat front face. Helmeted
+// heads (elite dome) are called with 1 / 1: the dome is fitted to the stock
+// skull and a wider one would poke through the steel.
+export function goblinBlockyHeadEntries(squashY, brow = true, widthK = 1, depthK = 1) {
   const sy = squashY / 0.91;
-  const rings = GOBLIN_RINGS.map(([y, k, dz, ax, az]) => [y * sy, k, dz, ax, az]);
+  // The ring table's own ax / az stretch the octagon; multiplying them in
+  // also stretches the chamfer (loftGeometry takes min(ax, az)), so a wide
+  // skull keeps its bevelled corners instead of turning into a box.
+  const rings = GOBLIN_RINGS.map(([y, k, dz, ax = 1, az = 1]) => [
+    y * sy, k, dz, ax * widthK, az * depthK
+  ]);
   const entries = [{ geometry: loftGeometry(rings, GOBLIN) }];
   if (brow) {
     entries.push({
-      geometry: new THREE.BoxGeometry(0.09, 0.022, 0.04),
-      matrix: partMatrix(0, 0.034 * sy, 0.104)
+      geometry: new THREE.BoxGeometry(0.09 * widthK, 0.022, 0.04 * depthK),
+      matrix: partMatrix(0, 0.034 * sy, 0.104 * depthK)
     });
   }
   return entries;

@@ -515,9 +515,26 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
 
     // Broad or slender races carry their weapons further out or in.
     const reach = isRaceBodyVariant(bodyVariant) ? RACE_LOOKS[bodyVariant].reach : 0;
-    const reachOut = (anchor) => reach
-      ? { ...anchor, shoulderX: anchor.shoulderX + reach, handX: anchor.handX + reach }
-      : anchor;
+    // Goblin builds do not all stand at the same height, but the anchor tables
+    // below were authored on the stock tall build. The body publishes its
+    // height factor (unset — so 1 — for every other variant), which keeps a
+    // runt's club in its hand instead of up at its ear.
+    const anchorK = body.userData.anchorScaleY || 1;
+    const anchorW = body.userData.anchorScaleX || 1;
+    // Both factors are 1 for every variant whose body does not publish its own
+    // proportions (all but the goblin), so those anchors come out unchanged.
+    const reachOut = (anchor) => {
+      const a = reach
+        ? { ...anchor, shoulderX: anchor.shoulderX + reach, handX: anchor.handX + reach }
+        : anchor;
+      return {
+        ...a,
+        shoulderX: a.shoulderX * anchorW,
+        handX: a.handX * anchorW,
+        shoulderY: a.shoulderY * anchorK,
+        handY: a.handY * anchorK
+      };
+    };
 
     let horseBase = null;
     if (isMounted(unitTypeDef)) {
@@ -554,6 +571,17 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       // lieutenant of a given unit type shows the same emblem.
       const officerCrestSeed = officerRank ? `${unitTypeDef.id}:${officerRank}` : undefined;
       shield = ShieldViewFactory.createForBodyVariant(bodyVariant, color, officerCrestSeed);
+      // Size only: SoldierView rewrites the shield's carry POSITION every
+      // frame (it follows the facing and the run lean), so positioning it here
+      // would be discarded. The scale survives, and keeps a short or wide
+      // build's shield sized to its body. Both factors are 1 for every variant
+      // that does not publish its own proportions.
+      if (anchorW !== 1 || anchorK !== 1) {
+        shield.scale.set(
+          shield.scale.x * anchorW,
+          shield.scale.y * anchorK,
+          shield.scale.z * anchorW);
+      }
       rider.add(shield);
     }
 
@@ -626,7 +654,9 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
 
         const quiverAnchor = QUIVER_ANCHORS[bodyVariant] || QUIVER_ANCHORS.blob;
         const quiver = SoldierMeshFactory.createQuiver();
-        quiver.position.set(quiverAnchor.x, quiverAnchor.y, quiverAnchor.z - reach * 0.6);
+        quiver.position.set(
+          quiverAnchor.x * anchorW, quiverAnchor.y * anchorK,
+          quiverAnchor.z * anchorW - reach * 0.6);
         quiver.rotation.z = quiverAnchor.tiltZ;
         if (usesSmallScaleKit) quiver.scale.setScalar(GOBLIN_WEAPON_SCALE);
         if (crewRole !== 'carrier') body.add(quiver);
@@ -635,6 +665,11 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
           weapon.scale.setScalar(GOBLIN_WEAPON_SCALE);
           weapon.position.multiplyScalar(GOBLIN_WEAPON_SCALE);
         }
+        // Same proportional fit as reachOut above: these grip offsets were
+        // authored on the stock goblin, so a runt's club drops to its own hand
+        // instead of staying at tall shoulder height.
+        weapon.position.x *= anchorW;
+        weapon.position.y *= anchorK;
         if (reach) weapon.position.x += (weapon.position.x < 0 ? -reach : reach);
         const grip = RACE_LOOKS[bodyVariant]?.grip;
         if (grip) {
@@ -647,8 +682,15 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     }
 
     if (officerRank && !isRiderless && !isSkeleton && !isGoblinWarlord) {
-      body.add(createOfficerInsignia(
-        officerRank, bodyVariant, unitTypeDef.hasShield, SoldierMeshFactory.getTier(), clothSlot()));
+      const insignia = createOfficerInsignia(
+        officerRank, bodyVariant, unitTypeDef.hasShield, SoldierMeshFactory.getTier(), clothSlot(),
+        body.userData.officerBuild);
+      // No extra scaling: the goblin kit re-cuts itself to the build's own
+      // waist, upper torso, slouch and back profile from
+      // body.userData.officerBuild (OfficerInsignia.js goblinFit), so a runt's
+      // harness vest sits on its chest instead of its head. A body that
+      // publishes no build keeps the stock fit, exactly as before.
+      body.add(insignia);
     }
 
     // Banner (see BannerBuilder.js): the pole is gripped in the free

@@ -38,6 +38,17 @@ const STRAP_T = 0.011;
 const PANEL_LOW = 0.435;       // chest-space span of the leather back piece
 const PANEL_HIGH = 0.640;
 
+// The heights above are the stock tall build's. A shorter build's upper torso
+// is shorter, so its panel, belt and braces must ride the same FRACTION of it:
+// at stock height the panel's top clears a runt's shoulders and lands on its
+// head. OfficerInsignia's goblinFit() publishes the height ratio as f.hk; the
+// other fits carry no hk and are already written in their own body's frame.
+const STOCK_WAIST = 0.40;
+
+function chestY(f, stockY) {
+  return f.waistY + (stockY - STOCK_WAIST) * (f.hk === undefined ? 1 : f.hk);
+}
+
 // Chest space (the kit's tilted upper body) -> body space.
 function toBody(f, x, y, z) {
   const ry = y - f.waistY;
@@ -112,24 +123,30 @@ const BRACE_PATH = [
 ];
 
 function addVest(add, f, captain) {
+  const panelLow = chestY(f, PANEL_LOW);
+  const panelHigh = chestY(f, PANEL_HIGH);
+  const beltY = chestY(f, BELT_Y);
   // Back panel: an open shell around the rear arc of the torso, so it curves
   // with the body instead of hovering as a slab. Three.js lays a cylinder's
   // theta 0 at +Z, so PI is dead centre of the back.
-  const rLow = surfaceR(f, captain, PANEL_LOW) + 0.009;
-  const rHigh = surfaceR(f, captain, PANEL_HIGH) + 0.009;
-  const mid = toBody(f, 0, (PANEL_LOW + PANEL_HIGH) / 2, 0);
-  add(new THREE.CylinderGeometry(rHigh, rLow, PANEL_HIGH - PANEL_LOW, 10, 1, true,
+  const rLow = surfaceR(f, captain, panelLow) + 0.009;
+  const rHigh = surfaceR(f, captain, panelHigh) + 0.009;
+  const mid = toBody(f, 0, (panelLow + panelHigh) / 2, 0);
+  add(new THREE.CylinderGeometry(rHigh, rLow, panelHigh - panelLow, 10, 1, true,
     Math.PI - 1.15, 2.3), LEATHER_DARK, [mid.x, mid.y, mid.z, f.tilt, 0, 0]);
 
-  const beltR = surfaceR(f, captain, BELT_Y) + 0.010;
-  const beltMid = toBody(f, 0, BELT_Y, 0);
+  const beltR = surfaceR(f, captain, beltY) + 0.010;
+  const beltMid = toBody(f, 0, beltY, 0);
   add(new THREE.TorusGeometry(beltR, STRAP_T * 0.55, 5, 16), LEATHER,
     [beltMid.x, beltMid.y, beltMid.z, Math.PI / 2 + f.tilt, 0, 0]);
 
   for (const side of [-1, 1]) {
-    const pts = BRACE_PATH.map(([y, u, face]) => (face === 0
-      ? toBody(f, side * (surfaceR(f, captain, y) + 0.008) * u, y, 0)
-      : onTorso(f, captain, y, side * u, face, 0.011)));
+    const pts = BRACE_PATH.map(([y, u, face]) => {
+      const cy = chestY(f, y);
+      return face === 0
+        ? toBody(f, side * (surfaceR(f, captain, cy) + 0.008) * u, cy, 0)
+        : onTorso(f, captain, cy, side * u, face, 0.011);
+    });
     for (let i = 0; i < pts.length - 1; i++) {
       addBar(add, pts[i], pts[i + 1], STRAP_W, STRAP_T, LEATHER);
     }
@@ -142,18 +159,24 @@ function addVest(add, f, captain) {
 // The wooden spine the pole is lashed to, the struts that hold it off the
 // vest, the two cord lashings and the socket cup under the pole's butt.
 function addBatten(add, f, captain, at, lean, radius) {
+  const hk = f.hk === undefined ? 1 : f.hk;
+  const panelLow = chestY(f, PANEL_LOW);
+  const panelHigh = chestY(f, PANEL_HIGH);
   const mid = at(BATTEN_FOOT + BATTEN_LEN / 2, radius + BATTEN_T / 2);
   add(new THREE.BoxGeometry(BATTEN_W, BATTEN_LEN, BATTEN_T), WOOD,
     [mid.x, mid.y, mid.z, -lean, 0, 0]);
 
   // Struts from the batten back onto the vest panel, at the two heights where
   // it is lashed. The vest end is found by matching body height, so the strut
-  // always lands on the panel however the fit is shaped.
+  // always lands on the panel however the fit is shaped — the stock build's
+  // 0.47..0.66 band is stretched with the torso, or a short build's struts
+  // would miss its own, lower panel entirely.
+  const bandLow = f.waistY + 0.07 * hk;
+  const bandSpan = 0.19 * hk;
   for (const d of [BATTEN_FOOT + 0.028, BATTEN_FOOT + BATTEN_LEN - 0.028]) {
     const outer = at(d, radius + BATTEN_T);
-    const chestY = PANEL_LOW + (PANEL_HIGH - PANEL_LOW)
-      * Math.min(1, Math.max(0, (outer.y - 0.47) / 0.19));
-    const inner = onTorso(f, captain, chestY, 0, -1, 0.012);
+    const t = Math.min(1, Math.max(0, (outer.y - bandLow) / bandSpan));
+    const inner = onTorso(f, captain, panelLow + (panelHigh - panelLow) * t, 0, -1, 0.012);
     addBar(add, inner, outer, 0.030, 0.014, WOOD_DARK);
   }
 

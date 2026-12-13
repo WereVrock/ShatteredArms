@@ -107,11 +107,50 @@ FITS.orc = {
 // The dwarf officer's plate, for the beard that has to lie on it (DwarfBeard.js).
 export const DWARF_OFFICER_CHEST = { profile: FITS.dwarf.chest, depth: FITS.dwarf.depth };
 
-function fitFor(bodyVariant) {
+// The stock tall build's upper torso, in the body space FITS.goblin is written
+// in. Every goblin fit below is that stock fit re-cut to the build's own
+// height and width: a runt's upper torso is 0.19 tall over a 0.26 waist, so a
+// kit laid out for the tall build (0.26 over 0.40) put the harness vest's top
+// past the shoulders and onto its head.
+const GOBLIN_STOCK = { waistY: 0.40, upperHeight: 0.26 };
+
+function goblinFit(build) {
+  const stock = FITS.goblin;
+  if (!build) return stock;
+  const k = build.upperHeight / GOBLIN_STOCK.upperHeight;
+  const s = build.torsoScale;
+  const y = (stockY) => build.waistY + (stockY - GOBLIN_STOCK.waistY) * k;
+  return {
+    ...stock,
+    waistY: build.waistY,
+    tilt: build.slouch,
+    // The head keeps the race's fixed radius on every build, so it is moved to
+    // this body's head, never scaled.
+    headY: build.headY,
+    headZ: build.headZ,
+    // Part sizes (plate bands, buckles) follow the body's height; the chest
+    // profile follows both its height and its width.
+    k: stock.k * k,
+    chest: stock.chest.map(([r, y0]) => [r * s, y(y0)]),
+    torso: build.torso,
+    shoulderX: stock.shoulderX * s,
+    shoulderY: y(stock.shoulderY),
+    pauldronR: stock.pauldronR * k,
+    collarY: y(stock.collarY),
+    collarR: stock.collarR * s,
+    backZ: stock.backZ * s,
+    frontZ: stock.frontZ * s,
+    // Vertical stretch for OfficerPoleHarness: its panel, belt and braces are
+    // written at stock heights too and must ride the same shortened torso.
+    hk: k
+  };
+}
+
+function fitFor(bodyVariant, build) {
+  if (bodyVariant === 'goblin' || bodyVariant === 'goblinSlave') return goblinFit(build);
   if (bodyVariant === 'elf' || bodyVariant === 'dwarf' || bodyVariant === 'orc') return FITS[bodyVariant];
   if (bodyVariant === 'hobgoblin') return FITS.hobgoblin;
   if (bodyVariant === 'goblinElite') return FITS.elite;
-  if (bodyVariant === 'goblin' || bodyVariant === 'goblinSlave') return FITS.goblin;
   return FITS.human;
 }
 
@@ -418,9 +457,16 @@ function addPlate(add, f, captain) {
 // `tier` is the model LOD; only the skull helmet reads it (the tier-0 head is
 // a different shape). Tier 0 is falsy, so compare it, never test truthiness.
 // `clothSlot` picks the captain's cape's phase in the wind (ClothSheet.js).
-export function createOfficerInsignia(rank, bodyVariant, hasShield = false, tier = 1, clothSlot = 0) {
-  const f = fitFor(bodyVariant);
-  const variantKey = Object.keys(FITS).find(k => FITS[k] === f);
+export function createOfficerInsignia(rank, bodyVariant, hasShield = false, tier = 1, clothSlot = 0, build = null) {
+  // `build` is the goblin body's own proportions (GoblinBodyBuilder
+  // userData.officerBuild). Unset for every other variant, which keep their
+  // authored fit.
+  const f = fitFor(bodyVariant, build);
+  // Goblin kits are cut per build, so the build name is part of the key; the
+  // other variants keep one kit each, found by identity as before.
+  const variantKey = (bodyVariant === 'goblin' || bodyVariant === 'goblinSlave')
+    ? `goblin.${build ? build.name : 'tall'}`
+    : Object.keys(FITS).find(k => FITS[k] === f);
   const heldInHand = !!f.skullPole && !hasShield;
   const t0 = f.skullHelmet && tier === 0;
   const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}.${heldInHand}.${t0}`,

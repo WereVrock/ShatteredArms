@@ -60,13 +60,58 @@
 <div id="armyBar"></div>
 <canvas id="renderCanvas"></canvas>
 
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+<!-- three.js is fetched once as text and handed to the module graph as a
+     blob: URL: a plain CDN import map emits a cross-origin <script>, which a
+     strict page CSP (script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:)
+     refuses, while importing the same source from a blob: URL stays inside
+     the policy.
+     Sources are tried CDN first — the normal path, and the only one that
+     works when no vendor copy has been downloaded yet. vendor/three.module.js
+     is the offline fallback (drop it there with three-indir.bat). If both
+     fail, the boot screen names the fix. -->
+<script>
+(function boot() {
+  var LOCAL = 'vendor/three.module.js';
+  var CDN = 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+  // Both sources failed. Name the missing file and where it belongs — the
+  // generic "failed to load" left the player with no next step.
+  function bootFailed() {
+    var title = document.querySelector('#bootLoading .bl-title');
+    if (title) title.textContent = 'three.js missing — see three-indir.html';
   }
-}
+
+  // Import map first, then the entry module — bare "three" specifiers only
+  // resolve when the map is registered before any module load starts.
+  function start(threeUrl) {
+    var map = document.createElement('script');
+    map.type = 'importmap';
+    map.textContent = JSON.stringify({ imports: { three: threeUrl } });
+    document.head.appendChild(map);
+
+    var main = document.createElement('script');
+    main.type = 'module';
+    main.src = 'src/main.js';
+    document.head.appendChild(main);
+  }
+
+  function loadEngine(url, onFail) {
+    fetch(url, { mode: 'cors', credentials: 'omit' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.text();
+      })
+      .then(function (src) {
+        start(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      })
+      .catch(onFail);
+  }
+
+  // CDN first: it is the normal path. Probing the vendored copy first logged a
+  // 404 on every online boot, and the browser test treats that as a failure.
+  // The vendored file is only reached when the CDN is unreachable.
+  loadEngine(CDN, function () { loadEngine(LOCAL, bootFailed); });
+})();
 </script>
-<script type="module" src="src/main.js"></script>
 </body>
 </html>

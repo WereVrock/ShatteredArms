@@ -87,7 +87,11 @@ export function createRagMaterial(teamColor) {
 // pelvis). Belt and every strip share the same rag material, so they merge
 // into a single Mesh.
 export function createWaistRags(ragMat, { waistY, waistRadius, cachePrefix }) {
-  const geo = cachedGeometry(`${cachePrefix}.waistRagsGeo`, () =>
+  // The measurements are part of the key, not just the prefix: elite and
+  // slave goblins reuse the stock 'goblin' namespace, so a prefix alone can
+  // hand one body the cloth cut for another waist.
+  const key = `${cachePrefix}.waistRagsGeo.${waistY.toFixed(3)}.${waistRadius.toFixed(3)}`;
+  const geo = cachedGeometry(key, () =>
     buildWaistRagsGeometry({ waistY, waistRadius }));
 
   return new THREE.Mesh(geo, ragMat);
@@ -196,7 +200,11 @@ export function createLoincloth(ragMat, {
   arcRad      = 1.10,
   flare       = 1.35
 }) {
-  const geo = cachedGeometry(`${cachePrefix}.loinclothGeo`, () =>
+  // Same reasoning as createWaistRags: the cut parameters belong in the key,
+  // so two builds that share a prefix cannot wear each other's loincloth.
+  const key = `${cachePrefix}.loinclothGeo.${waistY.toFixed(3)}.${waistRadius.toFixed(3)}`
+    + `.${lengthScale}.${arcRad}.${flare}`;
+  const geo = cachedGeometry(key, () =>
     buildLoinclothGeometry({ waistY, waistRadius, lengthScale, arcRad, flare }));
 
   return new THREE.Mesh(geo, ragMat);

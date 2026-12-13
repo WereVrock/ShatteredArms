@@ -36,7 +36,11 @@ static createForWeaponType(weaponType, bodyVariant, useClub = false, teamColor =
       return SoldierMeshFactory.createBow();
     }
     if (weaponType === 'lance') {
-      return SoldierMeshFactory.createLance(teamColor, lancePennonSlot(SoldierMeshFactory.getSeed()));
+      // Skeleton riders carry a bare lance: no pennon.
+      const pennonSlot = bodyVariant === 'skeleton'
+        ? null
+        : lancePennonSlot(SoldierMeshFactory.getSeed());
+      return SoldierMeshFactory.createLance(teamColor, pennonSlot);
     }
     if (weaponType === 'giantClub') return SoldierMeshFactory.createGiantClub();
     if (weaponType === 'sword') {

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>three.js indir</title>
+<style>
+  body { font-family: system-ui, 'Segoe UI', sans-serif; background: #0a0f17; color: #cde;
+    max-width: 720px; margin: 40px auto; padding: 0 20px; line-height: 1.5; }
+  h1 { color: #d0b878; font-size: 20px; letter-spacing: 2px; text-transform: uppercase; }
+  a.dl { display: inline-block; margin: 6px 0; padding: 8px 14px; background: #1c2f12;
+    border: 1px solid #4a8a3a; border-radius: 4px; color: #d0f0c0; text-decoration: none; }
+  a.dl:hover { background: #2a4a1c; }
+  code { background: #1a2433; padding: 2px 6px; border-radius: 3px; color: #e8d8a0; }
+  pre { background: #1a2433; padding: 12px; border-radius: 4px; overflow-x: auto; }
+  .note { color: #8aa; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>three.js indir</h1>
+<p>Bu sayfa, oyunun ihtiyaç duyduğu iki dosyayı indirmen için. İndirdikten sonra
+   <strong>proje kökündeki <code>vendor/</code> klasörüne</strong> koy (klasör yoksa oluştur).
+   Dosya adları <em>tam olarak</em> şöyle olmalı:</p>
+
+<p>
+  <a class="dl" href="https://unpkg.com/three@0.160.0/build/three.module.js"
+     download="three.module.js">1) three.module.js</a><br>
+  <a class="dl" href="https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js"
+     download="OrbitControls.js">2) OrbitControls.js</a>
+</p>
+
+<p class="note">İndirme bağlantıları çalışmıyorsa (ağ yoksa) komut satırından:</p>
+<pre>mkdir vendor
+curl -L -o vendor/three.module.js https://unpkg.com/three@0.160.0/build/three.module.js
+curl -L -o vendor/OrbitControls.js https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js</pre>
+
+<p class="note">PowerShell karşılığı:</p>
+<pre>New-Item -ItemType Directory -Force vendor
+Invoke-WebRequest https://unpkg.com/three@0.160.0/build/three.module.js -OutFile vendor/three.module.js
+Invoke-WebRequest https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js -OutFile vendor/OrbitControls.js</pre>
+
+<p>İki dosya <code>vendor/</code> altına geldiğinde <code>index.html</code> ve
+   <code>models-test.html</code> açılır. Bu sayfa yalnızca bir kez kullanılır; sonra silebilirsin.</p>
+</body>
+</html>
