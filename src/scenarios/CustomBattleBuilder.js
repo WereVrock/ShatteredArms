@@ -5,7 +5,7 @@
 // the main menu's Custom Battle setup screen.
 //
 // Roster entry shape (matches CampaignBattleBuilder's):
-//   { id, typeId, aliveCount, maxCount, isUndead }
+//   { id, typeId, aliveCount, maxCount }
 //
 // playerTeamId is 'blue', 'red', or null. null puts BOTH teams under AI
 // control (spectator mode). aiTeamIds is derived from it — every team that

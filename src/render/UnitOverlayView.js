@@ -166,7 +166,8 @@ export class UnitOverlayView {
     for (const [unitId, unit] of unitsById) {
       const alive = unit.getAliveSoldiers();
 
-      if (alive.length === 0 || !showAnything) {
+      // Skeletons split off by an abandon get no unit card either.
+      if (alive.length === 0 || !showAnything || unit.animatedFreed) {
         const existing = this._entriesByUnitId.get(unitId);
         if (existing) existing.group.visible = false;
         continue;
@@ -262,7 +263,7 @@ export class UnitOverlayView {
       // isThrall flag. Thralls get a blood-drop icon on their banner.
       const isThrallUnit = lead && lead.isThrall === true;
       billboard = new ShieldBillboard(
-        typeDef, unit.isUndead, unit.teamId, isThrallUnit
+        typeDef, unit.teamId, isThrallUnit
       );
       // Initial position at the base anchor; real Y set every frame in
       // _updateEntry via getAnchorOffset().
@@ -455,9 +456,8 @@ export class UnitOverlayView {
           targetLift = entry._liftCacheTarget;
         } else {
           const terrain = ActiveTerrain.get();
-          targetLift = computeBannerLift(
-            anchorX, anchorZ, cam, terrain, SHIELD_BOTTOM_Y
-          );
+          // Banners draw over trees now, so no lift (and no chain) is needed.
+          targetLift = 0;
           entry._liftCacheKey = cacheKey;
           entry._liftCacheTarget = targetLift;
         }
@@ -514,8 +514,9 @@ export class UnitOverlayView {
       const spriteLocalY = Math.min(wantedY, Math.max(half, topY - half));
       sprite.position.y = spriteLocalY;
       const clamped = spriteLocalY < wantedY - 0.05;
-      sprite.material.depthTest = !clamped;
-      sprite.renderOrder = clamped ? 3 : 0;
+      // Banners are always drawn over trees (no depth test), like the chain.
+      sprite.material.depthTest = false;
+      sprite.renderOrder = 3;
       const shownLift = Math.max(0, entry._currentLift - (wantedY - spriteLocalY));
 
       // Chain. Shown only when the banner has been lifted above the

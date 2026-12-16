@@ -41,6 +41,7 @@
 // replacement for unitIconSvg when the target is the world banner.
 
 import { isCavalry } from '../config/UnitClasses.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 import { beastKind, beastLayer, megabowLayer, BEAST_CENTERS } from './UnitIconBeasts.js';
 
 const VIEWBOX = '0 0 100 100';
@@ -270,12 +271,13 @@ function centerScaleTranslate(center, scale) {
 // --- composer -------------------------------------------------------------
 
 // Returns the banner silhouette SVG markup for the given unit.
-// Signature matches unitIconSvg in UnitIcon.js (unitTypeDef, isUndead),
+// Signature matches unitIconSvg in UnitIcon.js (unitTypeDef),
 // so callers can swap one for the other freely.
 //
 // unitTypeDef fields read: hasShield, weaponType, race, bodyVariant,
 // championBodyVariant.
-export function unitBannerIconSvg(unitTypeDef, isUndead) {
+export function unitBannerIconSvg(unitTypeDef) {
+  const isUndead = isUndeadType(unitTypeDef);
   const isCav = unitTypeDef && isCavalry(unitTypeDef);
   const isWarlord = unitTypeDef && (
     unitTypeDef.bodyVariant === 'goblinWarlord'
@@ -306,7 +308,7 @@ export function unitBannerIconSvg(unitTypeDef, isUndead) {
   }
 
   // --- Animal units: horse / hound head or chargob silhouette ------------
-  const beast = beastKind(unitTypeDef, isUndead);
+  const beast = beastKind(unitTypeDef);
   if (beast) {
     const framed = hasShield && beast !== 'chargob';
     return svgWrapper(

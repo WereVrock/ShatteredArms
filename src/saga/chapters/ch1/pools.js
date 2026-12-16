@@ -1,9 +1,12 @@
+import { legacySkeletonTypeId } from '../../../config/SkeletonMigration.js';
+
 // ===== ch1/pools.js =====
 // Chapter 1, the randomly drawn nodes (pools A to E, west to east) and the
 // random companion. Each is a short, self-contained scene with a cost.
 // Every day costs 1 food on top of the day itself.
-const U = (typeId, n) => ({ typeId, isUndead: true, n });
-const L = (typeId, n) => ({ typeId, isUndead: false, n });
+// U = a skeleton of that human line (faction types `skeleton*`), L = a living one.
+const U = (typeId, n) => ({ typeId: legacySkeletonTypeId(typeId) || typeId, n });
+const L = (typeId, n) => ({ typeId, n });
 
 // A camp: rest, patch up, or call replacements out of the tribe.
 function camp({ title, blurb, lines, food = 2 }) {

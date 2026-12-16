@@ -38,7 +38,7 @@ import { AIConfig } from '../config/AIConfig.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
 import { getTierConfig, DEFAULT_AI_TIER } from '../config/AITierConfig.js';
-import { isCavalry as isCavalryClass, isCavalryForAI as isCavalryForAIClass, isRanged as isRangedClass, isSwordsmen as isSwordsmenClass, getRangedRange } from '../config/UnitClasses.js';
+import { usesCavalryTactics as isCavalryClass, isCavalryForAI as isCavalryForAIClass, isRanged as isRangedClass, isSwordsmen as isSwordsmenClass, getRangedRange } from '../config/UnitClasses.js';
 import { PlanScheduler } from './PlanScheduler.js';
 import { ThreatMap } from './ThreatMap.js';
 import { InfluenceMap } from './InfluenceMap.js';
@@ -415,7 +415,7 @@ tick() {
         this._decide();
         const foes = this.allUnits.filter(u => u.teamId !== this.teamId);
         HoundDirector.update(this.teamUnits, foes);
-        ChargobDirector.update(this.teamUnits, foes);
+        ChargobDirector.update(this.teamUnits, foes, this.tickCounter);
         RootDirector.update(this.teamUnits, foes);
         AIProfiler.mark('unitLoop');
         AIProfiler.add('DECIDE total', _tD);
@@ -1083,6 +1083,13 @@ tick() {
       // they rally — the check runs every cycle, so they resume
       // normal behavior the moment morale recovers.
       if (this._isMostlyRouting(unit)) continue;
+
+      // Swordsmen following a released chargob beast (ChargobDirector) keep
+      // their attack order until it runs out or the target is gone.
+      if (unit._aiFollowUntil > this.tickCounter) {
+        if (enemyUnits.some(u => u.id === unit._aiFollowVictimId && !u.isDefeated())) continue;
+        unit._aiFollowUntil = 0;
+      }
 
       // In-combat units normally skip AI decision-making — they're busy
       // fighting and any order the behavior layer issues would be ignored

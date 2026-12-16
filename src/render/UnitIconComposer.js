@@ -20,6 +20,7 @@ import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
 import { ShieldViewFactory } from './ShieldViewFactory.js';
 import { isCavalry } from '../config/UnitClasses.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 import { LodTier } from './LodConfig.js';
 
 // Longest dimension the weapon is scaled to fill. The camera frame is
@@ -41,10 +42,11 @@ export class UnitIconComposer {
   // Returns a fresh THREE.Group containing the whole icon. Caller owns the
   // group and is responsible for adding it to a scene and disposing it.
   //
-  // isUndead drives the skull accent. weaponType and hasShield/isCavalry
+  // The type's race (skeleton faction) drives the skull accent. weaponType and hasShield/isCavalry
   // drive the rest — see the class comment for the field names this relies
   // on (they mirror what SoldierView already reads).
-  static compose(unitTypeDef, isUndead) {
+  static compose(unitTypeDef) {
+    const isUndead = isUndeadType(unitTypeDef);
     // Icons are one-off renders with no distance to the camera — always
     // Detailed. The tier is a global signal read by the builders, so it
     // must be set before the first builder call below.
@@ -76,9 +78,14 @@ export class UnitIconComposer {
     }
 
     // Weapon — the main element, centered at origin, in front of the shield.
-    const weapon = WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, false, undefined, unitTypeDef.weaponModel);
-    this._orientWeapon(weapon);
-    this._scaleWeaponToFit(weapon);
+    // A shield-bash type (twin-shield dwarf) has no weapon: a second shield stands in.
+    const weapon = unitTypeDef.shieldAttack
+      ? this._centerAndPlace(ShieldViewFactory.createForBodyVariant(bodyVariant), 0, 0, 0, SHIELD_SCALE)
+      : WeaponViewFactory.createForWeaponType(unitTypeDef.weaponType, bodyVariant, false, undefined, unitTypeDef.weaponModel);
+    if (!unitTypeDef.shieldAttack) {
+      this._orientWeapon(weapon);
+      this._scaleWeaponToFit(weapon);
+    }
     group.add(weapon);
 
     // Horse head — right side, slightly behind the weapon so any overlap

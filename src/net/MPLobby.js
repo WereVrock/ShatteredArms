@@ -22,7 +22,7 @@
 import { PlayableScenarios } from '../scenarios/PlayableScenarios.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { UnitFamilies } from '../campaign/UnitFamilies.js';
-import { raceSupportsUndead } from '../config/RaceConfig.js';
+import { legacySkeletonTypeId } from '../config/SkeletonMigration.js';
 import { previewPower } from '../campaign/UnitPreview.js';
 import { unitIconSvg } from '../ui/UnitIcon.js';
 import { baseSizeFor, sizeStateOf, stepSoldierCount } from '../scenarios/RosterScaling.js';
@@ -81,7 +81,7 @@ export class MPLobby {
     };
 
     // Own roster (custom mode only). Entries:
-    //   { id, typeId, isUndead, aliveCount, maxCount }
+    //   { id, typeId, aliveCount, maxCount }
     // Peer's roster arrives via lobby-roster and is stored for display
     // only — never mutated locally.
     this._myRoster = [];
@@ -364,7 +364,7 @@ export class MPLobby {
   // AI, Custom Battle, campaign pricing and the in-battle score all read.
   _entryPower(entry) {
     const typeDef = UnitTypes[entry.typeId];
-    return typeDef ? previewPower(typeDef, entry.isUndead, entry.aliveCount) : 0;
+    return typeDef ? previewPower(typeDef, entry.aliveCount) : 0;
   }
 
   _rosterPower(roster) {
@@ -383,16 +383,21 @@ export class MPLobby {
 
   // --- roster editing -------------------------------------------------------
 
-  _addUnit(typeId) {
+  // The skeleton toggle swaps a living type for its skeleton counterpart
+  // (types with none, e.g. goblins, stay as they are).
+  _typeIdForMode(typeId) {
+    return (this._skeletonMode && legacySkeletonTypeId(typeId)) || typeId;
+  }
+
+  _addUnit(baseTypeId) {
+    const typeId = this._typeIdForMode(baseTypeId);
     const typeDef = UnitTypes[typeId];
     if (!typeDef) return;
     const size = baseSizeFor(typeDef);
-    const isUndead = this._skeletonMode && raceSupportsUndead(typeDef);
 
     const entry = {
       id: `mp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       typeId,
-      isUndead,
       aliveCount: size,
       maxCount: size
     };
@@ -887,17 +892,16 @@ export class MPLobby {
     return wrap;
   }
 
-  _buildPaletteCard(typeId) {
-    const typeDef = UnitTypes[typeId];
+  _buildPaletteCard(baseTypeId) {
+    const typeDef = UnitTypes[this._typeIdForMode(baseTypeId)];
     if (!typeDef) return document.createElement('div');
-    const isUndead = this._skeletonMode && raceSupportsUndead(typeDef);
 
     const card = document.createElement('div');
     card.className = 'mpl-pal-card';
 
     const icon = document.createElement('div');
     icon.className = 'mpl-pal-icon';
-    icon.innerHTML = unitIconSvg(typeDef, isUndead);
+    icon.innerHTML = unitIconSvg(typeDef);
     card.appendChild(icon);
 
     const name = document.createElement('div');
@@ -905,7 +909,7 @@ export class MPLobby {
     name.textContent = typeDef.displayName;
     card.appendChild(name);
 
-    card.addEventListener('click', () => this._addUnit(typeId));
+    card.addEventListener('click', () => this._addUnit(baseTypeId));
     return card;
   }
 
@@ -916,7 +920,7 @@ export class MPLobby {
 
     const label = document.createElement('span');
     label.className = 'mpl-roster-name';
-    label.textContent = `${entry.isUndead ? 'Sk. ' : ''}${typeDef?.displayName || entry.typeId}`;
+    label.textContent = typeDef?.displayName || entry.typeId;
     label.title = label.textContent;
     item.appendChild(label);
 

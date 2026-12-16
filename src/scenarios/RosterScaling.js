@@ -7,7 +7,7 @@
 // (base 30) goes 30 -> 60 -> 90 -> ... A unit cannot be stepped down below
 // its base size.
 //
-// The entry shape ({ id, typeId, isUndead, aliveCount, maxCount }) is
+// The entry shape ({ id, typeId, aliveCount, maxCount }) is
 // unchanged, so persisted setups and network roster messages stay
 // compatible.
 //
@@ -17,7 +17,7 @@
 import { UnitTypes } from '../config/UnitTypes.js';
 import { CampaignConfig } from '../campaign/CampaignConfig.js';
 import { raceOf } from '../config/RaceConfig.js';
-import { MAX_UPGRADES } from '../campaign/UnitSize.js';
+import { maxUpgradesFor } from '../campaign/UnitSize.js';
 
 // Human baseline used when a type has no explicit defaultSizes entry.
 const HUMAN_BASELINE_SIZE = 15;
@@ -40,16 +40,17 @@ export function sizeStateOf(entry) {
   const typeDef = UnitTypes[entry.typeId];
   const count = Math.max(1, entry.aliveCount || 1);
   const base = typeDef ? baseSizeFor(typeDef) : count;
-  return { base, count, canDecrease: count > base, canIncrease: count + base <= base * (MAX_UPGRADES + 1) };
+  const max = base * (maxUpgradesFor(entry.typeId) + 1);
+  return { base, count, max, canDecrease: count > base, canIncrease: count + base <= max };
 }
 
 // Moves the entry up or down by one base size, mutating it in place.
 // Returns true when the counts actually changed.
 export function stepSoldierCount(entry, delta) {
-  const { base, count, canDecrease } = sizeStateOf(entry);
+  const { base, count, max, canDecrease, canIncrease } = sizeStateOf(entry);
 
   let next = count;
-  if (delta > 0) next = Math.min(count + base, base * (MAX_UPGRADES + 1));
+  if (delta > 0 && canIncrease) next = Math.min(count + base, max);
   else if (canDecrease) next = Math.max(base, count - base);
 
   if (entry.aliveCount === next && entry.maxCount === next) return false;

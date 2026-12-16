@@ -15,7 +15,7 @@
 import { UnitFamilies } from './UnitFamilies.js';
 import { CampaignConfig } from './CampaignConfig.js';
 
-// Returns [{ typeId, isUndead }, ...]. `roster` is accepted for API
+// Returns [{ typeId }, ...]. `roster` is accepted for API
 // compatibility with the previous signature and is currently unused.
 // `excludeTypeIds` drops specific type ids from every roll — used once the
 // goblin campaign's free slave army unlocks (see
@@ -39,21 +39,21 @@ export function generateRewards(roster, modifiers = null, armyRace = 'free', exc
   // than appending keeps the offer count stable across champions.
   if (modifiers?.guaranteedGoblinOffer
       && !offers.some(o => UnitFamilies.isGoblinTypeId(o.typeId))) {
-    offers[offers.length - 1] = UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace, excludeTypeIds });
+    offers[offers.length - 1] = UnitFamilies.randomGoblinOffer({ armyRace, excludeTypeIds });
   }
 
   const hasGoblin = offers.some(o => UnitFamilies.isGoblinTypeId(o.typeId));
   if (!hasGoblin) return offers;
 
   // Guaranteed goblin slot.
-  offers.push(UnitFamilies.randomGoblinOffer({ skeletonChance, armyRace, excludeTypeIds }));
+  offers.push(UnitFamilies.randomGoblinOffer({ armyRace, excludeTypeIds }));
 
   // Optional duplicate-goblin slot.
   if (Math.random() < CampaignConfig.rewardDuplicateGoblinChance) {
     const goblins = offers.filter(o => UnitFamilies.isGoblinTypeId(o.typeId));
     if (goblins.length > 0) {
       const source = goblins[Math.floor(Math.random() * goblins.length)];
-      offers.push({ typeId: source.typeId, isUndead: source.isUndead });
+      offers.push({ typeId: source.typeId });
     }
   }
 

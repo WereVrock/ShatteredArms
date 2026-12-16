@@ -1,13 +1,29 @@
 // ===== TerrainHeightGenerator.js =====
-import { TerrainType } from '../config/TerrainConfig.js';
+import { TerrainType, TerrainConfig } from '../config/TerrainConfig.js';
 import { fbm } from './TerrainNoise.js';
+import { TerrainMountains } from './TerrainMountains.js';
 
-// Total relief (valley floor to hilltop) per preset, in world units. The
-// biome field scales it locally (see BiomeField.reliefMultAt).
-// Lowered (was 4 / 8 / 14): the ground was too rugged for soldiers to cross.
-const RELIEF = { open: 3, normal: 5.5, rough: 9 };
-// Blur passes over the finished hills; they round off the steepest flanks.
-const HILL_SMOOTH_PASSES = 2;
+// Hill styles, picked by TerrainConfig.elevation.hillStyle (or ?hills=name):
+//   original: before 7 Dec (tall, rugged hills everywhere, no spearman ground).
+//   soft:     7 Dec change (low, wide, blurred hills everywhere, nothing hurts spears).
+//   varied:   flat stretches with separate real hills; some regions almost flat.
+// relief = total height per preset (the biome field scales it locally, see
+// BiomeField.reliefMultAt); freq = hill pattern frequency; smooth = blur
+// passes over the finished hills; lo/hi = noise band mapped to 0..1 (a higher
+// lo leaves more flat ground between hills); macro = regional mask that scales
+// relief by (1-macro)..(1+macroBoost), so one part of the map is plain and another hilly.
+// Measured (normal preset, 8 seeds, 30x30 blocks): 'original' had 3% fully flat
+// blocks (nowhere for spearmen), 'soft' 41% flat but nothing rough, 'varied'
+// 41% flat, ~9% rough, ~2% steep.
+export const HILL_STYLES = {
+  original: { relief: { open: 4, normal: 8, rough: 14 }, freq: 0.030, smooth: 0, lo: 0.3, hi: 0.7, macro: 0 },
+  soft:     { relief: { open: 3, normal: 5.5, rough: 9 }, freq: 0.024, smooth: 2, lo: 0.3, hi: 0.7, macro: 0 },
+  varied:   { relief: { open: 3.5, normal: 8.5, rough: 13 }, freq: 0.028, smooth: 1, lo: 0.47, hi: 0.66,
+              macro: 0.8, macroBoost: 0.3, macroFreq: 0.007 }
+};
+function styleOf() {
+  return HILL_STYLES[TerrainConfig.elevation.hillStyle] || HILL_STYLES.varied;
+}
 // Hills fade to flat over this distance at the generated region's border.
 const EDGE_FADE = 40;
 // Lake level as a fraction of the preset relief.
@@ -32,7 +48,13 @@ function smoothstep(e0, e1, x) {
 
 export const TerrainHeightGenerator = {
   reliefFor(preset) {
-    return RELIEF[preset] ?? RELIEF.normal;
+    const r = styleOf().relief;
+    return r[preset] ?? r.normal;
+  },
+
+  // Mountain size factor of a preset (open fewer/lower, rough more), capped.
+  mountainScale(preset) {
+    return Math.min(1.3, this.reliefFor(preset) / HILL_STYLES.varied.relief.normal);
   },
 
   // Water (or lava) surface height for a relief.
@@ -46,14 +68,28 @@ export const TerrainHeightGenerator = {
     // 0.010 produced one giant ridge across the whole map.
     // 0.030 gives several hills of playable size.
     // 0.024: broader hills, so the same height gives gentler slopes.
-    const n = fbm(x * 0.024, z * 0.024, seed * 5 + 11);
-    const v = (n - 0.3) / 0.4;
+    // Style table above holds the frequency and the flat/hill band.
+    const st = styleOf();
+    const n = fbm(x * st.freq, z * st.freq, seed * 5 + 11);
+    const v = (n - st.lo) / (st.hi - st.lo);
     return v < 0 ? 0 : (v > 1 ? 1 : v);
   },
 
+  // Regional relief scale (1 when the style has no macro mask): plain
+  // stretches next to hilly ones give the map places that differ.
+  macroMult(x, z, seed) {
+    const st = styleOf();
+    if (!st.macro) return 1;
+    const m = fbm(x * st.macroFreq, z * st.macroFreq, seed * 7 + 3);
+    return (1 - st.macro) + (st.macro + st.macroBoost) * smoothstep(0.35, 0.62, m);
+  },
+
   // reliefMultAt(x, z) -> number scales the hill height locally (biomes).
-  generate(terrain, { seed, preset, region, reliefMultAt = null }) {
+  generate(terrain, { seed, preset, region, reliefMultAt = null, mountains = null }) {
     const relief = this.reliefFor(preset);
+    // Mountain scale follows the preset (open fewer, rough more), capped.
+    const mScale = this.mountainScale(preset);
+    const smoothPasses = styleOf().smooth;
     const cs = terrain.cellSize;
     const b = terrain.bounds;
     const H = terrain.height;
@@ -68,11 +104,13 @@ export const TerrainHeightGenerator = {
         const edge = Math.min(x - region.minX, region.maxX - x, z - region.minZ, region.maxZ - z);
         const f = smoothstep(0, EDGE_FADE, edge);
         if (f <= 0) { H.setVertex(ix, iz, 0); continue; }
-        const mult = reliefMultAt ? reliefMultAt(x, z) : 1;
-        H.setVertex(ix, iz, this.rawHill(x, z, seed) * relief * f * mult);
+        const mult = (reliefMultAt ? reliefMultAt(x, z) : 1) * this.macroMult(x, z, seed);
+        let h = this.rawHill(x, z, seed) * relief * f * mult;
+        if (mountains) h += f * TerrainMountains.heightAt(x, z, seed, mountains, mScale, terrain.armyFocus);
+        H.setVertex(ix, iz, h);
       }
     }
-    H.smooth(ix0, ix1, iz0, iz1, HILL_SMOOTH_PASSES);
+    if (smoothPasses > 0) H.smooth(ix0, ix1, iz0, iz1, smoothPasses);
   },
 
   // Carve the terrain under water. Two passes so no water ever floats:

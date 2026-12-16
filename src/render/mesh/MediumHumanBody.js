@@ -11,6 +11,7 @@
 // changes (same seed => same look).
 import * as THREE from 'three';
 import { HelmetFactory } from '../HelmetFactory.js';
+import { HERDER_HAT, addHerderHair } from './HerderHair.js';
 import { cachedGeometry } from './MeshCache.js';
 import { NECK_HUMAN } from '../gore/HeadCut.js';
 import {
@@ -73,9 +74,21 @@ export function createMediumHumanBody(color, helmetType, seed) {
   group.add(head);
 
   // Beards only: mustache and goatee are too small to read at this distance.
-  let hairMat = null;
-  if (look.facialHair === 'shortBeard' || look.facialHair === 'fullBeard') {
-    hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
+  const hasBeard = look.facialHair === 'shortBeard' || look.facialHair === 'fullBeard';
+  const herder = helmetType === HERDER_HAT;
+  const bare = !helmetType;
+  const hairMat = herder || bare || hasBeard ? new THREE.MeshLambertMaterial({ color: look.hair, side: THREE.DoubleSide }) : null;
+  if (herder) addHerderHair(group, look.hairStyle, hairMat, HEAD_Y);
+  if (bare) {
+    // Soldier hair down to the ears (same reach as the detailed tier's cap).
+    const cap = new THREE.Mesh(cachedGeometry(`medium.hairCap.${look.hairStyle % 3}`, () =>
+      new THREE.SphereGeometry(HEAD_RADIUS + 0.002, 8, 5, Math.PI * 0.86, Math.PI * 1.28,
+        Math.PI / 2, [0.15, 0.25, 0.35][look.hairStyle % 3] * Math.PI)), hairMat);
+    cap.position.y = HEAD_Y;
+    cap.userData.goreHead = true;
+    group.add(cap);
+  }
+  if (hasBeard) {
     const beard = new THREE.Mesh(facialHairGeometry(look.facialHair), hairMat);
     beard.position.y = HEAD_Y;
     beard.userData.noShadow = true;
@@ -91,7 +104,7 @@ export function createMediumHumanBody(color, helmetType, seed) {
   // Pants band, belt, armor, scarf, sash, mantle.
   addHumanOutfit(group, look);
 
-  const helmet = HelmetFactory.createForType(helmetType, color);
+  const helmet = HelmetFactory.createForType(helmetType, color, seed);
   if (helmet) {
     helmet.userData.goreHead = true;
     group.add(helmet);

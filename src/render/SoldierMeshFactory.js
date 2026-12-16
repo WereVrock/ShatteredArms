@@ -32,6 +32,7 @@
 // the soldier's colours and clothing from it, so a soldier keeps the same look
 // when its LOD tier changes. setTier() clears the seed; callers that do not set
 // one (icons, thumbnails) get a random look.
+import { EXPERIMENTAL_TIER } from './LodConfig.js';
 import { createBlobBody } from './mesh/BlobBodyBuilder.js';
 import { createMediumHumanBody } from './mesh/MediumHumanBody.js';
 import { createSimpleHumanBody, createUltraHumanBody } from './mesh/LowHumanBodies.js';
@@ -45,6 +46,7 @@ import { createSkeletonBody } from './mesh/SkeletonBodyBuilder.js';
 import {
   createShield,
   createGoblinShield,
+  createBuckler,
   createHobgoblinShield,
   createWarlordShield,
   createDwarfShield
@@ -164,10 +166,14 @@ function seedArg() {
 // Routes one builder call to the tier-appropriate implementation, read at
 // INVOCATION time so a single SoldierMeshFactory entry can serve every tier
 // across a session.
-function pick(t1, t2, t3, t4, t0 = t1) {
+// t1000 is the Experimental tier's slot (LodTier.EXPERIMENTAL): put the model
+// under test there; without one the tier-0 (close-up) builder is used, so LOD 1000
+// = the close-up heads, helmets and weapons plus whatever is experimental.
+function pick(t1, t2, t3, t4, t0 = t1, t1000 = t0) {
   return (...args) => {
     switch (_currentTier) {
       case 0: return t0(...args);
+      case EXPERIMENTAL_TIER: return t1000(...args);
       case 2: return t2(...args);
       case 3: return t3(...args);
       case 4: return t4(...args);
@@ -177,7 +183,9 @@ function pick(t1, t2, t3, t4, t0 = t1) {
 }
 
 const _pickBlob = pick(createBlobBody, createMediumHumanBody, createSimpleHumanBody, createUltraHumanBody,
-  (color, helmetType, seed) => createBlobBody(color, helmetType, seed, true));
+  // Close-up (tier 0) and LOD 1000 share this: blocky head with the team-colour
+  // surcoat (mesh/SurcoatLook.js) over the armour.
+  (color, helmetType, seed) => createBlobBody(color, helmetType, seed, true, true));
 const _pickGoblin = pick(createGoblinBody, createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody,
   (color, seed) => createGoblinBody(color, seed, true));
 const _pickHobgoblin = pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody,
@@ -200,7 +208,11 @@ export const SoldierMeshFactory = {
   // Set the LOD tier used by subsequent builder calls. Also clears the look
   // seed, so a caller that does not call setSeed gets a random look.
   setTier(tier) { _currentTier = tier; _currentSeed = null; },
-  getTier() { return _currentTier; },
+  // The ladder tier (0-4): the Experimental tier reads as 0 (close-up models)
+  // here, so callers that index by tier or compare it stay correct.
+  getTier() { return _currentTier === EXPERIMENTAL_TIER ? 0 : _currentTier; },
+  // True for the close-up look: tier 0 and LOD 1000 (they build the same models).
+  isCloseLook() { return SoldierMeshFactory.getTier() === 0; },
   // Soldier id (or any integer) the next human / goblin body is rolled from.
   setSeed(seed) { _currentSeed = (seed === undefined) ? null : seed; },
   getSeed() { return _currentSeed; },
@@ -208,11 +220,11 @@ export const SoldierMeshFactory = {
   createBlobBody: (color, helmetType) => _pickBlob(color, helmetType, seedArg()),
   // Elf / dwarf / orc: the human body reshaped for the race (see RaceBodies.js).
   createRaceBody: (race, color, helmetType, officer) =>
-    createRaceBody(race, color, helmetType, seedArg(), _currentTier, officer),
+    createRaceBody(race, color, helmetType, seedArg(), SoldierMeshFactory.getTier(), officer),
   createGoblinBody: (color) => _pickGoblin(color, seedArg()),
   // The elite has one builder for every tier; far tiers just skip the small
   // gear (see GoblinEliteBodyBuilder).
-  createGoblinEliteBody: (color, officer) => createGoblinEliteBody(color, seedArg(), _currentTier, officer),
+  createGoblinEliteBody: (color, officer) => createGoblinEliteBody(color, seedArg(), SoldierMeshFactory.getTier(), officer),
   // Goblin slave: unique silhouette (collar, loincloth-only) at tiers 0-1
   // only (seed picks skin, head, hump and scars; tier 0 has the faceted
   // head). Tiers 2-4 fall back to the ordinary goblin's simplified bodies
@@ -238,8 +250,9 @@ export const SoldierMeshFactory = {
   createHobgoblinBody: (color) => _pickHobgoblin(color, seedArg()),
   // The Goblin Warlord is a unique character: one body for tiers 1-4, and a
   // faceted close-up look at tier 0.
-  createGoblinWarlordBody: (color) => createGoblinWarlordBody(color, _currentTier === 0),
+  createGoblinWarlordBody: (color) => createGoblinWarlordBody(color, SoldierMeshFactory.getTier() === 0),
   createShield: pick(createShield, createMediumShield, createSimpleShield, createUltraSimpleShield),
+  createBuckler: pick(createBuckler, createBuckler, createSimpleGoblinShield, createUltraSimpleShield),
   createGoblinShield: pick(createGoblinShield, createMediumGoblinShield, createSimpleGoblinShield, createUltraSimpleShield),
   // Hobgoblin and Warlord shields have only the detailed-tier builder.
   createHobgoblinShield: pick(createHobgoblinShield, createHobgoblinShield, createHobgoblinShield, createHobgoblinShield),
@@ -263,7 +276,7 @@ export const SoldierMeshFactory = {
   createLance: pick(createLance, createMediumLance, createSimpleLance, createUltraSimpleLance),
   createSword: pick(createSword, createMediumSword, createSimpleSword, createUltraSimpleSword, createSwordT0),
   // Tier 0 only: rectangular-bladed sword; other tiers fall back to the normal ones.
-  createRectSword: (small = false) => _currentTier === 0
+  createRectSword: (small = false) => SoldierMeshFactory.getTier() === 0
     ? createRectSwordT0(small ? 0.55 : 1)
     : (small ? SoldierMeshFactory.createCrudeSword() : SoldierMeshFactory.createSword()),
   // Club: single-tier weapon, one merged mesh, already minimal.

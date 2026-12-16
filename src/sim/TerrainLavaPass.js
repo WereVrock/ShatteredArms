@@ -1,5 +1,6 @@
 import { TerrainConfig, TerrainType, ObstacleKind } from '../config/TerrainConfig.js';
 import { CombatConfig } from '../config/CombatConfig.js';
+import { addCalderaRelief, cutCalderaBasins } from './CalderaRelief.js';
 
 // Volcanic Caldera: a volcano on one flank of the battle, lava streams
 // running from its foot (the main one between the two armies) and lava
@@ -136,6 +137,7 @@ function liftShore(terrain) {
 export const TerrainLavaPass = {
   // lakeLevel: null on flat terrain (no heights to shape).
   paint(terrain, { rng, lakeLevel }) {
+    if (lakeLevel !== null) addCalderaRelief(terrain, rng, lakeLevel);
     const cfg = TerrainConfig.volcano;
     const mb = CombatConfig.mapBounds;
     const focus = terrain.armyFocus || DEFAULT_FOCUS;
@@ -211,6 +213,7 @@ export const TerrainLavaPass = {
   raise(terrain, { lakeLevel }) {
     const v = terrain.volcano;
     if (!v) return;
+    if (lakeLevel !== null) cutCalderaBasins(terrain);
     const cfg = TerrainConfig.volcano;
     const R = v.radius;
     const rimR = R * cfg.craterShare;

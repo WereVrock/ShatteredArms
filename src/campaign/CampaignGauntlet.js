@@ -43,7 +43,7 @@ export function fillRateOf(entry) {
 // A roster entry may enter the Gauntlet when it is a living, non-champion
 // goblin type with soldiers left and a known elite counterpart.
 export function isGauntletEligible(entry) {
-  return !!entry && !entry.hasChampion && !entry.isUndead
+  return !!entry && !entry.hasChampion
     && entry.aliveCount > 0 && !!eliteTypeIdFor(entry.typeId);
 }
 
@@ -56,7 +56,7 @@ export function fillRatesClose(entries) {
 }
 
 function entryPower(entry) {
-  return previewPower(UnitTypes[entry.typeId], false, entry.aliveCount);
+  return previewPower(UnitTypes[entry.typeId], entry.aliveCount);
 }
 
 // Runs one Gauntlet. `ids` must resolve to exactly three distinct roster

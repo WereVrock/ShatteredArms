@@ -27,6 +27,7 @@ export function bipedFallYaw(soldier) {
 function bodyLength(variant = '') {
   if (variant.startsWith('goblin')) return 0.8;
   if (variant.startsWith('troll')) return 2.2;
+  if (variant === 'orcBrute') return 1.45;
   return 1.15;
 }
 

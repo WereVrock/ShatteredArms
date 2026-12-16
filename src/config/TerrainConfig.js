@@ -10,7 +10,9 @@ export const TerrainType = Object.freeze({
   ROCKY: 6,
   DEEP_WATER: 7,
   ROAD_STONE: 8,       // cobbled road / bridge surface
-  VOLCANO: 9           // the volcano's steep cone
+  VOLCANO: 9,          // the volcano's steep cone
+  BRIDGE_WOOD: 10,     // wooden bridge deck (tier 1)
+  CLIFF: 11            // mountain wall, too steep to stand on (impassable)
 });
 
 // Indexed by TerrainType. foot/mounted are WALK-gait speed multipliers.
@@ -31,7 +33,9 @@ export const TerrainTypes = [
   { name: 'rocky ground',  foot: 0.72, mounted: 0.68, blocked: false, grassy: false, color: [0x6e, 0x6a, 0x62], alpha: 0.88 },
   { name: 'deep water',    foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x1f, 0x33, 0x3e], alpha: 0.97 },
   { name: 'stone road',    foot: 1.15, mounted: 1.30, blocked: false, grassy: false, color: [0x9a, 0x94, 0x88], alpha: 0.95 },
-  { name: 'volcano',       foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x2c, 0x23, 0x22], alpha: 0.96 }
+  { name: 'volcano',       foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x2c, 0x23, 0x22], alpha: 0.96 },
+  { name: 'wooden bridge', foot: 1.05, mounted: 1.10, blocked: false, grassy: false, color: [0x6b, 0x4f, 0x30], alpha: 0.97 },
+  { name: 'cliff',         foot: 0.10, mounted: 0.10, blocked: true,  grassy: false, color: [0x6e, 0x6a, 0x62], alpha: 0.88 }
 ];
 
 // Gait -> exponent applied to the terrain multiplier. A terrain with walk
@@ -124,6 +128,11 @@ export const TerrainConfig = {
   elevation: {
     // Set false to generate flat terrain (no hills).
     enabled: true,
+    // Hill shape: 'varied' (flats + separate hills), 'soft' (7 Dec, low and
+    // blurred everywhere) or 'original' (tall, rugged). `?hills=name` in the
+    // page URL overrides it, to compare styles. See TerrainHeightGenerator.
+    hillStyle: (typeof location !== 'undefined' &&
+      new URLSearchParams(location.search).get('hills')) || 'varied',
     // Tobler hiking function, normalised so flat ground = 1.0:
     //   factor = exp(-k * (|slope + offset| - offset))
     // slope = rise / run along the direction of travel.
@@ -157,10 +166,12 @@ export const TerrainConfig = {
 
   // Impassable rock ridges along the steepest slopes. See TerrainRidgePass.
   ridge: {
-    // Soldiers cannot climb past minSlope (rise/run); the rock chains mark
-    // those flanks. Lowered from 0.34 now that the hills are gentler.
-    minSlope: 0.2, slopePercentile: 0.95, maxRidges: 18, spacing: 34,
-    minLength: 10, maxLength: 40, step: 2.0, fieldExtent: 470, armyClearance: 28
+    // Reserve rock barriers for very steep ground (rise/run, about 31 degrees).
+    minSlope: 0.6, slopePercentile: 0.95, maxRidges: 18, spacing: 34,
+    minLength: 10, maxLength: 40, step: 2.0, fieldExtent: 470, armyClearance: 28,
+    // The ridge's ground is cut into a cliff (TerrainCliffSculpt): the uphill side is lifted
+    // `rise` over about 2 * halfWidth, held for `plateau`, then eased back over `fade`.
+    cliff: { rise: 2.6, halfWidth: 1.0, plateau: 4, fade: 12, taperPoints: 3, paintBelow: 2.5, paintAbove: 3 }
   },
 
   tree: { collisionRadius: 0.32, trunkHeight: 2.2 },

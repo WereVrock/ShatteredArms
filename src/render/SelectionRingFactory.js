@@ -25,17 +25,19 @@ export class SelectionRingFactory {
   // instance uses this one material instance — no per-soldier material
   // copy exists anywhere in the codebase.
   static getMaterial() {
-    // depthTest: false so a selected soldier's ring stays visible even
-    // when terrain (a hill between the camera and the unit) or another
-    // soldier would otherwise occlude it. Same choice RangeCircleView
-    // makes for the ranged-range ring. The ring is a flat ground decal,
-    // so the through-terrain read is intentional and matches every other
-    // world-space UI overlay in the game.
+    // depthTest: true so the ring sits UNDER the soldiers (their legs hide
+    // it) instead of being painted over them. depthWrite stays off and a
+    // polygon offset pulls it toward the camera so it does not z-fight
+    // with the terrain on slopes.
     return cachedMaterial('selectionRing.mat', () =>
       new THREE.MeshBasicMaterial({
         color: RING_COLOR,
         side: THREE.DoubleSide,
-        depthTest: false
+        depthTest: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4
       }));
   }
 

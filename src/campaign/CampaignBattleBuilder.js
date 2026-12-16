@@ -98,8 +98,8 @@ function goldForBattle(battleIndex, difficulty) {
 // on top.
 //
 // Sized against CampaignConfig.defaultSizes, so a goblin unit fields its
-// doubled soldier count (30 vs 15) automatically. isUndead is false on
-// every entry: the difficulty design does not call for skeleton-bodied AI
+// doubled soldier count (30 vs 15) automatically. No skeleton types are
+// drawn: the difficulty design does not call for skeleton-bodied AI
 // in the opening battle, and keeping it off makes the flavours visually
 // distinct.
 //
@@ -124,8 +124,7 @@ function buildFirstBattleRoster(difficulty) {
         id: `ai-0-${entries.length}`,
         typeId,
         aliveCount: size,
-        maxCount: size,
-        isUndead: false
+        maxCount: size
       });
     }
   };
@@ -156,7 +155,6 @@ function buildFirstBattleRoster(difficulty) {
 
     const price = computeUnitPrice({
       typeDef,
-      isUndead: false,
       aliveCount: size
     });
     if (price > bonus) {
@@ -173,8 +171,7 @@ function buildFirstBattleRoster(difficulty) {
       id: `ai-0-${nextAiId}`,
       typeId,
       aliveCount: size,
-      maxCount: size,
-      isUndead: false
+      maxCount: size
     }, CampaignConfig.unitCap);
     if (!placed) {
       consecutiveFailures++;
@@ -246,7 +243,6 @@ export function generateAIRoster(battleIndex, survivors = [], difficulty = 'norm
 
     const price = computeUnitPrice({
       typeDef,
-      isUndead: offer.isUndead,
       aliveCount: size
     });
 
@@ -266,8 +262,7 @@ export function generateAIRoster(battleIndex, survivors = [], difficulty = 'norm
       id: `ai-${battleIndex}-${i}`,
       typeId: offer.typeId,
       aliveCount: size,
-      maxCount: size,
-      isUndead: offer.isUndead
+      maxCount: size
     }, CampaignConfig.unitCap);
     if (!placed) {
       consecutiveFailures++;
@@ -344,7 +339,6 @@ export function processAISurvivors(aiRoster, simulation) {
     survivors.push({
       id: entry.id,
       typeId: entry.typeId,
-      isUndead: entry.isUndead,
       aliveCount: count,
       maxCount: entry.maxCount,
       officersLost: tally.officersLost

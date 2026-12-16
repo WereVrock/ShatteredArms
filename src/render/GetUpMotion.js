@@ -2,7 +2,7 @@
 // charge.knockedDownDurationTicks + getUpTicks; the last getUpTicks are the
 // climb back to his feet, shown here. Used by SoldierView.
 import { CombatConfig } from '../config/CombatConfig.js';
-import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL } from './KneelPose.js';
+import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL } from './KneelPose.js?v=leap-tuck';
 
 const GET_UP_SECONDS = CombatConfig.charge.getUpTicks / CombatConfig.tickRateHz;
 const TICK_SHARE = 1 / CombatConfig.charge.getUpTicks;
@@ -37,12 +37,14 @@ const _pose = { roll: 0, lean: 0, legStage: -1, drop: 0 };
 //   roll      group rotation.z        lean   forward torso pitch
 //   legStage  KneelPose stage or -1   drop   share of the full kneel drop
 export function bipedGetUpPose(p) {
-  _pose.roll = Math.PI / 2 * (1 - smooth(0.05, 0.55, p));
-  _pose.lean = TORSO_LEAN_RAD * smooth(0.1, 0.4, p) * (1 - smooth(0.6, 1, p));
-  const kneeling = p >= 0.2 && p < 0.68;
-  const crouching = p >= 0.68 && p < 0.88;
+  _pose.roll = Math.PI / 2 * (1 - smooth(0.05, 0.6, p));
+  _pose.lean = TORSO_LEAN_RAD * smooth(0.1, 0.45, p) * (1 - smooth(0.6, 1, p));
+  const kneeling = p >= 0.15 && p < 0.68;
+  const crouching = p >= 0.68 && p < 0.92;
   _pose.legStage = kneeling ? KNEEL_STAGE_KNEEL : crouching ? KNEEL_STAGE_CROUCH : -1;
-  _pose.drop = kneeling ? 1 : crouching ? CROUCH_DROP : 0;
+  // Body height eases continuously (leg stages are discrete, the drop must not pop).
+  _pose.drop = smooth(0.1, 0.35, p) * (1 - (1 - CROUCH_DROP) * smooth(0.55, 0.75, p)) *
+    (1 - smooth(0.8, 1, p));
   return _pose;
 }
 

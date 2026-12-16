@@ -2,7 +2,7 @@
 import { cutRateFor } from '../../config/GoreConfig.js';
 
 // Bodies whose head is still part of the torso mesh.
-const MERGED_HEAD = new Set(['orc', 'goblinWarlord']);
+const MERGED_HEAD = new Set(['orc', 'orcBrute', 'goblinWarlord']);
 
 export function rollCut(view) {
   const s = view.soldier;

@@ -20,7 +20,7 @@
 // cycle), not across cycles, since it's recomputed identically each time
 // as long as relative positions haven't changed enough to matter.
 import { AIConfig } from '../config/AIConfig.js';
-import { isCavalry } from '../config/UnitClasses.js';
+import { usesCavalryTactics as isCavalry } from '../config/UnitClasses.js';
 import { unitTypeOf } from './behaviorUtils.js';
 
 export class CavalryGroup {

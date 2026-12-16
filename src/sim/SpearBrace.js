@@ -17,6 +17,8 @@ import { SpearWall } from './SpearWall.js';
 export const SpearBrace = {
   assess(defender, chargerPos, unitsById) {
     if (defender.unitTypeDef.weaponType !== 'spear') return 0;
+    // Animators carry a skull staff, not a spear (see Animators.js).
+    if (defender.isAnimator) return 0;
     if (defender.state === 'knockedDown') return 0;
     if (defender.movedThisTick) return 0;
     if (SpearWall.isSpearRaised(defender)) return 0;
@@ -41,7 +43,7 @@ export const SpearBrace = {
       if (s.formationRank >= cfg.ranks) continue;
       if (!s.isAlive()) continue;
       if (s.state === 'routing' || s.state === 'shattered') continue;
-      if (s.unitTypeDef.weaponType !== 'spear') continue;
+      if (s.unitTypeDef.weaponType !== 'spear' || s.isAnimator) continue;
       const dx = s.pos.x - defender.pos.x;
       const dz = s.pos.z - defender.pos.z;
       if (dx * dx + dz * dz > reachSq) continue;

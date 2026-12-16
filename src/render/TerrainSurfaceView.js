@@ -4,7 +4,7 @@ import { BiomeList } from '../config/BiomeConfig.js';
 import { BiomeVisuals, TERRAIN_TYPE_KEY } from '../config/BiomeVisuals.js';
 import { vnoise } from '../sim/TerrainNoise.js';
 import {
-  buildDetailTexture, buildSurfaceMaskTexture, buildEmberMaskTexture
+  buildDetailTexture, buildSurfaceMaskTexture, buildEmberMaskTexture, buildReachMaskTexture
 } from './TerrainDetailTextures.js';
 
 // Pixels per terrain cell, per axis, in the colour overlay texture.
@@ -43,6 +43,7 @@ export class TerrainSurfaceView {
     this._parent = parent;
     this._meshes = [];
     this._disposables = [];
+    this._contourUniform = { value: 0 };
 
     const b = terrain.bounds;
     const cs = terrain.cellSize;
@@ -69,6 +70,7 @@ export class TerrainSurfaceView {
     const detailTex = buildDetailTexture();
     const maskTex = buildSurfaceMaskTexture(terrain, ix0, iz0, cx, cz);
     const emberTex = buildEmberMaskTexture(terrain, ix0, iz0, cx, cz);
+    const reachTex = buildReachMaskTexture(terrain, ix0, iz0, cx, cz);
 
     // White 1x1 placeholder, used when groundMaterial.map is null. Keeps
     // USE_MAP always on so a texture toggle does NOT trigger a shader
@@ -86,10 +88,12 @@ export class TerrainSurfaceView {
     });
 
     mergedMat.onBeforeCompile = (shader) => {
+      shader.uniforms.contourEnabled = this._contourUniform;
       shader.uniforms.overlayMap = { value: this._overlayTex };
       shader.uniforms.detailTex = { value: detailTex };
       shader.uniforms.maskTex = { value: maskTex };
       shader.uniforms.emberTex = { value: emberTex };
+      shader.uniforms.reachTex = { value: reachTex };
       // Beaches read as static noise with the full grain; calm them.
       shader.uniforms.detailAmp = { value: this.terrain.dominantBiome === 'seaside' ? 0.1 : 0.24 };
       // Stable reference so upgradeOverlayTexture() can replace the
@@ -102,20 +106,28 @@ export class TerrainSurfaceView {
           attribute vec2 overlayUv;
           varying vec2 vOverlayUv;
           varying vec2 vGroundXZ;
+          varying float vGroundHeight;
+          varying float vGroundUp;
         `)
         .replace('#include <begin_vertex>', `
           #include <begin_vertex>
           vOverlayUv = overlayUv;
           vGroundXZ = position.xz;
+          vGroundHeight = position.y;
+          vGroundUp = normal.y;
         `);
 
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `
           #include <common>
+          uniform float contourEnabled;
+          varying float vGroundHeight;
+          varying float vGroundUp;
           uniform sampler2D overlayMap;
           uniform sampler2D detailTex;
           uniform sampler2D maskTex;
           uniform sampler2D emberTex;
+          uniform sampler2D reachTex;
           uniform float detailAmp;
           varying vec2 vOverlayUv;
           varying vec2 vGroundXZ;
@@ -166,6 +178,19 @@ export class TerrainSurfaceView {
           float melt = emb.b * (0.35 + 0.65 * smoothstep(0.35, 0.65,
             texture2D(detailTex, vGroundXZ / 9.0 + 0.71).r));
           diffuseColor.rgb *= 1.0 - melt * 0.8;
+          // One line every two world-height units, antialiased in screen space.
+          float contourPhase = abs(fract(vGroundHeight / 2.0 + 0.5) - 0.5);
+          float contourWidth = max(fwidth(vGroundHeight / 2.0), 0.0001);
+          float contour = 1.0 - smoothstep(contourWidth * 0.5, contourWidth * 1.5, contourPhase);
+          // Flat ground sits at one height, so a whole meadow could land on a
+          // line and go dark: lines fade out where the slope is under ~3-7 degrees.
+          contour *= 1.0 - smoothstep(0.9925, 0.9993, vGroundUp);
+          // Contours double as a map of where armies can go: brown lines on
+          // walkable ground, bold red lines (and a faint red wash) where nobody can.
+          float cut = texture2D(reachTex, vOverlayUv).r;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75, 0.08, 0.04), cut * contourEnabled * 0.14);
+          vec3 lineCol = mix(vec3(0.06, 0.045, 0.025), vec3(0.86, 0.07, 0.03), cut);
+          diffuseColor.rgb = mix(diffuseColor.rgb, lineCol, contour * contourEnabled * mix(0.8, 0.95, cut));
         `)
         .replace('#include <emissivemap_fragment>', `
           #include <emissivemap_fragment>
@@ -183,7 +208,7 @@ export class TerrainSurfaceView {
       }
     };
 
-    this._disposables.push(mergedMat, this._overlayTex, detailTex, maskTex, emberTex,
+    this._disposables.push(mergedMat, this._overlayTex, detailTex, maskTex, emberTex, reachTex,
       this._placeholderTex);
 
     for (let jz = 0; jz < cz; jz += CHUNK_CELLS) {
@@ -194,6 +219,8 @@ export class TerrainSurfaceView {
       }
     }
   }
+
+  setContoursVisible(on) { this._contourUniform.value = on ? 1 : 0; }
 
   _buildChunk(cellX0, cellZ0, nx, nz, material) {
     const terrain = this.terrain;

@@ -46,7 +46,7 @@ export const CampaignConfig = {
   //                          fixed first-battle AI force. Counts are
   //                          absolute (not weights); the helper draws N
   //                          random human types and M random goblin types,
-  //                          all living (isUndead: false). Omit the field
+  //                          all living (no skeleton types). Omit the field
   //                          to leave battle 0 on the gold-budgeted draw.
   //   firstBattleGoldBonus — extra gold spent on ADDITIONAL units on top of
   //                          the fixed composition, drawn from the full
@@ -128,9 +128,10 @@ export const CampaignConfig = {
   enemyGoldGrowthPerBattle: 200,
 
   // --- Unit-roll knobs -------------------------------------------------
-  // Independent chance that any single offered unit is a skeleton-bodied
-  // version of its type. Rolled per card. Goblins cannot be skeletons
-  // (RaceConfig.supportsUndead), so a goblin offer is always living.
+  // Independent chance that any single offered unit comes out as a unit of
+  // the skeleton faction (UnitFamilies.randomOffer). Rolled per card, and
+  // only for the types the skeleton faction covers (the human line), so a
+  // goblin offer is always living.
   //
   // 0.2, down from 0.3. With 5 goblin types in the 12-type campaign pool,
   // a goblin offers no skeleton roll, so the effective per-offer skeleton
@@ -140,8 +141,8 @@ export const CampaignConfig = {
   // champion's passive halves this further.
   skeletonOfferChance: 0.2,
 
-  // Chance that a given AI roster unit is a skeleton-bodied version of
-  // its type. Rolled per unit.
+  // Chance that a given AI roster unit is drawn from the skeleton faction.
+  // Rolled per unit.
   aiUndeadChance: 0.25,
 
   // Default recruitment size per type id.
@@ -177,9 +178,30 @@ export const CampaignConfig = {
     goblinMegabowman: 16,
     // Handlers only; each owns 2 hounds that are built with the unit.
     goblinHoundHandler: 12,
+    // Chargob handlers (one beast per three). Fixed size: never upgraded.
+    goblinChargob: 27,
     archer: 12,
     horsemen: 15,
     horsemenNoShield: 15,
+    // Skeleton faction: same sizes as the line it rises from.
+    skeletonSpearman: 15,
+    skeletonSpearmanNoShield: 15,
+    skeletonSwordsman: 15,
+    skeletonSwordsmanNoShield: 15,
+    skeletonShortSpearman: 15,
+    skeletonShortSpearmanNoShield: 15,
+    skeletonArcher: 12,
+    skeletonHorsemen: 15,
+    skeletonHorsemenNoShield: 15,
+    // Animated faction (experimental): skeleton count; the Animators come on top.
+    animatedSpearman: 15,
+    animatedSpearmanNoShield: 15,
+    animatedSwordsman: 15,
+    animatedSwordsmanNoShield: 15,
+    animatedShortSpearman: 15,
+    animatedShortSpearmanNoShield: 15,
+    animatedHorsemen: 15,
+    animatedHorsemenNoShield: 15,
     // Champion retinue types. The champion's own unit never enters the
     // recruitment pool, so its "size" is nominal — the champion unit's
     // roster entry sets aliveCount/maxCount directly. Kept in sync with

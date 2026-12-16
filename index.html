@@ -35,6 +35,12 @@
     background: linear-gradient(90deg, #d0b878, #f0e8d0);
     animation: bootSweep 1.1s infinite ease-in-out;
   }
+  #bootLoading[data-failed] .bl-bar { display: none; }
+  #bootLoading[data-failed] .bl-title { color: #ffb4a8; }
+  #bootLoading .bl-detail {
+    max-width: min(36rem, 85vw); margin: 0; text-align: center;
+    overflow-wrap: anywhere; user-select: text;
+  }
   @keyframes bootSweep {
     0%   { left: -40%; }
     100% { left: 100%; }
@@ -45,13 +51,16 @@
 </head>
 <body>
 <div id="bootLoading">
-  <div class="bl-title">Loading</div>
+  <div class="bl-title" role="status">Loading</div>
   <div class="bl-bar"><div class="bl-fill"></div></div>
+  <p class="bl-detail" hidden></p>
+  <button class="bl-reload" type="button" hidden>Reload page</button>
 </div>
 <div id="topBar">
   <button id="hudToggle" title="Toggle info panel">☰ Info</button>
   <button id="restartButton" title="Restart battle">↻ Restart</button>
   <button id="menuButton" title="Back to main menu">⌂ Menu</button>
+  <button id="contourToggle" title="Toggle elevation contour lines" aria-pressed="false">Contours</button>
   <button id="helpButton" title="Controls &amp; help">?</button>
 </div>
 <div id="mainMenu" class="hidden"></div>
@@ -74,43 +83,53 @@
   var LOCAL = 'vendor/three.module.js';
   var CDN = 'https://unpkg.com/three@0.160.0/build/three.module.js';
 
-  // Both sources failed. Name the missing file and where it belongs — the
-  // generic "failed to load" left the player with no next step.
-  function bootFailed() {
-    var title = document.querySelector('#bootLoading .bl-title');
-    if (title) title.textContent = 'three.js missing — see three-indir.html';
+  var screen = document.getElementById('bootLoading');
+  var reload = screen.querySelector('.bl-reload');
+  reload.addEventListener('click', function () { window.location.reload(); });
+
+  function bootFailed(error, message) {
+    console.error('Game startup failed', error);
+    if (!screen.isConnected) return;
+    screen.dataset.failed = '';
+    screen.querySelector('.bl-title').textContent = 'Game could not load';
+    var detail = screen.querySelector('.bl-detail');
+    detail.textContent = message || (error && error.message) || String(error);
+    detail.hidden = false;
+    reload.hidden = false;
   }
 
   // Import map first, then the entry module — bare "three" specifiers only
   // resolve when the map is registered before any module load starts.
-  function start(threeUrl) {
+  async function start(threeUrl) {
     var map = document.createElement('script');
     map.type = 'importmap';
     map.textContent = JSON.stringify({ imports: { three: threeUrl } });
     document.head.appendChild(map);
 
-    var main = document.createElement('script');
-    main.type = 'module';
-    main.src = 'src/main.js';
-    document.head.appendChild(main);
+    return import('./src/main.js');
   }
 
-  function loadEngine(url, onFail) {
-    fetch(url, { mode: 'cors', credentials: 'omit' })
+  function loadEngine(url) {
+    return fetch(url, { mode: 'cors', credentials: 'omit' })
       .then(function (res) {
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.text();
       })
       .then(function (src) {
-        start(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-      })
-      .catch(onFail);
+        return URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      });
   }
 
   // CDN first: it is the normal path. Probing the vendored copy first logged a
   // 404 on every online boot, and the browser test treats that as a failure.
   // The vendored file is only reached when the CDN is unreachable.
-  loadEngine(CDN, function () { loadEngine(LOCAL, bootFailed); });
+  loadEngine(CDN)
+    .catch(function () { return loadEngine(LOCAL); })
+    .then(function (threeUrl) {
+      return start(threeUrl).catch(bootFailed);
+    }, function (error) {
+      bootFailed(error, 'three.js could not load. Check your connection or see three-indir.html for offline setup.');
+    });
 })();
 </script>
 </body>

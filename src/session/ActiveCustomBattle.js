@@ -23,7 +23,7 @@
 //     biome:           'auto' | <biomeId> | undefined
 //   }
 // with roster entries matching RosterLayout / CampaignBattleBuilder:
-//   { id, typeId, aliveCount, maxCount, isUndead }
+//   { id, typeId, aliveCount, maxCount }  (old saves' isUndead is migrated on load)
 //
 // Field history:
 //   playerTeamId    — added so a Restart-button reload of a custom battle
@@ -36,6 +36,7 @@
 //                     saves continue to work.
 
 import { UnitTypes } from '../config/UnitTypes.js';
+import { migrateLegacyUndead } from '../config/SkeletonMigration.js';
 
 const ACTIVE_KEY = 'battle-prototype-active-custom-battle-v1';
 const LAST_SETUP_KEY = 'battle-prototype-last-custom-setup-v1';
@@ -46,6 +47,7 @@ const RENAMED_TYPE_IDS = { goblinChargobExp: 'goblinChargob' };
 // Renames old type ids and drops entries whose type no longer exists
 // (building one crashes the battle on the loading screen).
 function migrateRoster(roster) {
+  migrateLegacyUndead(roster);
   return roster
     .map(e => (e && RENAMED_TYPE_IDS[e.typeId]) ? { ...e, typeId: RENAMED_TYPE_IDS[e.typeId] } : e)
     .filter(e => e && UnitTypes[e.typeId]);

@@ -6,6 +6,7 @@ import {
   drainLodStats
 } from './SoldierView.js';
 import { ProjectileView } from './ProjectileView.js';
+import { StuckArrows } from './StuckArrows.js';
 import { ShieldBreakView } from './ShieldBreakView.js';
 import { RangeCircleView } from './RangeCircleView.js';
 import { PathLineView } from './PathLineView.js';
@@ -13,7 +14,9 @@ import { CorridorDebugView } from './CorridorDebugView.js';
 import { FormationSlotDebugView } from './FormationSlotDebugView.js';
 import { ChargobAreaDebugView } from './ChargobAreaDebugView.js';
 import { UnitOverlayView } from './UnitOverlayView.js';
+import { TacticalView } from './TacticalView.js';
 import { SelectionRingFactory } from './SelectionRingFactory.js';
+import { HoverHighlight } from './HoverHighlight.js';
 import { isRanged, getRangedRange } from '../config/UnitClasses.js';
 import { SoldierInstancer } from './SoldierInstancer.js';
 import { runLodWarmup } from './LodWarmupDriver.js';
@@ -21,10 +24,12 @@ import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { WeatherParticles } from './WeatherParticles.js';
+import { RainWeather } from './RainWeather.js';
 import { ContactShadowView } from './ContactShadowView.js';
 import { BiomeVisuals } from '../config/BiomeVisuals.js';
 import { PerfProbe } from './PerfProbe.js';
 import { GroundFxView } from './GroundFxView.js';
+import { GroundTracksView } from './GroundTracksView.js';
 import { DeathEffects } from './DeathEffects.js';
 import { BloodSplatterView } from './BloodEffects.js';
 import { GraphicsMode } from './GraphicsMode.js';
@@ -69,6 +74,7 @@ export class BattleRenderer {
     this.sceneSetup = sceneSetup;
     this.views = new Map();
     this.projectileViews = new Map();
+    this._stuckArrows = new StuckArrows(sceneSetup.scene);
     this._projectileViewPool = [];
     this.shieldBreaks = [];
     this.bloodSplatters = [];
@@ -79,6 +85,8 @@ export class BattleRenderer {
     this.formationSlotDebugView = new FormationSlotDebugView(sceneSetup.scene);
     this.chargobAreaDebugView = new ChargobAreaDebugView(sceneSetup.scene);
     this.unitOverlayView = new UnitOverlayView(sceneSetup.scene);
+    this.tacticalView = new TacticalView(sceneSetup);
+    this._lastUnitsById = null;
 
     // One InstancedMesh carrying every selected soldier's ring. Replaces
     // a per-soldier ring mesh, which was one scene-graph node per soldier
@@ -105,12 +113,15 @@ export class BattleRenderer {
       SettingsStore.get().instancedRendering !== false
     );
     this._selectedUnitsProvider = null;
+    this._hoverHighlight = new HoverHighlight();
     this._deathEffects = new DeathEffects(sceneSetup.scene, this._instancer);
 
     // Ambient particle layer. Kind is set per biome in _syncWeather();
     // null means no particles (most biomes have none).
     this._weather = new WeatherParticles(sceneSetup.scene);
+    this._rain = new RainWeather(sceneSetup.scene);
     this._groundFx = new GroundFxView(sceneSetup.scene);
+    this._groundTracks = new GroundTracksView(sceneSetup.scene);
     this._contactShadows = new ContactShadowView(sceneSetup.scene);
     this._currentBiomeId = undefined;
     this._particleBounds = 120;
@@ -121,6 +132,12 @@ export class BattleRenderer {
       window.__perfProbe = () => PerfProbe.run(this.sceneSetup);
       window.__sceneCensus = () => this.dumpSceneCensus();
     }
+  }
+
+  // Outline the soldiers under the mouse (spec in HighlightMembers.js), or
+  // clear it with null.
+  setHoverHighlight(spec) {
+    this._hoverHighlight.set(spec);
   }
 
   setDebugPathUnit(unit) {
@@ -188,7 +205,7 @@ setPlayerTeamId(teamId) {
     this.corridorDebugView.setWatchedUnit(unit);
   }
 
-  syncWithSimulation(allSoldiers, unitsById, meleeEvents, rangedEvents, projectiles, deltaSeconds) {
+  syncWithSimulation(allSoldiers, unitsById, meleeEvents, rangedEvents, projectiles, deltaSeconds, trackMovement) {
     for (const soldier of allSoldiers) {
       if (!this.views.has(soldier.id)) {
         const view = new SoldierView(soldier, this.sceneSetup.scene);
@@ -223,6 +240,7 @@ setPlayerTeamId(teamId) {
       this._instancer.setEnabled(wantInstancing, this._drawables());
     }
     const shadowRange = parseFloat(settings.soldierShadowRange);
+    this._hoverHighlight.apply(this.views);
     this._instancer.update(
       this._drawables(),
       this.sceneSetup.camera,
@@ -255,6 +273,7 @@ setPlayerTeamId(teamId) {
     }
 
     this._syncProjectileViews(projectiles);
+    this._stuckArrows.update(deltaSeconds, this.views);
 
     this.shieldBreaks = this.shieldBreaks.filter(effect => {
       const alive = effect.update(deltaSeconds);
@@ -271,6 +290,7 @@ setPlayerTeamId(teamId) {
     this._syncSelectionRings(allSoldiers, unitsById);
     this._syncCommandGestures(unitsById);
     this.unitOverlayView.update(unitsById, deltaSeconds, this.sceneSetup.camera);
+    this._lastUnitsById = unitsById;
     this.debugPathLine.sync();
     this.corridorDebugView.update(deltaSeconds);
 
@@ -283,10 +303,12 @@ setPlayerTeamId(teamId) {
     this.chargobAreaDebugView.setUnits(this.formationSlotDebugView.getUnits());
     this.chargobAreaDebugView.sync();
 
-    this._groundFx.update(
-      ActiveTerrain.get(), allSoldiers, this.sceneSetup.cameraTarget, deltaSeconds);
+    const terrain = ActiveTerrain.get();
+    const focus = this.sceneSetup.cameraTarget;
+    this._groundFx.update(terrain, allSoldiers, focus, deltaSeconds);
+    this._groundTracks.update(terrain, allSoldiers, focus, deltaSeconds, trackMovement && settings.groundTracks);
     this._contactShadows.update(
-      ActiveTerrain.get(), allSoldiers, this.sceneSetup.cameraTarget,
+      terrain, allSoldiers, focus,
       (x, z) => ActiveTerrain.heightAt(x, z));
     this._syncWeather(deltaSeconds);
   }
@@ -324,8 +346,15 @@ setPlayerTeamId(teamId) {
       this._weather.setKind(kind, this._particleBounds);
     }
 
-    this._weather.update(deltaSeconds, this.sceneSetup.cameraTarget,
-      (x, z) => ActiveTerrain.heightAt(x, z));
+    const heightAt = (x, z) => ActiveTerrain.heightAt(x, z);
+    this._rain.setQuality(SettingsStore.get().weatherQuality);
+    this._rain.sync(terrain, this._particleBounds);
+    this._rain.update(deltaSeconds, this.sceneSetup.cameraTarget, heightAt);
+    const wet = this._rain.wetness;
+    this.sceneSetup.setWetness(wet);
+    this._weather.setDim(wet);   // dust, sand and snow settle in the wet
+
+    this._weather.update(deltaSeconds, this.sceneSetup.cameraTarget, heightAt);
   }
 
   // Populates the instanced selection-ring mesh from every alive soldier
@@ -508,7 +537,11 @@ setPlayerTeamId(teamId) {
   }
 
   _applyRangedEvent(event) {
+    if (event.arrow) {
+      this._stuckArrows.onEvent(event, event.defenderId != null ? this.views.get(event.defenderId) : null);
+    }
     if (event.type === 'fire') {
+      this._stuckArrows.touch(event.attackerId);
       if (event.attackerId != null) {
         const shooterView = this.views.get(event.attackerId);
         if (shooterView) shooterView.setAimTarget(event.toPos.x, event.toPos.z);
@@ -686,6 +719,7 @@ setPlayerTeamId(teamId) {
 
 render() {
     this.sceneSetup.render();
+    this.tacticalView.update(this._lastUnitsById);
     if (this._flickerAuditOn) this._runFlickerAudit();
   }
 

@@ -135,12 +135,14 @@ export function createGoblinEliteBody(color, seed, tier = 1, officer = false) {
     waistY: GOBLIN_WAIST_Y,
     waistRadius: GOBLIN_WAIST_RADIUS,
     cachePrefix: 'goblinElite',
+    seed,
     tatters: ELITE_TATTERS
   }));
   group.add(createLoincloth(ragMat, {
     waistY: GOBLIN_WAIST_Y,
     waistRadius: GOBLIN_WAIST_RADIUS,
     cachePrefix: 'goblinElite',
+    seed,
     lengthScale: GOBLIN_LOINCLOTH_LENGTH,
     arcRad:      GOBLIN_LOINCLOTH_ARC,
     flare:       GOBLIN_LOINCLOTH_FLARE

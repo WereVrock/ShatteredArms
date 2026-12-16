@@ -27,7 +27,7 @@ export function cutWeaponOf(attacker) {
   if (type.mountType === 'chargob') return 'chargob';
   if (attacker.officer) return 'sword';
   // Goblin slaves swing a club on a sword's stats.
-  if (type.clubWeapon || (type.weaponType === 'sword' && attacker.bodyVariant === 'goblinSlave')) return 'club';
+  if (type.clubWeapon || type.shieldAttack || (type.weaponType === 'sword' && attacker.bodyVariant === 'goblinSlave')) return 'club';
   return type.weaponModel || type.weaponType;
 }
 

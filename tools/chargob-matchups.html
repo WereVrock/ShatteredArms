@@ -1,0 +1,79 @@
+﻿<!doctype html>
+<meta charset="utf-8">
+<title>Chargob threshold audit</title>
+<style>body{font:15px system-ui;max-width:1100px;margin:2em auto;background:#202328;color:#eee}button{padding:.5em}table{border-collapse:collapse;margin-top:1em}td,th{padding:.4em;border:1px solid #666;text-align:right}td:first-child,th:first-child{text-align:left}</style>
+<h1>Chargob threshold audit</h1>
+<p>One chargob unit versus one enemy unit. Increase by 5 up to 200 soldiers, by 50 up to 500, then by 100 up to 1000. Three trials per type; a timeout advances to the next count. Trials run concurrently in isolated workers.</p>
+<button id="run">Continue saved tests</button> <button id="stop" disabled>Stop</button> <span id="status">Ready</span>
+<table><thead><tr><th>Opponent</th><th>Test 1</th><th>Test 2</th><th>Test 3</th><th>Mean loss count</th></tr></thead><tbody id="results"></tbody></table>
+<script type="module">
+import { OPPONENTS } from './chargob-matchups.js';
+const button = document.querySelector('#run'), stop = document.querySelector('#stop'), status = document.querySelector('#status');
+// Snapshot of the stopped run, including results that had not yet been revisited.
+const resume = {
+  eliteGoblinSwordsman: [{status:'limit',lastWin:1000,lossCount:null},{status:'limit',lastWin:1000,lossCount:null},{status:'loss',lastWin:115,lossCount:120}],
+  eliteGoblinSwordsmanNoShield: [{status:'limit',lastWin:1000,lossCount:null},{status:'limit',lastWin:1000,lossCount:null},{status:'loss',lastWin:90,lossCount:95}],
+  eliteGoblinSpearman: [{status:'loss',lastWin:155,lossCount:160},{status:'loss',lastWin:80,lossCount:85},{status:'running',lastWin:100,lossCount:null}],
+  eliteGoblinSpearmanNoShield: [{status:'timeout',lastWin:75,timeoutCount:80,lossCount:null},{status:'timeout',lastWin:75,timeoutCount:80,lossCount:null},{status:'loss',lastWin:85,lossCount:90}],
+  eliteGoblinShortSpearman: [{status:'running',lastWin:70,lossCount:null}]
+};
+let workers = [], queue = [], completed = 0, total = 0, active = false;
+const parallel = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1));
+function display(t) {
+  if (!t) return '—';
+  if (t.status === 'loss') return `${t.lossCount} (passed ${t.lastWin})`;
+  if (t.status === 'timeout') return `timeout ${t.timeoutCount}; continuing`;
+  if (t.status === 'limit') return `over limit (passed ${t.lastWin})`;
+  return `running (passed ${t.lastWin})`;
+}
+function render() {
+  document.querySelector('#results').innerHTML = OPPONENTS.map(id => {
+    const trials = resume[id] || [], losses = trials.filter(t => t?.lossCount != null);
+    const mean = losses.length === 3 ? (losses.reduce((s,t) => s + t.lossCount, 0) / 3).toFixed(1) : '—';
+    return `<tr><td>${id}</td>${[0,1,2].map(i => `<td>${display(trials[i])}</td>`).join('')}<td>${mean}</td></tr>`;
+  }).join('');
+}
+function finish() {
+  active = false; workers.forEach(w => w.terminate()); workers = [];
+  button.disabled = false; stop.disabled = true;
+}
+function launch(worker) {
+  const job = queue.shift();
+  if (!job) {
+    if (completed === total) { status.textContent = `Complete: ${completed}/${total} trials`; finish(); }
+    return;
+  }
+  worker.job = job;
+  worker.postMessage({ ...job, resume });
+}
+function record(worker, row) {
+  const { opponent, trial } = worker.job;
+  (resume[opponent] ||= [])[trial] = row.trials[0];
+  render();
+}
+stop.onclick = () => { finish(); status.textContent = `Stopped: ${completed}/${total} trials complete`; };
+button.onclick = () => {
+  queue = []; completed = 0;
+  for (const opponent of OPPONENTS) for (let trial = 0; trial < 3; trial++) {
+    const t = resume[opponent]?.[trial];
+    if (t?.status === 'loss' || t?.status === 'limit') continue;
+    queue.push({ opponent, trial });
+  }
+  total = queue.length; active = true; button.disabled = true; stop.disabled = false;
+  if (!total) { status.textContent = 'Complete'; finish(); return; }
+  for (let i = 0; i < Math.min(parallel, total); i++) {
+    const worker = new Worker('./chargob-matchups-worker.js', { type: 'module' });
+    workers.push(worker);
+    worker.onmessage = ({ data }) => {
+      if (!active) return;
+      if (data.kind === 'error') { status.textContent = `Error in ${worker.job.opponent}: ${data.message}`; finish(); return; }
+      if (data.row) record(worker, data.row);
+      if (data.kind === 'done') { completed++; launch(worker); }
+      if (active) status.textContent = `${completed}/${total} trials complete; ${workers.length} workers`;
+    };
+    worker.onerror = e => { status.textContent = `Worker error: ${e.message}`; finish(); };
+    launch(worker);
+  }
+};
+render();
+</script>

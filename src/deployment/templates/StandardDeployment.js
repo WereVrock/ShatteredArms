@@ -29,6 +29,7 @@
 import { DeploymentConfig } from '../../config/DeploymentConfig.js';
 import { isCavalry, isRanged } from '../../config/UnitClasses.js';
 import { unitTypeOf } from '../../ai/behaviorUtils.js';
+import { isChargobUnit, orderLineWithChargob } from '../../ai/ChargobLineOrder.js';
 
 export const StandardDeployment = {
   id: 'standard',
@@ -86,7 +87,10 @@ export const StandardDeployment = {
     const halfSwords = Math.floor(sword.length / 2);
     const leftSwords = sword.slice(0, halfSwords);
     const rightSwords = sword.slice(halfSwords);
-    const lineRow = [...leftSwords, ...spear, ...rightSwords, ...other];
+    // A chargob unit stands in the middle: spearmen one side, swordsmen the other.
+    const lineRow = [...sword, ...spear, ...other].some(isChargobUnit)
+      ? orderLineWithChargob([...sword, ...spear, ...other].sort(byLateral), lateralOf)
+      : [...leftSwords, ...spear, ...rightSwords, ...other];
 
     // Depths are anchored to the zone's FRONT depth so adding back-room
     // never moves the formation. D is the reference scale for every row.

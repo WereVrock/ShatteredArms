@@ -3,19 +3,18 @@
 // supporting elements layered around it —
 //   shield behind the weapon (if the unit type carries one)
 //   (cavalry, hound and chargob units show the animal instead of a weapon)
-//   goblin head top-right corner (if the unit is of the goblin race)
-//   skull top-left corner (if the unit is undead)
+//   race portrait in the bottom-right corner (undead uses a skull)
 //
 // SPECIAL CASES
 //   - Goblin Warlord (bodyVariant or championBodyVariant ===
-//     'goblinWarlord'): the icon is the hooded warlord BUST ONLY. No
+//     'goblinWarlord'): the main image is the hooded warlord bust. No
 //     weapon, no shield, no horse. The cowl + green face is
 //     the character's whole identity at icon scale, and it is drawn to
 //     fill most of the viewbox.
 //
 //   - Skeleton horsemen (undead + cavalry): the icon is the skeleton
 //     horse's HEAD AND NECK (skull + vertebrae), with an optional shield
-//     behind it. No weapon, no skull corner accent — the horse skull IS
+//     behind it. No weapon — the horse skull IS
 //     the identity.
 //
 // Rendered as inline SVG rather than a rasterised 3D capture so the icons
@@ -25,7 +24,9 @@
 // Viewbox is 100x100 for round numbers; all shape coordinates are in that
 // space and the SVG element is sized by CSS.
 
+import { raceBadge } from './UnitIconRaces.js';
 import { isCavalry } from '../config/UnitClasses.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 import { beastKind, beastLayer, megabowLayer, BEAST_CENTERS } from './UnitIconBeasts.js';
 
 const VIEWBOX = '0 0 100 100';
@@ -144,6 +145,49 @@ function battleAxeLayer() {
   `;
 }
 
+// Troll portraits replace both equipment and the small race badge. Drawn from
+// the models (mesh/TrollBody.js): grey skin, hunched hump behind a low head, big
+// pointed ear, drooping nose, tusks, orange eyes. Younglings: flat wedge head,
+// no nose, pin eye, needle teeth, bare saw-back, paler skin.
+function trollHeadLayer(typeDef) {
+  const young = typeDef.bodyVariant === 'trollYoungling';
+  const juvenile = typeDef.bodyVariant === 'trollJuvenile';
+  const skin = young ? '#b6ab9c' : juvenile ? '#a19e8f' : '#8a8f82';
+  const shade = young ? '#9a9082' : juvenile ? '#868374' : '#6f7a70';
+  const line = '#2c3328';
+  const hump = young
+    ? 'M10 86 Q8 66 20 56 Q30 50 40 56 L44 72 Z'
+    : juvenile
+      ? 'M6 88 Q2 60 18 46 Q32 36 46 46 L50 74 Z'
+      : 'M2 90 Q-2 54 16 36 Q34 22 50 36 L54 72 Z';
+  const spikes = young
+    ? '<path d="M16 58 L12 48 L21 54 L22 43 L29 52 L33 43 L37 54" fill="#6d6657"/>'
+    : juvenile
+      ? '<path d="M12 50 L10 38 L19 45 L22 33 L29 42 L35 34 L38 44" fill="#7a7260"/>'
+      : '<path d="M8 44 L5 30 L16 38 L18 22 L28 32 L34 20 L40 32" fill="#6e6552"/>';
+  const head = young
+    ? 'M30 62 Q42 52 60 56 L88 66 Q90 72 84 74 L64 80 Q46 84 34 78 Z'
+    : juvenile
+      ? 'M32 56 Q44 44 62 48 Q72 51 78 62 L90 72 Q88 78 80 76 L72 82 Q56 90 38 84 Q28 72 32 56 Z'
+      : 'M32 52 Q44 40 62 44 Q72 48 76 58 L86 84 Q82 92 74 86 L70 90 Q52 96 38 88 Q26 70 32 52 Z';
+  const ear = young
+    ? '<path d="M40 62 L30 54 L38 72Z" fill="${shade}" stroke="'+line+'" stroke-width="2" stroke-linejoin="round"/>'
+    : '<path d="M42 54 L22 34 L30 66Z" fill="${shade}" stroke="'+line+'" stroke-width="2" stroke-linejoin="round"/>';
+  const eye = young
+    ? '<circle cx="62" cy="62" r="1.6" fill="#0c0806"/>'
+    : '<path d="M52 56 Q62 50 70 56" fill="none" stroke="#4d5547" stroke-width="4" stroke-linecap="round"/><ellipse cx="62" cy="59" rx="3" ry="2.2" fill="#e8741c" stroke="#2a1404" stroke-width="1"/>';
+  const mouth = young
+    ? '<path d="M64 74 L88 68" stroke="#2a1410" stroke-width="2"/><path d="M68 73 L69 78 L72 72 L74 77 L77 70 L79 75 L82 69" fill="#e6dfc3"/>'
+    : '<path d="M60 80 Q72 84 82 78" stroke="#2a1410" stroke-width="2.5" fill="none"/><path d="M66 80 L66 ' + (juvenile ? 66 : 62) + ' L72 80Z M78 79 L80 ' + (juvenile ? 68 : 64) + ' L84 77Z" fill="#e6dfc3" stroke="#615c4c" stroke-width="1"/>';
+  const nose = young ? '' : juvenile
+    ? '<path d="M76 58 Q86 60 90 70 Q86 70 80 66Z" fill="${shade}" stroke="' + line + '" stroke-width="1.5"/>'
+    : '<path d="M72 52 Q88 56 92 80 Q86 82 82 74 Q78 62 70 62Z" fill="${shade}" stroke="' + line + '" stroke-width="2"/><circle cx="88" cy="74" r="1.6" fill="#1a1a14"/>';
+  const out = `${spikes}<path d="${hump}" fill="${skin}" stroke="${line}" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="${head}" fill="${skin}" stroke="${line}" stroke-width="2.5" stroke-linejoin="round"/>
+    ${ear}${nose}${eye}${mouth}`;
+  return out.replace(/\$\{shade\}/g, shade);
+}
+
 const WEAPON_LAYERS = {
   battleAxe: battleAxeLayer,
   giantClub: giantClubLayer,
@@ -163,7 +207,7 @@ const BEAST_COLORS = {
 };
 
 // Skeleton-horse HEAD AND NECK, drawn side-on facing right. Replaces the
-// whole composite for undead cavalry: no weapon, no skull corner accent.
+// whole composite for undead cavalry: no weapon.
 // The skull reads the identity; the neck (a tapered bone with vertebra
 // segment marks) makes it unambiguously a horse and not just a skull.
 //
@@ -212,42 +256,9 @@ function skeletonHorseFaceLayer() {
   `;
 }
 
-// Skull in the top-left corner. Enlarged (r=13) so the race accent reads
-// more strongly at small icon sizes.
-function skullLayer() {
-  return `
-    <circle cx="15" cy="15" r="13" fill="#d8d0b8" stroke="#a89c80" stroke-width="1.2"/>
-    <rect x="8" y="26" width="14" height="8" rx="1" fill="#d8d0b8" stroke="#a89c80" stroke-width="1.2"/>
-    <circle cx="10" cy="15" r="3.5" fill="#1a1408"/>
-    <circle cx="20" cy="15" r="3.5" fill="#1a1408"/>
-    <polygon points="15,21 12,25 18,25" fill="#1a1408"/>
-  `;
-}
-
-// Goblin head in the top-right corner. Enlarged (rx=12) so the race
-// accent reads more strongly at small icon sizes. Green skin, two pointed
-// ears, narrow eyes, hooked nose, toothy grin.
-function goblinLayer() {
-  return `
-    <!-- cranium -->
-    <ellipse cx="82" cy="15" rx="12" ry="11" fill="#6a8a3a" stroke="#3d5220" stroke-width="1.2"/>
-    <!-- left ear, splaying up-and-left -->
-    <polygon points="73,10 64,2 76,17" fill="#6a8a3a" stroke="#3d5220" stroke-width="1.2"/>
-    <!-- right ear, splaying up-and-right -->
-    <polygon points="91,10 100,2 88,17" fill="#6a8a3a" stroke="#3d5220" stroke-width="1.2"/>
-    <!-- eyes -->
-    <circle cx="78" cy="14" r="2.2" fill="#1a1408"/>
-    <circle cx="86" cy="14" r="2.2" fill="#1a1408"/>
-    <!-- hooked nose -->
-    <polygon points="82,17 79,23 85,23" fill="#4a6a20"/>
-    <!-- grin -->
-    <path d="M 76 23 Q 82 26 88 23" fill="none" stroke="#1a1408" stroke-width="1.2"/>
-  `;
-}
-
 // Goblin Warlord bust, drawn to fill the viewbox. Used as the WHOLE icon
 // when the unit's body variant is 'goblinWarlord': no weapon, no shield,
-// no other accents. Black cowl, spiked pauldrons, no crown (user's call).
+// plus the shared race badge. Black cowl, spiked pauldrons, no crown.
 function goblinWarlordFaceLayer() {
   return `
     <!-- Pauldrons with bone spikes and gold rivets -->
@@ -286,8 +297,16 @@ function goblinWarlordFaceLayer() {
 //
 // unitTypeDef fields read: hasShield, weaponType, race, bodyVariant,
 // championBodyVariant.
-export function unitIconSvg(unitTypeDef, isUndead) {
+export function unitIconSvg(unitTypeDef) {
   const parts = [];
+  const isUndead = isUndeadType(unitTypeDef);
+  const isTroll = !isUndead && unitTypeDef?.bodyVariant?.startsWith('troll');
+  const compose = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}${isTroll || unitTypeDef?.bodyVariant === 'goblinWarlord' || unitTypeDef?.championBodyVariant === 'goblinWarlord' ? '' : raceBadge(unitTypeDef)}</svg>`;
+
+  if (isTroll) {
+    parts.push(trollHeadLayer(unitTypeDef));
+    return compose();
+  }
 
   const isCav = unitTypeDef && isCavalry(unitTypeDef);
   const isWarlord = unitTypeDef && (
@@ -296,30 +315,37 @@ export function unitIconSvg(unitTypeDef, isUndead) {
   );
 
   // --- Goblin Warlord: face only ----------------------------------------
-  // The hooded face IS the identity. No weapon, no shield, no accent —
+  // The hooded face IS the identity. No weapon or shield —
   // anything else would fight the cowl silhouette at icon scale.
   if (isWarlord) {
     parts.push(goblinWarlordFaceLayer());
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}</svg>`;
+    return compose();
   }
 
   // --- Skeleton horsemen: skeleton horse head+neck (+ optional shield) ---
-  // No weapon, no skull corner accent — the horse skull is the read.
+  // No weapon — the horse skull is the read.
   if (isUndead && isCav) {
     if (unitTypeDef && unitTypeDef.hasShield) parts.push(shieldLayer());
     parts.push(skeletonHorseFaceLayer());
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}</svg>`;
+    return compose();
   }
 
   // --- Animal units: the animal head or silhouette fills the icon ---------
-  const beast = beastKind(unitTypeDef, isUndead);
+  if (unitTypeDef?.horseHerd) {
+    const horse = beastLayer('horse', BEAST_COLORS.horse);
+    parts.push(`<g transform="translate(100 0) scale(-1 1)"><g transform="translate(0 12) scale(0.55)">${horse}</g>`
+      + `<g transform="translate(43 32) scale(0.55)">${horse}</g></g>`);
+    return compose();
+  }
+  const beast = beastKind(unitTypeDef);
   if (beast) {
     if (unitTypeDef.hasShield && beast !== 'chargob') parts.push(shieldLayer());
     const c = BEAST_CENTERS[beast];
     const scale = beast === 'chargob' ? 1 : 0.9;
-    parts.push(`<g transform="translate(52 52) scale(${scale}) translate(${-c.cx} ${-c.cy})">`
+    const scaleX = beast === 'chargob' ? -scale : scale;
+    parts.push(`<g transform="translate(52 52) scale(${scaleX} ${scale}) translate(${-c.cx} ${-c.cy})">`
       + beastLayer(beast, BEAST_COLORS[beast]) + '</g>');
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}</svg>`;
+    return compose();
   }
 
   // --- Standard composition ----------------------------------------------
@@ -334,6 +360,7 @@ export function unitIconSvg(unitTypeDef, isUndead) {
   // WeaponViewFactory routing bodyVariant === 'goblinSlave' to the
   // club mesh), so it is the correct key here too.
   const isSlaveClub = !!unitTypeDef
+    && weaponType === 'sword'
     && (unitTypeDef.bodyVariant === 'goblinSlave' || unitTypeDef.clubWeapon === true);
   const weaponBuilder = isSlaveClub
     ? clubLayer
@@ -342,13 +369,12 @@ export function unitIconSvg(unitTypeDef, isUndead) {
       : (unitTypeDef && unitTypeDef.rangedWeaponType === 'crossbow')
         ? crossbowLayer
         : (WEAPON_LAYERS[unitTypeDef?.weaponModel || weaponType] || spearLayer));
-  parts.push(weaponBuilder());
-
-  if (unitTypeDef && unitTypeDef.race === 'goblin') {
-    parts.push(goblinLayer());
+  if (unitTypeDef?.dualSwords) {
+    parts.push(`<g transform="translate(-10 2) rotate(-18 36 50)">${swordLayer()}</g>`);
+    parts.push(`<g transform="translate(28 2) rotate(18 36 50)">${swordLayer()}</g>`);
+  } else {
+    parts.push(weaponBuilder());
   }
 
-  if (isUndead) parts.push(skullLayer());
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}</svg>`;
+  return compose();
 }

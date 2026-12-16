@@ -17,11 +17,16 @@ import { CampaignConfig } from './CampaignConfig.js';
 export const MAX_UPGRADES = 2;
 
 const FIXED_SIZE_TYPE_IDS = new Set([
-  'goblinMegabowman',
-  'goblinHoundHandler',
   'goblinChargob',
   'goblinWarlordRetinue'
 ]);
+
+const ONE_UPGRADE_TYPE_IDS = new Set(['goblinMegabowman', 'goblinHoundHandler', 'freeFolkHorseHerder']);
+
+export function maxUpgradesFor(typeId) {
+  if (typeId === 'goblinChargob') return 0;
+  return ONE_UPGRADE_TYPE_IDS.has(typeId) ? 1 : MAX_UPGRADES;
+}
 
 // Soldier count of one not-upgraded unit of this entry's type.
 export function baseSizeOf(entry) {
@@ -43,7 +48,7 @@ export function canUpgrade(entry) {
     && !entry.hasChampion
     && !FIXED_SIZE_TYPE_IDS.has(entry.typeId)
     && !!CampaignConfig.defaultSizes[entry.typeId]
-    && upgradeLevel(entry) < MAX_UPGRADES;
+    && upgradeLevel(entry) < maxUpgradesFor(entry.typeId);
 }
 
 // { maxCount, added } of the next upgrade, or null when not allowed.

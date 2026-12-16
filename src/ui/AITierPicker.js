@@ -53,6 +53,13 @@ const OPTIONS = [
     title: 'Best plus untested ideas: combined-arms and hammer-and-anvil '
          + 'plans, harder weak-point focus, flank-threat reflex. May be '
          + 'stronger or weaker than Best.'
+  },
+  {
+    id: 'feral',
+    label: 'Feral',
+    title: 'No line, no tactics: every unit walks at its nearest enemy and '
+         + 'runs once it is inside archer range (doubled while any unit is '
+         + 'under attack, for 15 s after). Ranged units shoot from range.'
   }
 ];
 
@@ -108,9 +115,11 @@ export class AITierPicker {
     // The experimental tier is untested-ideas territory — hidden behind
     // Settings › Gameplay › Experimental features, same gate as Saga and
     // the non-human army races (SettingsStore.enableTestFeatures).
-    const visibleOptions = SettingsStore.get().enableTestFeatures === true
-      ? OPTIONS
-      : OPTIONS.filter(opt => opt.id !== 'experimental');
+    // Feral is per-team only (Custom Battle / scenario pickers): the global
+    // picker would write it into the preference that campaign / saga read.
+    const visibleOptions = OPTIONS.filter(opt =>
+      (opt.id !== 'experimental' || SettingsStore.get().enableTestFeatures === true)
+      && (opt.id !== 'feral' || this._controlled));
 
     for (const opt of visibleOptions) {
       const btn = document.createElement('button');

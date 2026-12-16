@@ -6,7 +6,6 @@ import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { setAttackCursor } from '../ui/MedievalTheme.js';
 import { Gait } from '../sim/Gait.js';
 import { CrewPairing } from '../sim/CrewPairing.js';
-import { FocusPart } from '../sim/FocusPart.js';
 
 const LINE_GAP_BETWEEN_UNITS = 1.0;
 
@@ -255,6 +254,7 @@ export class OrderDragController {
       if (this.isOrderDragging || e.target !== this.canvas) {
         this._cancelPendingAttackCursorCheck();
         this._setAttackCursor(false);
+        this._setHoverHighlight(null);
         return;
       }
       this._scheduleAttackCursorCheck(e);
@@ -267,6 +267,7 @@ export class OrderDragController {
     this.canvas.addEventListener('mouseleave', () => {
       this._cancelPendingAttackCursorCheck();
       this._setAttackCursor(false);
+      this._setHoverHighlight(null);
     });
 
     window.addEventListener('mousemove', (e) => {
@@ -486,28 +487,46 @@ export class OrderDragController {
   // momentarily in local MP — treats a unit on EITHER selected team as
   // friendly, so the sword only shows for an actually-hostile target.
   _evaluateAttackCursor(ev) {
-    const selection = this.selectionController.selectedUnits;
-    if (!selection || selection.size === 0) {
-      this._setAttackCursor(false);
-      return;
-    }
+    const sc = this.selectionController;
+    const selection = sc.selectedUnits;
+    const hasSelection = !!selection && selection.size > 0;
 
-    const hoveredId = this.selectionController.pickUnitAtScreen(
-      ev.clientX, ev.clientY, selection.values().next().value.teamId);
-    if (hoveredId === null || hoveredId === undefined) {
-      this._setAttackCursor(false);
-      return;
-    }
-    const hovered = this.selectionController.unitsById.get(hoveredId);
+    // The pick also feeds the soldier highlight, so it runs without a
+    // selection too (then "friendly" = a team the player controls).
+    const attackerTeam = hasSelection
+      ? selection.values().next().value.teamId
+      : (sc.controllableTeamIds ? sc.controllableTeamIds.values().next().value : null);
+    const hoveredId = sc.pickUnitAtScreen(ev.clientX, ev.clientY, attackerTeam ?? null);
+    const part = sc.lastPickPart;
+    const houndsOnly = sc.lastPickHound;
+    const hovered = (hoveredId === null || hoveredId === undefined)
+      ? null : sc.unitsById.get(hoveredId);
     if (!hovered) {
       this._setAttackCursor(false);
+      this._setHoverHighlight(null);
       return;
     }
 
-    const selectedTeams = new Set();
-    for (const u of selection) selectedTeams.add(u.teamId);
+    const friendlyTeams = new Set();
+    if (hasSelection) for (const u of selection) friendlyTeams.add(u.teamId);
+    else if (sc.controllableTeamIds) for (const t of sc.controllableTeamIds) friendlyTeams.add(t);
 
-    this._setAttackCursor(!selectedTeams.has(hovered.teamId));
+    const hostile = !friendlyTeams.has(hovered.teamId);
+    this._setAttackCursor(hasSelection && hostile);
+    // Friendly or nothing selected: the whole unit. Hostile with a
+    // selection: only what the attack order would hit.
+    this._setHoverHighlight({
+      unit: hovered,
+      kind: hostile ? 'enemy' : 'friend',
+      part,
+      houndsOnly,
+      onlyTarget: hostile && hasSelection
+    });
+  }
+
+  _setHoverHighlight(spec) {
+    const r = this.selectionController.battleRenderer;
+    if (r && r.setHoverHighlight) r.setHoverHighlight(spec);
   }
 
   // Idempotent wrapper around MedievalTheme's setAttackCursor. The local
@@ -956,8 +975,7 @@ _updateGhostPreview(selectedUnits) {
       issued = true;
     }
     if (issued) {
-      const c = FocusPart.center(enemyUnit, part);
-      this.orderPreviewView.flashAttackTarget(c.x, c.z);
+      this.orderPreviewView.flashAttackPart(enemyUnit, part, houndsOnly);
     }
   }
 

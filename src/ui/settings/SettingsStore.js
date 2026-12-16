@@ -55,6 +55,9 @@ const STORAGE_KEY = 'battle.settings.v1';
 // absent for the same "escape hatch / non-quality" reason.
 const PRESETS = Object.freeze({
   ultraLow: {
+    groundTracks: false,
+    groundArrows: 'none',
+    soldierArrows: false,
     shadowQuality: 'none',
     renderScale: 'auto',
     groundTexture: false,
@@ -66,6 +69,8 @@ const PRESETS = Object.freeze({
     modelDetail: 3,          // Simplified at closest range
     minModelDetail: 4,       // Abstracted at distance
     disableAnimations: true,
+    clothPhysics: 'flags',
+    runMotion: false,
     antialias: false,
     soldierShadowRange: '40',
     weatherQuality: 'off',
@@ -74,6 +79,9 @@ const PRESETS = Object.freeze({
     cullDistantObstacles: true
   },
   low: {
+    groundTracks: false,
+    groundArrows: 'momentary',
+    soldierArrows: false,
     shadowQuality: 'none',
     renderScale: 'auto',
     groundTexture: false,
@@ -85,6 +93,8 @@ const PRESETS = Object.freeze({
     modelDetail: 1,          // Detailed at closest range
     minModelDetail: 4,       // Abstracted at distance
     disableAnimations: false,
+    clothPhysics: 'flags',
+    runMotion: false,
     antialias: false,
     soldierShadowRange: '60',
     weatherQuality: 'low',
@@ -93,6 +103,9 @@ const PRESETS = Object.freeze({
     cullDistantObstacles: true
   },
   medium: {
+    groundTracks: true,
+    groundArrows: 'temporary',
+    soldierArrows: true,
     shadowQuality: 'medium',
     weatherQuality: 'full',
     textureAnisotropy: 'max',
@@ -106,6 +119,8 @@ const PRESETS = Object.freeze({
     modelDetail: 1,          // Detailed at closest range
     minModelDetail: 4,       // Abstracted at distance
     disableAnimations: false,
+    clothPhysics: 'on',
+    runMotion: true,
     antialias: true,
     soldierShadowRange: 'all',
     lodDistanceScale: '1',
@@ -116,6 +131,9 @@ const PRESETS = Object.freeze({
     cullDistantObstacles: false
   },
   high: {
+    groundTracks: true,
+    groundArrows: 'permanent',
+    soldierArrows: true,
     shadowQuality: 'high',
     weatherQuality: 'full',
     textureAnisotropy: 'max',
@@ -129,12 +147,17 @@ const PRESETS = Object.freeze({
     modelDetail: 0,          // Close-up at closest range
     minModelDetail: 4,       // Abstracted at distance
     disableAnimations: false,
+    clothPhysics: 'on',
+    runMotion: true,
     antialias: true,
     soldierShadowRange: 'all',
     lodDistanceScale: '1',
     cullDistantObstacles: false
   },
   max: {
+    groundTracks: true,
+    groundArrows: 'permanent',
+    soldierArrows: true,
     shadowQuality: 'high',
     weatherQuality: 'full',
     textureAnisotropy: 'max',
@@ -148,6 +171,8 @@ const PRESETS = Object.freeze({
     modelDetail: 0,          // Close-up
     minModelDetail: 4,       // unused when LOD is off; still a valid value
     disableAnimations: false,
+    clothPhysics: 'on',
+    runMotion: true,
     antialias: true,
     soldierShadowRange: 'all',
     lodDistanceScale: '1',
@@ -198,6 +223,7 @@ const DEFAULTS = Object.freeze({
   // battle's units and terrain are set up.
   lodWarmup: 'auto',
   groundTexture: true,
+  groundTracks: true,
   grass: true,
   fieldEdge: true,
   fog: true,
@@ -352,6 +378,8 @@ const DEFAULTS = Object.freeze({
   //
   // Orthogonal to the graphics presets — no preset writes this key.
   legacyBanners: false,
+  // Physical carried flag or a camera-facing HUD symbol; independent of presets.
+  routingFlagStyle: 'physical',
   // Level of Detail. When true, every soldier picks its model tier each
   // frame based on its XZ distance from the camera, between modelDetail
   // (the most detailed tier shown) and minModelDetail (the most simplified
@@ -374,9 +402,19 @@ const DEFAULTS = Object.freeze({
   // death topple and airborne tumble are state transitions, not
   // animations, and still play. Off by default.
   disableAnimations: false,
-  // When true, banners, officer capes and lance pennons stop flapping and
-  // stay as static meshes (render/mesh/ClothSheet.js). Off by default.
-  staticCloth: false,
+  // One cloth control for banners, officer capes, lance pennons (ClothSheet.js)
+  // and goblin waist rags / loincloths (GoblinClothSway.js):
+  //   'none'  — everything stays still (GraphicsMode.staticCloth)
+  //   'flags' — banners, capes and pennons wave; goblin rags stay still
+  //   'on'    — everything moves (GraphicsMode.goblinClothPhysics)
+  // Presets: ultraLow/low 'flags', medium and up 'on'.
+  clothPhysics: 'on',
+  // Running men bounce, twist their torso and lean by speed; a charge is
+  // harder than a run (render/RunMotion.js). Part of the presets: on from Medium upwards.
+  runMotion: true,
+  // Outline the soldiers under the mouse: green for friendly units, red for
+  // enemies (render/HoverHighlight.js). On by default.
+  soldierHighlight: true,
   // Same-device multiplayer only. When true, the coin toss that decides
   // who deploys first and who takes the first turn each cycle resolves
   // instantly — no animation. Toggled from the checkbox next to the in-
@@ -491,6 +529,16 @@ const DEFAULTS = Object.freeze({
   // 'normal'. A content toggle, not a quality one, so no preset lists
   // this key.
   goreLevel: 'low',
+  // Permanent corpses: off = every corpse fades out within a second; on =
+  // corpses stay, and a dead Orc Chargob Rider stays as a solid stone-coloured
+  // obstacle (render/CorpseFate.js, sim/CorpseRules.js).
+  permanentCorpses: true,
+  // Arrows that stick where they land (render/StuckArrows.js, read via
+  // GraphicsMode). Ground: 'none' | 'permanent' | 'momentary' (gone in
+  // ~1 s) | 'temporary' (fades out within ~10 s). Soldiers: arrows stay in
+  // bodies and shields. Render only; the sim just reports where arrows end.
+  groundArrows: 'temporary',
+  soldierArrows: true,
   // Player's key rebinds only, { actionId: KeyboardEvent.code }. Defaults
   // live in input/KeyBindings.js.
   keyBindings: {}
@@ -585,6 +633,21 @@ export class SettingsStore {
       // and any key removed from DEFAULTS but still present in an old save
       // is carried along unused.
       const merged = { ...DEFAULTS, ...parsed };
+      // Cloth: clothPhysics replaces staticCloth + goblinClothPhysics. Map an
+      // old save once; a save that already has clothPhysics keeps it.
+      if (!('clothPhysics' in parsed)) {
+        merged.clothPhysics = parsed.staticCloth === true ? 'none'
+          : parsed.goblinClothPhysics === false ? 'flags' : 'on';
+      }
+      delete merged.staticCloth;
+      delete merged.goblinClothPhysics;
+      // Both lower presets disable ground texture and grass. Use their old
+      // preset values to keep tracks off on existing low-quality saves.
+      if (parsed.groundTracks === undefined &&
+          (parsed.weatherQuality === 'off' || parsed.weatherQuality === 'low') &&
+          parsed.groundTexture === false && parsed.grass === false) {
+        merged.groundTracks = false;
+      }
 
       // Migration: pre-dropdown saves stored shadows as a boolean and had
       // no 'none' tier. Fold a 'shadows: false' save into

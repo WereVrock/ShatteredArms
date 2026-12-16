@@ -95,6 +95,7 @@ export class ChargobSystem {
       const b = companions[i];
       if (!b.isAlive()) continue;
       if (b.state === 'routing' || b.state === 'shattered') continue;
+      liveBeasts++;
 
       if (b.chargeActive) {
         ChargobCharge.tick(b);
@@ -106,14 +107,11 @@ export class ChargobSystem {
           ChargobBeasts.stop(b);
           b.beastWalking = false;
           b.gaitRunning = false;
-          liveBeasts++;
           continue;
         }
         ChargobCharge.start(b, b.chargePending === 'wild' ? 'wild' : 'steer', this.spatialGrid);
         continue;
       }
-      liveBeasts++;
-
       if (b.chargeSpent) {
         ChargobPack.holdPosition(b);
         continue;
@@ -152,11 +150,17 @@ export class ChargobSystem {
 
     const handlers = unit.getAliveCount();
 
-    // The last beast of the unit is gone: the handlers fall back once.
-    if (liveBeasts === 0 && companions.length > 0 && !unit._chargobRetreated) {
-      unit._chargobRetreated = true;
+    // With no beasts left to control, handlers fight and run freely just as
+    // after abandoning the herd. They stay in battle under the player's orders.
+    if (liveBeasts === 0 && companions.length > 0) {
+      unit.chargobAbandoned = true;
+      unit.chargobWanted = 0;
+      unit._pokeJobs = [];
+      unit._herdTasks = [];
+      unit._beastTurn = null;
+      for (const s of unit.soldiers) s.herdAnchorId = null;
       ChargobHerd.release(unit);
-      this._retreat(unit, handlers);
+      return;
     }
 
     ChargobPoke.update(unit, line, byId, combat);
@@ -165,13 +169,4 @@ export class ChargobSystem {
     unit.chargobHold = !!unit._herd && handlers > 0;
   }
 
-  // Walks the handlers back, keeping their facing. Skipped when the unit
-  // already has an order (the player's, or the AI's, wins).
-  _retreat(unit, handlers) {
-    if (handlers === 0 || unit.hasActiveOrder || unit.focusTargetUnitId) return;
-    const c = unit.getCenter();
-    const f = unit.formationFacing;
-    const d = CombatConfig.chargob.retreatDistance;
-    unit.issueMoveOrder(c.x - Math.sin(f) * d, c.z - Math.cos(f) * d, f);
-  }
 }

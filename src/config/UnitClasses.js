@@ -46,6 +46,11 @@ export function isCavalry(unitTypeDef) {
   return unitHasClass(unitTypeDef, UnitClass.CAVALRY);
 }
 
+// Units using cavalry charge tactics without changing combat classification.
+export function usesCavalryTactics(unitTypeDef) {
+  return isCavalry(unitTypeDef) || unitTypeDef?.cavalryTactics === true;
+}
+
 // True when a unit type rides a mount for movement and rendering, whether
 // or not it carries the CAVALRY class.
 //

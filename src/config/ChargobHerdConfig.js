@@ -99,6 +99,7 @@ export const ChargobHerdConfig = {
   fearR: 45,
   fearF: 30,
   fearMax: 45,
+  intruderPull: 60,          // px/s^2, a beast is pulled toward an intruder
   fearBreak: 4,              // fear above this tears a fighting beast away
   ctrlNone: 1,               // handlers per beast: control 0 at or below
   ctrlFull: 2,               //                     control 1 at or above

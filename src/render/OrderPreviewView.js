@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
+import { FocusPart } from '../sim/FocusPart.js';
 
 const ATTACK_FLASH_DURATION = 1.1;
+const ATTACK_BLINKS = 3;
 // One-shot formation-slot flash shown after a plain move order commits.
 // Shorter than the attack flash: this is a confirmation, not an effect,
 // and it should clear before the player's next interaction most of the
@@ -213,11 +215,7 @@ export class OrderPreviewView {
   // by flashFormation, so leaving one behind without the other would
   // show a half-cleared confirmation.
   clearFlashes() {
-    for (const f of this.flashes) {
-      this.scene.remove(f.mesh);
-      f.mesh.geometry.dispose();
-      f.mesh.material.dispose();
-    }
+    for (const f of this.flashes) this._releaseFlash(f);
     this.flashes.length = 0;
     this._clearGhostFlash();
   }
@@ -225,6 +223,55 @@ export class OrderPreviewView {
 // Red ring pulse at (x, z) confirming an attack order.
   flashAttackTarget(x, z) {
     this._spawnFlash(x, z, 0xff3030);
+  }
+
+  // Red ring under every enemy soldier the order is aimed at: the whole unit,
+  // or for a unit with parts only what was picked (handlers, the herd's
+  // beasts, one stray/charger, or the hounds). One shared geometry and
+  // material for the batch.
+  flashAttackPart(enemyUnit, part = null, houndsOnly = false) {
+    let members;
+    if (part === null && houndsOnly && enemyUnit.companionKind !== 'chargob' && enemyUnit.companions) {
+      members = enemyUnit.companions.filter(h => h.isAlive());
+      if (members.length === 0) members = enemyUnit.getAliveSoldiers();
+    } else if (part === null && enemyUnit.companionKind === 'chargob') {
+      members = enemyUnit.getAliveSoldiers();
+    } else {
+      members = FocusPart.members(enemyUnit, part);
+    }
+    if (members.length === 0) {
+      const c = enemyUnit.getCenter();
+      this.flashAttackTarget(c.x, c.z);
+      return;
+    }
+    const res = {
+      geo: new THREE.RingGeometry(0.55, 0.75, 24),
+      // Under the soldiers (depth tested), not painted over them.
+      mat: new THREE.MeshBasicMaterial({
+        color: 0xff3030, side: THREE.DoubleSide, transparent: true, opacity: 1,
+        depthTest: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+      }),
+      refs: members.length
+    };
+    for (const s of members) {
+      const mesh = new THREE.Mesh(res.geo, res.mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.renderOrder = 14;
+      mesh.position.set(s.pos.x, ActiveTerrain.heightAt(s.pos.x, s.pos.z) + 0.06, s.pos.z);
+      const big = s.unitTypeDef.chargobBeast === true;
+      // Fixed size: it blinks under the soldier and fades out, no growing.
+      this.scene.add(mesh);
+      this.flashes.push({ mesh, res, timeLeft: ATTACK_FLASH_DURATION, base: big ? 1.6 : 0.8, grow: 0, blink: true });
+    }
+  }
+
+  _releaseFlash(f) {
+    this.scene.remove(f.mesh);
+    if (--f.res.refs <= 0) {
+      f.res.geo.dispose();
+      f.res.mat.dispose();
+    }
   }
 
   // Confirmation of a just-committed plain move order: a pale-blue ring
@@ -248,7 +295,8 @@ export class OrderPreviewView {
     const mesh = this._createFlashRing(colorHex);
     mesh.position.set(x, ActiveTerrain.heightAt(x, z) + 0.06, z);
     this.scene.add(mesh);
-    this.flashes.push({ mesh, timeLeft: ATTACK_FLASH_DURATION });
+    this.flashes.push({ mesh, res: { geo: mesh.geometry, mat: mesh.material, refs: 1 },
+      timeLeft: ATTACK_FLASH_DURATION, base: 1, grow: 2.2 });
   }
 
   // One-shot ghost markers at `slots`, all rotated to `facing`. Uses a
@@ -288,14 +336,16 @@ update(deltaSeconds) {
       const f = this.flashes[i];
       f.timeLeft -= deltaSeconds;
       const t = Math.max(0, Math.min(1, 1 - f.timeLeft / ATTACK_FLASH_DURATION));
-      const scale = 1 + t * 2.2;
+      const scale = f.base + t * f.grow;
       f.mesh.scale.set(scale, scale, 1);
-      f.mesh.material.opacity = 1 - t;
+      // Attack-target rings blink (3 pulses) while fading out. Shared
+      // material, so every ring of one order blinks together.
+      f.res.mat.opacity = f.blink
+        ? (1 - t) * (0.5 + 0.5 * Math.cos(t * Math.PI * 2 * ATTACK_BLINKS))
+        : 1 - t;
 
       if (f.timeLeft <= 0) {
-        this.scene.remove(f.mesh);
-        f.mesh.geometry.dispose();
-        f.mesh.material.dispose();
+        this._releaseFlash(f);
         this.flashes.splice(i, 1);
       }
     }

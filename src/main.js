@@ -41,12 +41,15 @@ import { BattleFlowController } from './session/BattleFlowController.js';
 import { CustomBattleSetup } from './ui/CustomBattleSetup.js';
 import { buildCustomScenario } from './scenarios/CustomBattleBuilder.js';
 import { DeploymentPhase } from './deployment/DeploymentPhase.js';
+import { fitPlacementsToTerrain } from './deployment/DeploymentTerrainFit.js';
+import { separateAll } from './deployment/DeploymentSeparation.js';
 import { DeploymentPlanner } from './deployment/DeploymentPlanner.js';
 import { StandardDeployment } from './deployment/templates/StandardDeployment.js';
 import { DeploymentZoneView } from './deployment/DeploymentZoneView.js';
 import { DeploymentPanel } from './ui/DeploymentPanel.js';
 import { DeploymentConfig } from './config/DeploymentConfig.js';
 import { SettingsStore } from './ui/settings/SettingsStore.js';
+import { CorpseRules } from './sim/CorpseRules.js';
 import { SettingsPanel } from './ui/settings/SettingsPanel.js';
 import { GraphicsBenchmarkScreen } from './ui/GraphicsBenchmarkScreen.js';
 import { UiFontScale } from './ui/settings/UiFontScale.js';
@@ -60,6 +63,8 @@ import { CheatKeyAction } from './cheats/CheatKeyAction.js';
 import { HelpPanel } from './ui/HelpPanel.js';
 import { FpsCounter } from './ui/FpsCounter.js';
 import { PowerBalanceView } from './ui/PowerBalanceView.js';
+import { fastBattleBonus } from './campaign/FastBattleBonus.js';
+import { createBonusIndicator, showCampaignBattleSummary } from './ui/CampaignBattleSummary.js';
 import { MPLobby } from './net/MPLobby.js';
 import { LocalMultiplayerSetup } from './ui/LocalMultiplayerSetup.js';
 import { LocalMultiplayerController } from './session/LocalMultiplayerController.js';
@@ -163,6 +168,15 @@ const canvas = document.getElementById('renderCanvas');
 const hudElement = document.getElementById('hud');
 const hudToggle = document.getElementById('hudToggle');
 const menuButton = document.getElementById('menuButton');
+const contourToggle = document.getElementById('contourToggle');
+let contourTerrainView = null;
+let contoursVisible = false;
+contourToggle.addEventListener('click', () => {
+  contoursVisible = !contoursVisible;
+  contourToggle.setAttribute('aria-pressed', String(contoursVisible));
+  contourToggle.classList.toggle('active', contoursVisible);
+  if (contourTerrainView) contourTerrainView.surface.setContoursVisible(contoursVisible);
+});
 const restartButton = document.getElementById('restartButton');
 const helpButton = document.getElementById('helpButton');
 const pauseIndicator = document.getElementById('pauseIndicator');
@@ -277,6 +291,7 @@ function _recordLoopTimings(preMs, tickMs, postMs) {
 // slot therefore survives those modes untouched (which is the desired
 // behavior — playing a scenario should not cost you your campaign).
 function returnToMainMenu() {
+  document.querySelectorAll('.campaign-fast-bonus').forEach(el => el.remove());
   ActiveScenario.clear();
   ActiveCustomBattle.clear();
   ActiveLocalMultiplayer.clear();
@@ -484,6 +499,12 @@ const menuBattleToggle = new MenuBattleToggle({
 // Apply the persisted setting on boot.
 if (SettingsStore.get().menuBattleView === false) mainMenuBattle.hide();
 
+// The sim reads "Permanent corpses" from CorpseRules (it never touches settings).
+CorpseRules.permanent = !!SettingsStore.get().permanentCorpses;
+SettingsStore.subscribe(() => {
+  CorpseRules.permanent = !!SettingsStore.get().permanentCorpses;
+});
+
 const modelViewer = new ModelViewer();
 
 const menu = new MainMenu(menuElement, {
@@ -589,6 +610,7 @@ menu.show = () => {
 const customBattleSetup = new CustomBattleSetup(menuElement, {
   onStart: (blueRoster, redRoster, playerTeamId, aiTierByTeamId, biome, ruinType) => {
     ActiveScenario.clear();
+    ActiveLocalMultiplayer.clear();
     // aiTierByTeamId is accepted by the persistence layer as a 4th arg;
     // an older ActiveCustomBattle that ignores it degrades gracefully —
     // the tier map still reaches buildCustomScenario below, so the
@@ -669,7 +691,8 @@ const customBattleSetupForLocalMP = new CustomBattleSetup(menuElement, {
     );
   },
   onBack: () => localMultiplayerSetup.show(),
-  unitInfoPanel
+  unitInfoPanel,
+  humanVsHuman: true
 });
 
 localMultiplayerSetup = new LocalMultiplayerSetup(menuElement, {
@@ -894,7 +917,9 @@ function launchCampaignBattle(state) {
   CampaignSession.clearPaused();
   startScenario(scenario, (sim) => {
     activeCampaignBattle = null;
+    const bonus = fastBattleBonus(sim._tick);
     campaignFlow.handleBattleEnded(state, sim);
+    showCampaignBattleSummary(sim, bonus, state.lastBattleOutcome === 'won');
   });
 }
 
@@ -939,14 +964,15 @@ function launchSagaBattle(state) {
 //     line; the player can then rearrange their own team inside their own
 //     zone, hidden from the opponent, until both sides Ready or the timer
 //     expires.
-async function startScenario(scenario, onBattleEnded, mpOptions) {
+function startScenario(scenario, onBattleEnded, mpOptions) {
+  // Keep the overlay up until the render loop draws its first frame.
+  LoadingScreen.show();
+  return buildScenario(scenario, onBattleEnded, mpOptions).catch(LoadingScreen.fail);
+}
+
+async function buildScenario(scenario, onBattleEnded, mpOptions) {
   battleBuilt = true;
   MusicManager.play('battle');
-  // Show the loading overlay immediately, before any of the synchronous
-  // scene + terrain work below runs. It stays up until the render loop
-  // draws its first frame (see the loadingDone check inside loop()).
-  LoadingScreen.show();
-
   // Captured BEFORE the await below. The boot microtask that clears
   // bootInProgress has run by the time this function resumes; without
   // this snapshot, `reuse: bootInProgress` at the terrain seed call would
@@ -1025,7 +1051,10 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   // level objects. Clone before edit.
   if (mp) {
     scenario = Object.assign({}, scenario, {
-      playerTeamId: mp.playerTeamId || scenario.playerTeamId,
+      // Same-device: both teams are human and the blue bar/controls key off
+      // scenario.playerTeamId, so pin it to blue (a custom setup's "player
+      // = red" used to paint both command bars red).
+      playerTeamId: isLocal ? 'blue' : (mp.playerTeamId || scenario.playerTeamId),
       aiTeamIds: []
     });
   }
@@ -1418,6 +1447,8 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
 
   let deploymentPhase = null;      // SP + local MP — passed to OrderDragController
   let mpDeploymentPhase = null;    // Networked MP only
+  // Lays the lines out again once the terrain exists (set per deployment path).
+  let refitLinesToTerrain = null;
 
   // Zones the terrain generator keeps open (no trees, water or mud).
   const terrainClearZones = [];
@@ -1456,6 +1487,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       }
     });
     simulation.deploymentPhase = deploymentPhase;
+    refitLinesToTerrain = () => deploymentPhase.refitToTerrain();
     for (const zoneTeamId of ['blue', 'red']) {
       const zone = deploymentPhase.getZone(zoneTeamId);
       if (zone) terrainClearZones.push(zone);
@@ -1490,6 +1522,15 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
 
     for (const p of myPlan.placements) p.unit.issueInstantMoveOrder(p.x, p.z, p.facing);
     for (const p of peerPlan.placements) p.unit.issueInstantMoveOrder(p.x, p.z, p.facing);
+    // Both peers run this on the same terrain, so they agree on the result.
+    refitLinesToTerrain = () => {
+      for (const plan of [myPlan, peerPlan]) {
+        if (!plan.zone) continue;
+        for (const p of plan.placements) p.unit.issueInstantMoveOrder(p.x, p.z, p.facing);
+        fitPlacementsToTerrain(plan.placements, simulation.units, plan.zone);
+        separateAll(plan.placements.map(p => p.unit), simulation.units, () => plan.zone);
+      }
+    };
 
     if (mp.deploymentSeconds > 0) {
       mpDeploymentPhase = new MPDeploymentPhase(simulation, {
@@ -1552,7 +1593,8 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   // battle keeps the biome it was fought on (old saves were all 'auto').
   const terrainBiome = snapshotTerrain
     ? (snapshotTerrain.biome || 'auto')
-    : (scenario.terrainBiome || singleBiomeIdFor(terrainSeed));
+    : (!scenario.terrainBiome || scenario.terrainBiome === 'random' || scenario.terrainBiome === 'auto'
+      ? singleBiomeIdFor(terrainSeed) : scenario.terrainBiome);
   // Campaign only: remember this battle's biome for the goblin Gauntlet
   // (CampaignGauntlet.js), which reads the LAST battle's biome to nudge
   // its weighted-random winner roll.
@@ -1567,7 +1609,11 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     seed: terrainSeed,
     preset: terrainPreset
   });
+  // Lines were laid out on flat ground; now that lakes exist, fit them to it.
+  if (battleTerrain.terrain && refitLinesToTerrain && !scenario.resumeSnapshot) refitLinesToTerrain();
   const terrainView = battleTerrain.view;
+  contourTerrainView = terrainView;
+  if (terrainView) terrainView.surface.setContoursVisible(contoursVisible);
   SnapshotCodec.setTerrainMeta(battleTerrain.terrain
     ? { seed: terrainSeed, preset: terrainPreset, biome: terrainBiome }
     : null);
@@ -1599,6 +1645,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       // If any unit fails to match, that unit simply stays at its
       // post-deployment position — the "start-of-battle" fallback.
       SnapshotCodec.decode(scenario.resumeSnapshot, simulation.unitsById);
+      simulation._tick = Math.max(0, JSON.parse(scenario.resumeSnapshot).t || 0);
     } catch (e) {
       console.warn('[campaign] resume snapshot failed to apply', e);
     }
@@ -1606,6 +1653,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
   }
 
   const powerBalanceView = new PowerBalanceView();
+  const campaignBonusIndicator = activeCampaignBattle ? createBonusIndicator() : null;
 
   const cameraController = new CameraController(canvas, sceneSetup);
 
@@ -1748,8 +1796,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
 
     orderDragController._issueAttackOrder = function (unitsArg, target, houndsOnly = false, part = null) {
       mpGuest.sendOrder('attack', unitsArg.map(u => u.id), { targetUnitId: target.id, houndsOnly: !!houndsOnly, part });
-      const c = target.getCenter();
-      orderPreviewView.flashAttackTarget(c.x, c.z);
+      orderPreviewView.flashAttackPart(target, part, houndsOnly);
     };
   }
 
@@ -1968,6 +2015,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     simulation,
     playerTeamId: scenario.playerTeamId,
     onResolved: (outcome) => {
+      if (campaignBonusIndicator) campaignBonusIndicator.remove();
       if (mpHost) mpHost.stop();
       if (mpPause) { mpPause.dispose(); if (currentMPPause === mpPause) currentMPPause = null; }
       if (mpBadge && mpBadge.parentNode) mpBadge.parentNode.removeChild(mpBadge);
@@ -2097,6 +2145,7 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
     powerBalanceView.show();
     powerBalanceView.update(simulation.units);
     powerBalanceView.tick();
+    if (campaignBonusIndicator) campaignBonusIndicator.textContent = `${fastBattleBonus(simulation._tick)} gold`;
 
     cameraController.update(frameDelta);
     orderPreviewView.update(visualDelta);
@@ -2215,7 +2264,8 @@ async function startScenario(scenario, onBattleEnded, mpOptions) {
       meleeEvents,
       rangedEvents,
       projectiles,
-      visualDelta
+      visualDelta,
+      !simulation.deploymentPhase?.isActive()
     );
     // The HUD is only meaningful while a debug target is selected. When
     // hudToggle is hidden (no debug target), skip the whole update — the
@@ -2266,8 +2316,8 @@ function startLocalMultiplayerBattle(config) {
     scenario = buildCustomScenario(
       config.customRosters.blueRoster,
       config.customRosters.redRoster,
-      config.customRosters.playerTeamId || 'blue',
-      config.customRosters.aiTierByTeamId || null,
+      'blue', // both teams are human: the "player" team is always blue
+      null,
       config.customRosters.biome || 'auto',
       config.customRosters.ruinType || 'random'
     );
@@ -2353,23 +2403,25 @@ const campaign = CampaignState.load();
 // saveCampaignAndExit; cleared by any path that actually starts a
 // battle (launchCampaignBattle / CampaignFlow.onEnterBattle).
 const campaignPaused = CampaignSession.isPaused();
+// An explicitly launched custom battle takes precedence over saved campaigns.
+const activeCustomBattle = ActiveCustomBattle.load();
 
-if (sagaSave && sagaSave.phase === 'battle' && sagaSave.battle && !sagaSave.pausedInBattle) {
+if (!activeCustomBattle && sagaSave && sagaSave.phase === 'battle' && sagaSave.battle && !sagaSave.pausedInBattle) {
   launchSagaBattle(sagaSave);
-} else if (campaign && !campaignPaused) {
+} else if (!activeCustomBattle && campaign && !campaignPaused) {
   if (campaign.phase === 'battle') {
     launchCampaignBattle(campaign);
   } else {
     campaignFlow.resume(campaign);
   }
-} else if (campaign && campaignPaused) {
+} else if (!activeCustomBattle && campaign && campaignPaused) {
   // Player intentionally exited — show the menu. The campaign slot is
   // intact and reachable via Campaign → Continue.
   menu.show();
 } else {
-  // No campaign at all — a stale paused flag (left over from a Save &
-  // Exit whose campaign was then abandoned) is dead weight; clear it.
-  CampaignSession.clearPaused();
+  // Keep a saved campaign's pause flag while resuming a custom battle.
+  // Without a campaign the flag is stale and can be cleared.
+  if (!campaign) CampaignSession.clearPaused();
 
   const localMP = ActiveLocalMultiplayer.load();
   const activeScenarioId = ActiveScenario.get();
@@ -2390,7 +2442,7 @@ if (sagaSave && sagaSave.phase === 'battle' && sagaSave.battle && !sagaSave.paus
   const scenarioOverrides = activeScenarioId
     ? ActiveScenario.getOverrides()
     : null;
-  const customBattle = baseScenario ? null : ActiveCustomBattle.load();
+  const customBattle = baseScenario ? null : activeCustomBattle;
 
   if (localMP) {
     // Hard-refresh resume of a same-device battle. Routed through the

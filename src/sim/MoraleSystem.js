@@ -156,6 +156,7 @@ export class MoraleSystem {
 
     for (const soldier of allSoldiers) {
       if (!soldier.isAlive()) continue;
+      if (soldier.unitTypeDef.horseHerdAnimal) continue;
 
       // Thralls (Blood Thrall skill) skip morale entirely. They are not a
       // coherent fighting formation — they are flesh animated by the
@@ -176,7 +177,10 @@ export class MoraleSystem {
       // Undead do not rout. Forced to max morale every tick so they cannot
       // accumulate a morale deficit, and any routing state is cleared on
       // sight — undead routing is never valid.
-      if (soldier.isUndead) {
+      // Animators are undead but have morale: they rout like living men.
+      // Animators released by the player's Abandon never rout (animatorRoutImmune);
+      // an Animator rout is what triggers an automatic abandon, not the reverse.
+      if ((soldier.isUndead && !soldier.isAnimator) || soldier.animatorRoutImmune) {
         soldier.morale = soldier.maxMorale;
         soldier.justKilled = false;
         if (soldier.isRouting) {
@@ -196,7 +200,7 @@ export class MoraleSystem {
     // same moment, the whole army has broken. All routers become shattered
     // — the battle ends as soon as their escape completes, and they cannot
     // rally even if enough of them survive to make it back.
-    this._autoShatterFullyRoutedTeams(allSoldiers);
+    this._autoShatterFullyRoutedTeams(allSoldiers, aliveByUnit);
 
     this._previousAliveByUnit = aliveByUnit;
     this._tick++;
@@ -242,7 +246,7 @@ export class MoraleSystem {
   // fighting state (idle / marching / engaged / etc.) is not fully
   // broken and is skipped. A team already fully shattered has no routing
   // soldiers to convert, so this is a no-op for it.
-  _autoShatterFullyRoutedTeams(allSoldiers) {
+  _autoShatterFullyRoutedTeams(allSoldiers, aliveByUnit) {
     const teamIds = new Set();
     for (const s of allSoldiers) teamIds.add(s.teamId);
 
@@ -265,7 +269,7 @@ export class MoraleSystem {
       let shatteredCount = 0;
       for (const s of allSoldiers) {
         if (s.teamId !== teamId) continue;
-        if (s.state === 'routing') {
+        if (s.state === 'routing' && !this._stubborn(s, aliveByUnit)) {
           s.state = 'shattered';
           shatteredCount++;
         }
@@ -374,7 +378,7 @@ export class MoraleSystem {
     const rawRegen = soldier.isRouting
       ? cfg.regenPerTick + cfg.routingRegenBonus
       : (inCombat ? 0 : cfg.regenPerTick);
-    const regen = frozen ? 0 : rawRegen * casualtyRegenMult;
+    const regen = frozen ? 0 : rawRegen * casualtyRegenMult * (this._stubborn(soldier, aliveByUnit) ? 2 : 1);
     let delta = regen;
     b.regen = regen;
 
@@ -674,8 +678,11 @@ export class MoraleSystem {
     // Soldiers without SELFISH_ROUT change state as a unit, after everyone's
     // morale for this tick is known.
     if (!soldierHasProperty(soldier, Property.SELFISH_ROUT)) {
-      let group = this._groups.get(soldier.unitId);
-      if (!group) this._groups.set(soldier.unitId, group = []);
+      // Animators rout as a body of their own: skeletons never break (forced
+      // morale), so one shared group could never reach breakFraction.
+      const groupKey = soldier.isAnimator ? soldier.unitId + ':animators' : soldier.unitId;
+      let group = this._groups.get(groupKey);
+      if (!group) this._groups.set(groupKey, group = []);
       group.push(soldier);
       return;
     }
@@ -711,13 +718,15 @@ export class MoraleSystem {
     // of its men does not reform in the field" reading.
     //
     // See MoraleConfig.rallyThreshold for the absolute base value.
-    const rallyThreshold = this._rallyThresholdFor(soldier);
+    const rallyThreshold = this._stubborn(soldier, aliveByUnit)
+      ? Math.min(this._rallyThresholdFor(soldier), soldier.maxMorale * 0.9)
+      : this._rallyThresholdFor(soldier);
 
     if (!soldier.isRouting && soldier.morale <= 0) {
       // A fresh rout. Increment the per-battle counter, then decide
       // whether this break is a rout or a shatter.
       soldier.routCountThisBattle = (soldier.routCountThisBattle || 0) + 1;
-      let shouldShatter = this._rollRepeatShatter(soldier.routCountThisBattle);
+      let shouldShatter = !this._stubborn(soldier, aliveByUnit) && this._rollRepeatShatter(soldier.routCountThisBattle);
       // Strength-floor check: if the unit is already below the shatter
       // threshold at the moment of breaking, shatter regardless of
       // rout count.
@@ -752,7 +761,8 @@ export class MoraleSystem {
         routCount = Math.max(routCount, s.routCountThisBattle || 0);
         if (s.isRouting) {
           routing++;
-          if (s.morale >= this._rallyThresholdFor(s)) recovered++;
+          const threshold = this._stubborn(s, aliveByUnit) ? Math.min(this._rallyThresholdFor(s), s.maxMorale * 0.9) : this._rallyThresholdFor(s);
+          if (s.morale >= threshold) recovered++;
         } else if (s.morale <= 0) {
           broken++;
         }
@@ -761,8 +771,8 @@ export class MoraleSystem {
       if (routing === 0) {
         if (broken < members.length * cfg.breakFraction || broken === 0) continue;
         routCount++;
-        const shatter = this._rollRepeatShatter(routCount) ||
-          this._shouldShatterForStrength(members[0], unitsById, aliveByUnit);
+        const shatter = !this._stubborn(members[0], aliveByUnit) && (this._rollRepeatShatter(routCount) ||
+          this._shouldShatterForStrength(members[0], unitsById, aliveByUnit));
         for (const s of members) {
           s.routCountThisBattle = routCount;
           s.morale = Math.min(0, s.morale);
@@ -821,6 +831,7 @@ export class MoraleSystem {
   // threshold (enemy 20%, player 10%). Measured against the count the
   // unit was deployed with (unit.soldiers.length), not a roster max.
   _shouldShatterForStrength(soldier, unitsById, aliveByUnit) {
+    if (this._stubborn(soldier, aliveByUnit)) return false;
     const unit = unitsById.get(soldier.unitId);
     if (!unit) return false;
     const deployed = unit.soldiers.length;
@@ -828,6 +839,10 @@ export class MoraleSystem {
     const alive = aliveByUnit.get(soldier.unitId) ?? 0;
     const threshold = this._strengthThresholdFor(soldier.teamId);
     return alive / deployed < threshold;
+  }
+
+  _stubborn(soldier, aliveByUnit) {
+    return soldier.unitTypeDef.stubborn === true && (aliveByUnit.get(soldier.unitId) ?? 0) >= 8;
   }
 
   _strengthThresholdFor(teamId) {

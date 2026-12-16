@@ -34,6 +34,8 @@
 // benefit.
 
 import { effectiveXp } from './ChampionSkills.js';
+import { UnitTypes } from '../config/UnitTypes.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 
 // Cumulative XP thresholds. Index i = XP required to reach level (i + 1).
 //
@@ -120,5 +122,5 @@ export function unitXpProgress(level, xp) {
 
 // Skeletons never gain XP or levels.
 export function earnsUnitXp(entry) {
-  return !entry.isUndead;
+  return !isUndeadType(UnitTypes[entry.typeId]);
 }

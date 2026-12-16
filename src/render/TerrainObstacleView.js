@@ -4,16 +4,18 @@ import { BiomeList } from '../config/BiomeConfig.js';
 import { BiomeTint, DEFAULT_TREE_TINT } from '../config/BiomeTint.js';
 import { BiomeVisuals, DEFAULT_ROCK } from '../config/BiomeVisuals.js';
 import {
-  buildCrownGeometry, buildBushGeometry, buildPalmGeometry,
+  buildCrownGeometry, buildCrownGeometryT0, buildCrownFarGeometry, buildTrunkGeometryT0, buildBushGeometry, buildPalmGeometry,
   buildBoulderGeometry, buildPineTierGeometry, buildDeadTreeGeometry,
   buildCactusGeometry, buildColumnGeometry, buildLogGeometry,
   buildLogStubGeometry, buildLogRootGeometry, concatGeometries, baseFootprint,
   BOULDER_VARIANTS, BUSH_VARIANTS, CACTUS_VARIANTS, COLUMN_VARIANTS,
   DEAD_TREE_STYLES, PALM_STYLES, STANDARD_CROWNS
 } from './mesh/FloraModels.js';
-import { buildRuinGeometry, RUIN_VARIANTS } from './RuinModelBuilder.js';
+import { buildRuinGeometry, ruinVariantCount } from './RuinModelBuilder.js';
 import { hash2 } from '../sim/TerrainNoise.js';
 import { buildSceneryGeometry, SCENERY_VARIANTS } from './BiomeSceneryBuilder.js';
+import { addHarborBoats } from './mesh/HarborBoat.js';
+import { TreeLod } from './TreeLod.js';
 
 // Biome of the cell an obstacle sits in. Terrain stores biomeGrid as a
 // Uint8Array indexed the same way as types. Null when the terrain
@@ -55,13 +57,25 @@ function pick(o, n, k) { return Math.min(n - 1, Math.floor(roll(o, k) * n)); }
 const ROUND_LAYOUTS = [
   [[11, 1.5, 1.3, 0, 3.3, 0], [23, 0.95, 0.9, 0.9, 2.7, 0.3], [37, 1.05, 0.95, -0.8, 2.9, -0.5]],
   [[13, 1.25, 1.05, 0.55, 3.0, 0], [29, 1.2, 1.0, -0.6, 3.1, 0.2], [47, 0.9, 0.85, 0, 3.75, -0.2]],
-  [[17, 1.1, 1.0, 0, 2.8, 0], [31, 0.95, 1.0, 0.1, 3.7, 0.1], [53, 0.7, 0.75, -0.05, 4.45, 0]]
+  [[17, 1.1, 1.0, 0, 2.8, 0], [31, 0.95, 1.0, 0.1, 3.7, 0.1], [53, 0.7, 0.75, -0.05, 4.45, 0]],
+  // Twin crowns under a small cap.
+  [[19, 1.3, 1.1, 0.7, 3.0, 0], [41, 1.3, 1.1, -0.7, 3.2, 0.1], [59, 0.8, 0.8, 0, 4.0, 0]],
+  // Low, spreading.
+  [[61, 1.7, 0.8, 0, 2.9, 0], [67, 1.0, 0.7, 1.2, 2.6, 0.4], [71, 1.0, 0.7, -1.1, 2.7, -0.5]],
+  // Tall and narrow.
+  [[73, 1.0, 1.2, 0, 3.4, 0], [79, 0.85, 1.0, 0.2, 4.5, 0.1], [83, 0.6, 0.7, 0, 5.3, 0]]
 ];
 // Pine layouts: tiers (radius, height, base y) and trunk height.
 const PINE_LAYOUTS = [
   { trunk: 1.8, tiers: [[1.6, 2.5, 1.1], [1.2, 2.2, 2.5], [0.8, 1.9, 3.8]] },
   { trunk: 2.2, tiers: [[1.25, 2.0, 1.2], [1.0, 1.9, 2.3], [0.75, 1.7, 3.3], [0.5, 1.5, 4.2]] },
-  { trunk: 1.4, tiers: [[1.9, 2.2, 0.8], [1.35, 2.0, 1.9], [0.7, 1.6, 2.9]] }
+  { trunk: 1.4, tiers: [[1.9, 2.2, 0.8], [1.35, 2.0, 1.9], [0.7, 1.6, 2.9]] },
+  // Tall narrow spruce, five tiers.
+  { trunk: 2.6, tiers: [[1.1, 1.8, 1.4], [0.95, 1.7, 2.3], [0.8, 1.6, 3.1], [0.62, 1.4, 3.9], [0.42, 1.3, 4.6]] },
+  // Broad two-tier fir.
+  { trunk: 1.2, tiers: [[2.1, 2.0, 0.7], [1.2, 1.8, 1.8]] },
+  // Small young pine.
+  { trunk: 1.6, tiers: [[1.4, 2.2, 1.0], [0.9, 2.0, 2.3]] }
 ];
 
 const _up = new THREE.Vector3(0, 1, 0);
@@ -82,6 +96,8 @@ export class TerrainObstacleView {
     this._meshes = [];
     this._disposables = [];
     this._tilt = new THREE.Quaternion();
+    // Trees pick a model per tree from the shared LOD tiers (TreeLod.js).
+    this._trees = new TreeLod(parent, this._meshes);
 
     this._buildTrees();
     this._buildRocks();
@@ -92,6 +108,7 @@ export class TerrainObstacleView {
     this._buildPalms();
     this._buildRuins();
     this._buildScenery();
+    addHarborBoats(this);
 
     // Cache per-mesh bucket centers for the optional distance-culling
     // optimization. Runs once per battle; no per-frame cost.
@@ -105,6 +122,7 @@ export class TerrainObstacleView {
   _collectBucketCenters() {
     this._bucketEntries = [];
     for (const mesh of this._meshes) {
+      if (mesh.userData.lodManaged) continue; // tree meshes: TreeLod drives them
       if (!mesh.boundingSphere) mesh.computeBoundingSphere();
       if (!mesh.boundingSphere) continue;
       const c = mesh.boundingSphere.center;
@@ -121,23 +139,30 @@ export class TerrainObstacleView {
   // CULL_DISTANCE is generous — the battlefield around the camera
   // target is never touched, only the far ring (usually fog-covered),
   // where the visual cost of distant obstacles is lowest.
-  updateVisibility(cameraTarget) {
+  // cameraPos ({x, z}, optional) feeds the tree LOD (TreeLod.js), which also
+  // honours the distance cull through cameraTarget.
+  updateVisibility(cameraTarget, cameraPos = null) {
     if (!this._bucketEntries) return;
-    if (!cameraTarget) {
-      for (const entry of this._bucketEntries) {
-        if (!entry.mesh.visible) entry.mesh.visible = true;
-      }
-      return;
-    }
-    const CULL_DISTANCE = 400;
-    const limitSq = CULL_DISTANCE * CULL_DISTANCE;
-    const cx = cameraTarget.x;
-    const cz = cameraTarget.z;
+    const limitSq = 400 * 400;
     for (const entry of this._bucketEntries) {
-      const dx = entry.cx - cx;
-      const dz = entry.cz - cz;
-      entry.mesh.visible = (dx * dx + dz * dz) < limitSq;
+      let inRange = true;
+      if (cameraTarget) {
+        const dx = entry.cx - cameraTarget.x;
+        const dz = entry.cz - cameraTarget.z;
+        inRange = (dx * dx + dz * dz) < limitSq;
+      }
+      if (entry.mesh.visible !== inRange) entry.mesh.visible = inRange;
     }
+    this._trees.update(cameraPos, cameraTarget);
+  }
+
+  // Hands a finished tier-1 tree mesh to the LOD. geoT0 / geoT3: close-up and
+  // simplified models (null = reuse the standard one). `list` is its bucket.
+  _lodTree(mesh, geoT0, geoT3, list) {
+    if (!mesh || !list.length) return;
+    const bs = OBSTACLE_CHUNK_SIZE;
+    const bx = Math.floor(list[0].x / bs), bz = Math.floor(list[0].z / bs);
+    this._trees.attach(mesh, geoT0, geoT3, [bx * bs, bz * bs, (bx + 1) * bs, (bz + 1) * bs]);
   }
 
   _of(kind) { return this.terrain.obstacles.filter(o => o.kind === kind); }
@@ -308,6 +333,10 @@ export class TerrainObstacleView {
     trunkGeo.translate(0, 0.5, 0);
     const crownGeos = STANDARD_CROWNS.map((c) => buildCrownGeometry(c.seed, c));
     this._disposables.push(trunkGeo, ...crownGeos);
+    const hiGeos = STANDARD_CROWNS.map((c) => buildCrownGeometryT0(c.seed, c));
+    const farGeos = STANDARD_CROWNS.map((c) => buildCrownFarGeometry(c.seed, c));
+    const trunkHi = buildTrunkGeometryT0(0.10, 0.17, 1, 10);
+    this._disposables.push(...hiGeos, ...farGeos, trunkHi);
     const trunkMat = this._trunkMaterial();
     const crownMat = this._leafMaterial();
 
@@ -335,7 +364,8 @@ export class TerrainObstacleView {
 
         d.position.set(o.x, base, o.z);
         d.rotation.set(lean, rot, 0, 'YXZ');
-        d.scale.set(s, crownY - 0.3 * s, s);
+        const thick = s * (0.8 + roll(o, 16) * 0.55);
+        d.scale.set(thick, crownY - 0.3 * s, thick);
         d.updateMatrix();
         trunks.setMatrixAt(i, d.matrix);
         trunks.setColorAt(i, col.setScalar(0.8 + roll(o, 9) * 0.35));
@@ -356,7 +386,12 @@ export class TerrainObstacleView {
       });
 
       this._finish(trunks);
-      for (const m of crowns) if (m) this._finish(m);
+      this._lodTree(trunks, trunkHi, null, list);
+      crowns.forEach((m, k) => {
+        if (!m) return;
+        this._finish(m);
+        this._lodTree(m, hiGeos[k], farGeos[k], list);
+      });
     });
   }
 
@@ -372,7 +407,8 @@ export class TerrainObstacleView {
     groups.forEach((list, v) => {
       if (!list.length) return;
       const geo = buildDeadTreeGeometry(v);
-      this._disposables.push(geo);
+      const geoHi = buildDeadTreeGeometry(v, true);
+      this._disposables.push(geo, geoHi);
 
       this._bucketedMeshes(list, (bucketList) => {
         const mesh = this._registerMesh(
@@ -387,6 +423,7 @@ export class TerrainObstacleView {
           mesh.setColorAt(i, col.setScalar(0.85 + roll(o, 11) * 0.30));
         });
         this._finish(mesh);
+        this._lodTree(mesh, geoHi, null, bucketList);
       });
     });
   }
@@ -399,8 +436,13 @@ export class TerrainObstacleView {
       trunk.translate(0, L.trunk / 2, 0);
       const crown = concatGeometries(L.tiers.map(([r, h, y], j) =>
         buildPineTierGeometry(r, h, 301 + k * 17 + j).translate(0, y, 0)));
-      this._disposables.push(trunk, crown);
-      return { trunk, crown };
+      const trunkHi = buildTrunkGeometryT0(0.20, 0.14, L.trunk, 8);
+      const crownHi = concatGeometries(L.tiers.map(([r, h, y], j) =>
+        buildPineTierGeometry(r, h, 301 + k * 17 + j, 18).translate(0, y, 0)));
+      const crownFar = concatGeometries(L.tiers.map(([r, h, y], j) =>
+        buildPineTierGeometry(r, h, 301 + k * 17 + j, 6).translate(0, y, 0)));
+      this._disposables.push(trunk, crown, trunkHi, crownHi, crownFar);
+      return { trunk, crown, trunkHi, crownHi, crownFar };
     });
     const trunkMat = this._trunkMaterial();
     const coneMat = this._leafMaterial(true);
@@ -420,7 +462,8 @@ export class TerrainObstacleView {
           const s = o.scale;
           d.position.set(o.x, this._groundFit(o.x, o.z, 0.2 * s, 0.2 * s) - SINK, o.z);
           d.rotation.set((roll(o, 13) - 0.5) * 0.06, roll(o, 1) * Math.PI * 2, 0, 'YXZ');
-          d.scale.set(s, s * (0.92 + roll(o, 14) * 0.16), s);
+          const w = s * (0.85 + roll(o, 18) * 0.35);
+          d.scale.set(w, s * (0.88 + roll(o, 14) * 0.3), w);
           d.updateMatrix();
           trunks.setMatrixAt(i, d.matrix);
           cones.setMatrixAt(i, d.matrix);
@@ -429,6 +472,8 @@ export class TerrainObstacleView {
         });
         this._finish(trunks);
         this._finish(cones);
+        this._lodTree(trunks, layouts[k].trunkHi, null, list);
+        this._lodTree(cones, layouts[k].crownHi, layouts[k].crownFar, list);
       });
     });
   }
@@ -444,6 +489,16 @@ export class TerrainObstacleView {
         buildCrownGeometry(seed).scale(sxz, sy, sxz).translate(x, y, z)),
       lobes.map((_, j) => 0.94 + j * 0.05)));
     this._disposables.push(...crownGeos);
+    const hiGeos = ROUND_LAYOUTS.map((lobes) => concatGeometries(
+      lobes.map(([seed, sxz, sy, x, y, z]) =>
+        buildCrownGeometryT0(seed).scale(sxz, sy, sxz).translate(x, y, z)),
+      lobes.map((_, j) => 0.94 + j * 0.05)));
+    const farGeos = ROUND_LAYOUTS.map((lobes) => concatGeometries(
+      lobes.map(([seed, sxz, sy, x, y, z]) =>
+        buildCrownFarGeometry(seed).scale(sxz, sy, sxz).translate(x, y, z)),
+      lobes.map((_, j) => 0.94 + j * 0.05)));
+    const trunkHi = buildTrunkGeometryT0(0.26, 0.18, 2.4, 10);
+    this._disposables.push(...hiGeos, ...farGeos, trunkHi);
     const trunkMat = this._trunkMaterial();
     const crownMat = this._leafMaterial();
     const layoutOf = (o) => pick(o, crownGeos.length, 15);
@@ -463,8 +518,9 @@ export class TerrainObstacleView {
       list.forEach((o, i) => {
         const s = o.scale;
         d.position.set(o.x, this._groundFit(o.x, o.z, 0.26 * s, 0.26 * s) - SINK, o.z);
-        d.rotation.set(0, roll(o, 1) * Math.PI * 2, 0);
-        d.scale.setScalar(s);
+        d.rotation.set((roll(o, 19) - 0.5) * 0.12, roll(o, 1) * Math.PI * 2, 0, 'YXZ');
+        const wide = s * (0.85 + roll(o, 16) * 0.35);
+        d.scale.set(wide, s * (0.85 + roll(o, 17) * 0.4), wide);
         d.updateMatrix();
         trunks.setMatrixAt(i, d.matrix);
         trunks.setColorAt(i, col.setScalar(0.8 + roll(o, 9) * 0.35));
@@ -475,7 +531,12 @@ export class TerrainObstacleView {
       });
 
       this._finish(trunks);
-      for (const m of crowns) if (m) this._finish(m);
+      this._lodTree(trunks, trunkHi, null, list);
+      crowns.forEach((m, k) => {
+        if (!m) return;
+        this._finish(m);
+        this._lodTree(m, hiGeos[k], farGeos[k], list);
+      });
     });
   }
 
@@ -512,7 +573,8 @@ export class TerrainObstacleView {
       }
     }
 
-    const all = rocks.concat(rubble);
+    // Cliff rocks are collision only: the sculpted face is the wall (TerrainCliffSculpt).
+    const all = rocks.filter(o => !o.cliff).concat(rubble);
     const variantOf = (o) => Math.min(BOULDER_VARIANTS - 1, Math.floor(
       hash2(Math.floor(o.x * 31), Math.floor(o.z * 31), 17) * BOULDER_VARIANTS));
     this._split(all, BOULDER_VARIANTS, variantOf).forEach((list, variant) => {
@@ -577,7 +639,7 @@ export class TerrainObstacleView {
         const f = (i + 0.5) / n;
         blocks.push({
           x: w.x1 + (w.x2 - w.x1) * f, z: w.z1 + (w.z2 - w.z1) * f,
-          len: len / n, ang, h: w.height, t: w.thickness
+          len: len / n, ang, h: w.height, t: w.thickness, wood: !!w.wood
         });
       }
     }
@@ -605,7 +667,8 @@ export class TerrainObstacleView {
         const biome = biomeAtCell(t, b.x, b.z);
         const look = biome && BiomeVisuals[biome.id];
         const g = (0.46 + roll(b, 9) * 0.12) * ((look && look.wallShade) || 1);
-        col.setRGB(g, g * 0.97, g * 0.9);
+        if (b.wood) col.setRGB(0.30 + g * 0.2, 0.20 + g * 0.14, 0.11 + g * 0.08);
+        else col.setRGB(g, g * 0.97, g * 0.9);
         mesh.setColorAt(i, col);
       });
 
@@ -838,8 +901,10 @@ export class TerrainObstacleView {
   _buildRuins() {
     const ruins = this._of(ObstacleKind.RUIN);
     if (!ruins.length) return;
-    const variantOf = (o) => Math.floor(
-      hash2(Math.floor(o.x * 100), Math.floor(o.z * 100), 31) * RUIN_VARIANTS) % RUIN_VARIANTS;
+    const variantOf = (o) => {
+      const n = ruinVariantCount(o.modelId);
+      return Math.floor(hash2(Math.floor(o.x * 100), Math.floor(o.z * 100), 31) * n) % n;
+    };
 
     const byModel = new Map();
     for (const o of ruins) {

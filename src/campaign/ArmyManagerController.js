@@ -89,12 +89,12 @@ export class ArmyManagerController {
   _toCard(entry) {
     const typeDef = UnitTypes[entry.typeId];
     const baseName = entry.customName || typeDef.displayName;
-    const name = entry.isUndead ? `Skeleton ${baseName}` : baseName;
+    const name = baseName;
     const size = sizeLabel(entry);
     return {
       id: entry.id,
       name: size ? `${name} ${size}` : name,
-      imageHtml: unitIconSvg(typeDef, entry.isUndead),
+      imageHtml: unitIconSvg(typeDef),
       level: earnsUnitXp(entry) ? entry.level || 1 : 1,
       aliveCount: entry.aliveCount,
       maxCount: entry.maxCount,

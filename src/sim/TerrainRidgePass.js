@@ -1,12 +1,13 @@
 import { TerrainConfig, TerrainType } from '../config/TerrainConfig.js';
+import { sculptCliff } from './TerrainCliffSculpt.js';
 
 // Rock ridges along the steepest slopes of the battlefield. A ridge is a
-// chain of overlapping big rocks following the contour line, so it cannot be
-// crossed; ridges are kept short so there is always a way round. Runs after
+// chain of overlapping rocks (collision) following the contour line, so it
+// cannot be crossed, and the ground there is cut into a cliff; ridges are kept short so there is always a way round. Runs after
 // the heights, water and road are final.
 
 const NO_RIDGE = new Set([
-  TerrainType.ROAD, TerrainType.ROAD_STONE,
+  TerrainType.ROAD, TerrainType.ROAD_STONE, TerrainType.BRIDGE_WOOD,
   TerrainType.SHALLOW_WATER, TerrainType.DEEP_WATER, TerrainType.VOLCANO
 ]);
 
@@ -86,11 +87,20 @@ export const TerrainRidgePass = {
         .concat([seed], trace(terrain, seed.x, seed.z, 1, low, half, cfg));
       if ((line.length - 1) * cfg.step < cfg.minLength) continue;
       taken.push(seed);
+      // Uphill direction at each point, read before the ground is cut.
+      const up = line.map((p) => {
+        const g = gradient(terrain, p.x, p.z);
+        const s = Math.hypot(g.x, g.z) || 1;
+        return { x: g.x / s, z: g.z / s };
+      });
+      sculptCliff(terrain, line, up, NO_RIDGE);
       for (let i = 0; i < line.length; i++) {
         const end = i === 0 || i === line.length - 1;
         const r = (end ? 1.2 : 1.55) + rng() * 0.45;
         const rock = terrain.addRock(line[i].x, line[i].z, r, rng() * Math.PI * 2);
         rock.ridge = true;
+        // The cliff face is the wall: only the boulders at the ends are drawn.
+        rock.cliff = i >= 2 && i < line.length - 2;
       }
     }
     terrain.ridgeCount = taken.length;

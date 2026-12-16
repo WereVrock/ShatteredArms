@@ -6,6 +6,8 @@
 // as-is (not modified in this pass); all the new intent/assessment/threat
 // logic lives inside TeamAI and the behaviors it drives.
 import { TeamAI } from './TeamAI.js';
+import { FeralAI } from './FeralAI.js';
+import { getTierConfig } from '../config/AITierConfig.js';
 import { BattleLineFormation } from './BattleLineFormation.js';
 import { AITierPreference } from '../config/AITierPreference.js';
 import { Unit } from '../sim/Unit.js';
@@ -31,7 +33,10 @@ export class BattleAI {
     //
     // Scenarios that don't supply a per-team map (PlayableScenarios,
     // campaign battles, MP) fall through to (2) / (3) unchanged.
-    const defaultTierName = opts.tierName || AITierPreference.get();
+    let defaultTierName = opts.tierName || AITierPreference.get();
+    // Feral is Custom Battle / scenario only (per-team picker or an explicit
+    // scenario tier). A stored global preference never selects it.
+    if (!opts.tierName && getTierConfig(defaultTierName).feral) defaultTierName = 'best_possible';
     const tierNameByTeamId = opts.tierNameByTeamId || null;
     // Valiant defence defaults ON for every AI-controlled team: an
     // outnumbered AI fights it out rather than attempting a wholesale
@@ -61,6 +66,9 @@ export class BattleAI {
       const valiantDefence = valiantDefenceTeamIds.has(teamId);
       const teamTierName =
         (tierNameByTeamId && tierNameByTeamId[teamId]) || defaultTierName;
+      if (getTierConfig(teamTierName).feral) {
+        return new FeralAI(teamId, teamUnits, units, teamTierName);
+      }
       return new TeamAI(teamId, teamUnits, units, formation, teamTierName, valiantDefence);
     });
   }

@@ -5,6 +5,7 @@ import { ChargobRing } from './ChargobRing.js';
 import { ChargobFear } from './ChargobFear.js';
 import { ChargobStray } from './ChargobStray.js';
 import { FocusPart } from './FocusPart.js';
+import { ChargobIntruders } from './ChargobIntruders.js';
 import { ChargobHandlers } from './ChargobHandlers.js';
 import { ChargobTurn } from './ChargobTurn.js';
 import { ChargobFetch } from './ChargobFetch.js';
@@ -239,6 +240,7 @@ export const ChargobHerd = {
 
   // Ends the herd: the handlers form up where they are.
   release(unit) {
+    ChargobIntruders.clear(unit);
     if (!unit._herd) return;
     unit._herd = null;
     ChargobFetch.release(unit);
@@ -306,6 +308,7 @@ export const ChargobHerd = {
     readOrder(unit, herd, unitsById);
     if (ChargobFile.update(unit, herd, _beasts, _strays, _handlers, terrain, speed, dt, tickNo)) {
       if (H.selfSave) ChargobHandlers.markSelfSave(_handlers, _enemies);
+      ChargobIntruders.update(unit, _handlers, _enemies);
       return _beasts;
     }
     steerUnit(unit, herd, units, dt, terrain, tickNo);
@@ -313,6 +316,7 @@ export const ChargobHerd = {
     ChargobFetch.update(unit, herd, _beasts, _strays, _handlers, speed.kv, speed.walk, dt);
     ChargobRing.drive(unit, herd, _beasts, speed.kv, speed.walk, combat);
     if (H.selfSave) ChargobHandlers.markSelfSave(_handlers, _enemies);
+    ChargobIntruders.update(unit, _handlers, _enemies);
 
     ChargobBeasts.step(unit, herd, _beasts, _handlers, _enemies, byId, speed.kv, dt);
     ChargobStray.bolt(unit, herd, _beasts, tick);

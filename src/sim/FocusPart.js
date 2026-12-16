@@ -1,12 +1,12 @@
-// What an attack order on a chargob unit is aimed at (unit.focusPart):
+// What an attack order on a unit's companions is aimed at (unit.focusPart):
 //   null    the handlers (and every unit without parts)
 //   'herd'  the beasts standing in the herd
-//   number  one stray or charging beast (its soldier id)
+//   number  one detached hound, stray or charging beast (its soldier id)
 // Every reader of an attack target goes through here, so a beast order keeps
 // working after the handlers are dead and ends when its beasts are gone.
 
 function aimsAtBeasts(target, part) {
-  return part !== null && part !== undefined && target.companionKind === 'chargob';
+  return part !== null && part !== undefined && target.companionKind !== 'horse';
 }
 
 export const FocusPart = {

@@ -1,7 +1,7 @@
 // Groups soldiers into a formation. Holds formation-level facing/orders and
 // dynamically computes formation shape (rows/cols) from a target width during
-// drag orders. isUndead is a unit-level trait: the whole formation is either
-// skeleton-bodied or not, never mixed.
+// drag orders. isUndead is a unit-level read-out of the unit type's race
+// (the skeleton faction): the whole formation is either skeleton or not.
 //
 // MARCHING FORMATION (moving block):
 // A Unit marching to a destination (move order) or chasing an enemy unit
@@ -77,7 +77,7 @@ const SETTLE_TOLERANCE_STEP = 0.1;
 // Terrain pathing and march-turn constants live in UnitMarch.js.
 
 export class Unit {
-  constructor({ id, teamId, formationFacing, isUndead }) {
+  constructor({ id, teamId, formationFacing, unitTypeDef = null }) {
     this.id = id;
     this.teamId = teamId;
     this.formationFacing = formationFacing;
@@ -87,7 +87,9 @@ export class Unit {
     this.orderSerial = 0;
     this.hasActiveOrder = false;
     this.selected = false;
-    this.isUndead = !!isUndead;
+    // From the unit type's race. Units built without a type (blood thrall
+    // units mix source types) are not undead as a unit.
+    this.isUndead = unitTypeDef ? isUndeadType(unitTypeDef) : false;
 
     // Set by a right-click "attack that unit" order. When non-null, the
     // unit is marching its formation block toward that enemy unit's LIVE
@@ -458,7 +460,7 @@ isDefeated() {
   // Sends the whole living pack (re-targeting hounds already out). Returns
   // false when the unit has no hounds to send.
   sendHounds(targetUnitId, part = null) {
-    if (this.companionKind === 'chargob') return false;
+    if (this.companionKind === 'chargob' || this.companionKind === 'horse') return false;
     let any = false;
     for (const h of this.companions) {
       if (!h.isAlive() || h.houndMode === 'rogue') continue;
@@ -522,6 +524,39 @@ isDefeated() {
   // One-way: the beasts leave the player's control (see ChargobAbandon).
   abandonBeasts() {
     return ChargobAbandon.abandon(this);
+  }
+
+  // --- Animated (see Animators.js) ----------------------------------------
+
+  // True while the unit still has skeletons to abandon.
+  canAbandonAnimated() {
+    return Animators.canAbandon(this);
+  }
+
+  // One-way: the skeletons keep their last action, then vanish. Orders to the
+  // unit are refused from here on.
+  abandonAnimated() {
+    return Animators.abandon(this);
+  }
+
+  // The skeletons split off by an abandon take no orders (see Animators.js).
+  animatedOrdersLocked() {
+    return this.uncontrolled === true;
+  }
+
+  // Toggle: Animators join the fight. Only while a skeleton lives.
+  canToggleAnimatorsFight() {
+    return Animators.canToggleFight(this);
+  }
+
+  setAnimatorsFight(on) {
+    if (on && !this.canToggleAnimatorsFight()) return;
+    this.animatorsFight = !!on;
+  }
+
+  // { animators, empty, channelling, abandoned } of an animated unit.
+  animatorReport() {
+    return this.soldiers.some(s => s.isAnimator) ? Animators.report(this) : null;
   }
 
   // { beasts, strays, charging, control, shock } of a chargob unit, null for
@@ -1564,7 +1599,7 @@ issueMoveOrder(x, z, facing, options = {}) {
   }
 
   issueFormationOrder(x, z, facing, widthUnits, options = {}) {
-    if (this.rootIntent) return;
+    if (this.rootIntent || this.animatedOrdersLocked()) return;
     this._recomputeShapeForWidth(widthUnits);
     this.issueMoveOrder(x, z, facing, options);
   }
@@ -1601,7 +1636,7 @@ issueMoveOrder(x, z, facing, options = {}) {
   // aims at them instead of the handlers (falls back to the handlers once
   // no hound is left alive).
   issueAttackOrder(enemyUnit, houndsOnly = false, part = null) {
-    if (this.rootIntent) return;
+    if (this.rootIntent || this.animatedOrdersLocked()) return;
     this.orderSerial++;
     const newTargetId = enemyUnit ? enemyUnit.id : null;
 
@@ -1682,10 +1717,17 @@ issueInstantMoveOrder(x, z, facing) {
 
     // Nothing is cleared for deploying units, so a drop on a lake or a
     // tree is moved to the nearest free ground.
-    if (this.placementTerrain) TerrainPlacement.settleUnit(this, this.placementTerrain);
+    if (this.placementTerrain) TerrainPlacement.settleUnit(this, this.placementTerrain, { deploy: true });
     // Hounds follow a deployment move onto their leash line.
     HoundPack.snap(this);
     ChargobPack.snap(this);
+    HorseHerd.snap(this);
+    // ChargobPack.snap also repositions the handler ring. Validate it after
+    // every pack has snapped, then settle the companions themselves.
+    if (this.placementTerrain) {
+      TerrainPlacement.settleUnit(this, this.placementTerrain, { deploy: true });
+      TerrainPlacement.settleCompanions(this, this.placementTerrain);
+    }
   }
 
   // Deployment-time version of issueFormationOrder: recomputes the formation
@@ -1693,6 +1735,7 @@ issueInstantMoveOrder(x, z, facing) {
   // deployment-phase formation drag, where the player is directly editing
   // the shape a unit will start the battle in.
   issueInstantFormationOrder(x, z, facing, widthUnits) {
+    if (this.animatedOrdersLocked()) return;
     this._recomputeShapeForWidth(widthUnits);
     this.issueInstantMoveOrder(x, z, facing);
   }
@@ -1738,7 +1781,7 @@ previewFormationSlots(x, z, facing, widthUnits) {
     }
 
     const slots = FormationGrid.computeSlots(count, cols, spacing);
-    return slots.map((s, i) => {
+    const riderSlots = slots.map((s, i) => {
       const soldierId = alive[i] ? alive[i].id : (i + 1);
       const dis = FormationDisorder.offsetFor(disorderCtx, soldierId, s.x, s.z);
       const localX = s.x + dis.x;
@@ -1748,6 +1791,7 @@ previewFormationSlots(x, z, facing, widthUnits) {
         z: z + (-localX * sin + localZ * cos)
       };
     });
+    return HorseHerd.preview(this, alive, riderSlots, facing);
   }
 
   _previewHerdSlots(x, z, facing) {
@@ -1918,6 +1962,7 @@ previewFormationSlots(x, z, facing, widthUnits) {
 // Imported lazily via module-level constant to avoid a circular import between
 // Unit and CombatConfig at load time (Unit is foundational, config is data-only).
 import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 import { FocusPart } from './FocusPart.js';
 import { isRanged, getRangedRange, isMounted } from '../config/UnitClasses.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
@@ -1935,11 +1980,13 @@ import { RunConfig } from '../config/RunConfig.js';
 import { CrewPairing } from './CrewPairing.js';
 import { BattleWithdrawal } from './BattleWithdrawal.js';
 import { HoundPack } from './HoundPack.js';
+import { HorseHerd } from './HorseHerd.js';
 import { CrewFormation } from './CrewFormation.js';
 import { CrewRegroup } from './CrewRegroup.js';
 import { ChargobPack } from './ChargobPack.js';
 import { ChargobPoke } from './ChargobPoke.js';
 import { ChargobAbandon } from './ChargobAbandon.js';
+import { Animators } from './Animators.js';
 import { ChargobHerd } from './ChargobHerd.js';
 const DISENGAGE_GRACE_TICKS = CombatConfig.disengage.graceTicks;
 

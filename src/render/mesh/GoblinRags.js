@@ -37,6 +37,8 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
+import { gridGeometry, flatShade, folds, tatter } from './GoblinCloth.js';
+import { registerSway, swaySlot } from './GoblinClothSway.js';
 
 // --- waist wrap proportions ------------------------------------------------
 // Expressed as multiples of the wearer's waist radius, so the cloth scales
@@ -74,9 +76,11 @@ const DRAPE_SEGMENTS = 8;
 // Shared per team colour: nothing mutates the rag material per soldier, so
 // every goblin of a team can use the same instance (fewer state changes).
 export function createRagMaterial(teamColor) {
-  return cachedMaterial(`goblinRags.mat.${teamColor}`, () =>
+  return cachedMaterial(`goblinRags.mat.vc.${teamColor}`, () =>
     new THREE.MeshLambertMaterial({
       color: new THREE.Color(teamColor),
+      // Baked shading (folds, grime) rides on vertex colours: see GoblinCloth.js.
+      vertexColors: true,
       side: THREE.DoubleSide
     }));
 }
@@ -86,81 +90,108 @@ export function createRagMaterial(teamColor) {
 // Belt plus fringe, in the wearer's body space (the frame of the vertical
 // pelvis). Belt and every strip share the same rag material, so they merge
 // into a single Mesh.
-export function createWaistRags(ragMat, { waistY, waistRadius, cachePrefix }) {
+export function createWaistRags(ragMat, { waistY, waistRadius, cachePrefix, seed }) {
   // The measurements are part of the key, not just the prefix: elite and
   // slave goblins reuse the stock 'goblin' namespace, so a prefix alone can
   // hand one body the cloth cut for another waist.
-  const key = `${cachePrefix}.waistRagsGeo.${waistY.toFixed(3)}.${waistRadius.toFixed(3)}`;
-  const geo = cachedGeometry(key, () =>
-    buildWaistRagsGeometry({ waistY, waistRadius }));
+  const slot = swaySlot(seed);
+  const key = `${cachePrefix}.waistRagsGeo2.${waistY.toFixed(3)}.${waistRadius.toFixed(3)}.s${slot}`;
+  const geo = cachedGeometry(key, () => registerSway(
+    buildWaistRagsGeometry({ waistY, waistRadius }),
+    // Belt (and the fringe tops tucked under it) stay put; the strips swing.
+    { attachY: waistY - waistRadius * 0.48, hang: waistRadius * 1.5,
+      amp: waistRadius * 0.20, slot }));
 
   return new THREE.Mesh(geo, ragMat);
 }
+
+// Tatter strip: a tapering sheet hanging from y = 0 down to y = L (local +Y is
+// the hang direction, +Z faces outward). The hem is forked, the cloth swings
+// outward as it falls and ripples, and the shade darkens toward the dirty end.
+function tatterStrip(L, w, curve, seed) {
+  return gridGeometry(4, 6, (u, v) => {
+    const hw = w * 0.5 * (1 - 0.32 * v);
+    const notch = 1 - Math.abs(2 * u - 1);
+    const y = L * v * (1 - (0.14 + 0.10 * Math.abs(Math.sin(seed * 3.1))) * notch * v);
+    const z = curve * v * v + w * 0.10 * v * folds(u * 3 + v * 2, seed);
+    return [(u - 0.5) * 2 * hw, y, z];
+  }, (u, v) => clamp(0.97 - 0.42 * v * v + 0.07 * folds(u * 4 + seed, seed)));
+}
+
+function clamp(s) { return Math.max(0.42, Math.min(1, s)); }
 
 function buildWaistRagsGeometry({ waistY, waistRadius }) {
   const beltRadius = waistRadius * BELT_RADIUS_SCALE;
   const beltHeight = waistRadius * BELT_HEIGHT_SCALE;
 
-  // Unit cylinder, scaled per wearer. Open-ended: the caps would be hidden
-  // inside the torso anyway.
-  const entries = [
-    {
-      geometry: new THREE.CylinderGeometry(1, 1, 1, BELT_RADIAL_SEGMENTS, 1, true),
-      matrix: new THREE.Matrix4().compose(
-        new THREE.Vector3(0, waistY, 0),
-        new THREE.Quaternion(),
-        new THREE.Vector3(beltRadius, beltHeight, beltRadius)
-      )
-    }
-  ];
-
-  // One unit panel reused for every strip; width, length, and thickness
-  // are all carried by the strip's own transform.
-  const panelBase = () => new THREE.BoxGeometry(1, 1, 1);
+  // Belt: a wrapped cloth band, fatter in the middle, riding a little higher
+  // on one hip, with lumpy folds and light / dark bands where the wrap overlaps.
+  const entries = [{
+    geometry: gridGeometry(28, 4, (u, v) => {
+      const th = u * Math.PI * 2;
+      const r = beltRadius * (1 + 0.07 * Math.sin(v * Math.PI)) * (1 + 0.03 * folds(th, 0.5));
+      const y = waistY + beltHeight * (0.5 - v) + beltHeight * 0.11 * Math.sin(th - 0.4)
+        + beltHeight * 0.03 * folds(th * 2, 1.1);
+      return [r * Math.sin(th), y, r * Math.cos(th)];
+    }, (u, v) => {
+      const wrap = ((u * 1.0 + v * 0.35) % 1);
+      const overlap = wrap < 0.08 ? -0.22 : 0;
+      return clamp(0.72 + 0.28 * Math.sin(v * Math.PI) + 0.07 * folds(u * Math.PI * 2) + overlap);
+    })
+  }];
 
   // Tops sit inside the belt's lower half, so each strip reads as tucked
   // under the belt rather than glued to its underside.
   const topY = waistY - beltHeight * 0.35;
-
   const outward = new THREE.Vector3();
   const hang = new THREE.Vector3();
-  const attach = new THREE.Vector3();
-  const panelQuat = new THREE.Quaternion();
-  const panelScale = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const one = new THREE.Vector3(1, 1, 1);
 
-  for (const tatter of TATTERS) {
-    outward.set(Math.sin(tatter.angle), 0, Math.cos(tatter.angle));
-    const length = waistRadius * tatter.length;
-
-    // Hang direction: mostly straight down, swung outward by TATTER_FLARE_RAD
-    // so the hem clears the thigh instead of clipping into it mid-stride.
+  TATTERS.forEach((tatterDef, i) => {
+    outward.set(Math.sin(tatterDef.angle), 0, Math.cos(tatterDef.angle));
+    const length = waistRadius * tatterDef.length;
     hang.set(0, -1, 0)
       .multiplyScalar(Math.cos(TATTER_FLARE_RAD))
       .addScaledVector(outward, Math.sin(TATTER_FLARE_RAD))
       .normalize();
-
-    // Mesh centre sits half a length along `hang` from the attach point.
-    attach.set(
-      outward.x * beltRadius * 0.94,
-      topY,
-      outward.z * beltRadius * 0.94
-    ).addScaledVector(hang, length / 2);
-
-    panelQuat.setFromRotationMatrix(panelBasis(hang, outward));
-    panelScale.set(
-      waistRadius * TATTER_WIDTH_SCALE,
-      length,
-      waistRadius * TATTER_DEPTH_SCALE
-    );
-
+    pos.set(outward.x * beltRadius * 0.94, topY, outward.z * beltRadius * 0.94);
+    quat.setFromRotationMatrix(panelBasis(hang, outward));
     entries.push({
-      geometry: panelBase(),
-      matrix: new THREE.Matrix4().compose(attach.clone(), panelQuat.clone(), panelScale.clone())
+      geometry: tatterStrip(length, waistRadius * TATTER_WIDTH_SCALE * 1.15,
+        length * 0.10, i + 1),
+      matrix: new THREE.Matrix4().compose(pos.clone(), quat.clone(), one)
     });
-  }
+  });
+
+  // Belt knot at the left hip with two dangling ends, so the wrap reads as
+  // tied cloth rather than a plain band.
+  const knotAngle = 0.38;
+  outward.set(Math.sin(knotAngle), 0, Math.cos(knotAngle));
+  const knotPos = new THREE.Vector3(
+    outward.x * beltRadius * 1.0, waistY, outward.z * beltRadius * 1.0);
+  const knot = new THREE.SphereGeometry(waistRadius * 0.17, 7, 6);
+  knot.scale(1.2, 0.8, 1);
+  entries.push({
+    geometry: flatShade(knot, 0.8),
+    matrix: new THREE.Matrix4().makeTranslation(knotPos.x, knotPos.y, knotPos.z)
+  });
+  [[0.10, 0.95, 7], [-0.04, 0.70, 8]].forEach(([dAng, len, sd]) => {
+    const a = knotAngle + dAng;
+    const o = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
+    quat.setFromRotationMatrix(panelBasis(new THREE.Vector3(0, -1, 0), o));
+    entries.push({
+      geometry: tatterStrip(waistRadius * len, waistRadius * 0.30, waistRadius * len * 0.18, sd),
+      matrix: new THREE.Matrix4().compose(
+        new THREE.Vector3(o.x * beltRadius * 1.02, waistY - waistRadius * 0.05, o.z * beltRadius * 1.02),
+        quat.clone(), one)
+    });
+  });
 
   return mergeGeometries(entries);
 }
+
 
 // --- chest drape -----------------------------------------------------------
 
@@ -195,17 +226,20 @@ export function createChestDrape(ragMat, {
 // Front and back panels are rigidly attached and share one material, so they
 // merge into a single Mesh.
 export function createLoincloth(ragMat, {
-  waistY, waistRadius, cachePrefix,
+  waistY, waistRadius, cachePrefix, seed,
   lengthScale = 1.9,
   arcRad      = 1.10,
   flare       = 1.35
 }) {
   // Same reasoning as createWaistRags: the cut parameters belong in the key,
   // so two builds that share a prefix cannot wear each other's loincloth.
-  const key = `${cachePrefix}.loinclothGeo.${waistY.toFixed(3)}.${waistRadius.toFixed(3)}`
-    + `.${lengthScale}.${arcRad}.${flare}`;
-  const geo = cachedGeometry(key, () =>
-    buildLoinclothGeometry({ waistY, waistRadius, lengthScale, arcRad, flare }));
+  const slot = swaySlot(seed);
+  const key = `${cachePrefix}.loinclothGeo2.${waistY.toFixed(3)}.${waistRadius.toFixed(3)}`
+    + `.${lengthScale}.${arcRad}.${flare}.s${slot}`;
+  const geo = cachedGeometry(key, () => registerSway(
+    buildLoinclothGeometry({ waistY, waistRadius, lengthScale, arcRad, flare }),
+    { attachY: waistY - waistRadius * 0.15, hang: waistRadius * lengthScale,
+      amp: waistRadius * 0.16, slot }));
 
   return new THREE.Mesh(geo, ragMat);
 }
@@ -213,30 +247,38 @@ export function createLoincloth(ragMat, {
 function buildLoinclothGeometry({ waistY, waistRadius, lengthScale, arcRad, flare }) {
   const height    = waistRadius * lengthScale;
   const topRadius = waistRadius * BELT_RADIUS_SCALE;
-  const centreY   = waistY - height / 2;
 
-  // Unit cylinder, tapering from 1 to `flare`, open-ended, arc centred on +Z.
-  const frontGeo = new THREE.CylinderGeometry(1, flare, 1, 8, 1, true, -arcRad / 2, arcRad);
-  const frontMatrix = new THREE.Matrix4().compose(
-    new THREE.Vector3(0, centreY, 0),
-    new THREE.Quaternion(),
-    new THREE.Vector3(topRadius, height, topRadius)
-  );
+  // One panel: an arc of a tapering cylinder with soft vertical folds that
+  // deepen toward the hem, a ragged hem line, corners that droop shorter, and
+  // grime that darkens the cloth toward the bottom. `seed` makes the front and
+  // back panels different cloth.
+  const panel = (seed) => gridGeometry(18, 7, (u, v) => {
+    const th = (u - 0.5) * arcRad;
+    const f = folds(th * 3 + seed, seed);
+    const r = topRadius * (1 + (flare - 1) * v) * (1 + 0.075 * f * Math.pow(v, 1.1));
+    const edge = 1 - Math.sin(u * Math.PI);          // 1 at the sides
+    const hem = tatter(th * 2.2, seed);
+    const drop = v * (1 - 0.16 * edge * v - 0.20 * hem * v * v);
+    const y = waistY - height * drop;
+    return [r * Math.sin(th), y, r * Math.cos(th)];
+  }, (u, v) => {
+    const th = (u - 0.5) * arcRad;
+    const f = folds(th * 3 + seed, seed);
+    const tuck = v < 0.10 ? 0.7 + 3 * v : 1;         // shadow under the belt
+    return clamp((0.98 - 0.40 * v * v + 0.12 * f * v) * tuck);
+  });
 
   // Back panel: same arc rotated 180° about Y. Rotating the geometry (not
   // scaling by -1 on Z) keeps the winding order intact.
-  const backGeo = new THREE.CylinderGeometry(1, flare, 1, 8, 1, true, -arcRad / 2, arcRad);
-  const backMatrix = new THREE.Matrix4().compose(
-    new THREE.Vector3(0, centreY, 0),
-    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI, 0)),
-    new THREE.Vector3(topRadius, height, topRadius)
-  );
-
   return mergeGeometries([
-    { geometry: frontGeo, matrix: frontMatrix },
-    { geometry: backGeo,  matrix: backMatrix }
+    { geometry: panel(0.0) },
+    {
+      geometry: panel(2.3),
+      matrix: new THREE.Matrix4().makeRotationY(Math.PI)
+    }
   ]);
 }
+
 
 // --- profile slicing -------------------------------------------------------
 

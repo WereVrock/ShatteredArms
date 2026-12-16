@@ -2,8 +2,7 @@
 //
 // Walking: every soldier moves at walkSpeed() (design space).
 // Running: effectiveMoveSpeed * runSpeedMult(type).
-// Routers, shattered soldiers and thralls keep their previous pace (x1.0),
-// so rout behaviour is unchanged.
+// Routing and shattered soldiers run, including those normally unable to run.
 //
 // The multiplier from speedMult() is folded into soldier.terrainSpeedMult by
 // MovementSystem._applyTerrain, so surfaceMoveSpeed, actualMoveSpeed and the
@@ -34,11 +33,14 @@ export const Gait = {
   // Can a unit of this type (and undead flag) run at all?
   typeCanRun(typeDef, isUndead) {
     if (!typeDef) return false;
+    if (typeDef.canRun === false) return false;
     if (isUndead && !(RunConfig.undeadMountedCanRun && isMounted(typeDef))) return false;
     return true;
   },
 
   unitCanRun(unit) {
+    // Abandoned animated units: the Animators left may run (see Animators.js).
+    if (unit.animatedAbandoned && !unit.animatedFreed) return true;
     const typeDef = unit.soldiers[0]?.unitTypeDef;
     // Crew-served units walk as one body (the carriers set the pace) unless
     // the shooters are released from their carriers. See CrewPairing.
@@ -53,6 +55,8 @@ export const Gait = {
     // Carriers lug the weapon and never run.
     if (soldier.crewRole === 'carrier') return false;
     if (soldier.unitTypeDef.chargobBeast === true) return false;
+    // Animators run only once released by "Abandon animated".
+    if (soldier.isAnimator) return soldier.animatorReleased === true;
     return Gait.typeCanRun(soldier.unitTypeDef, soldier.isUndead);
   },
 
@@ -69,17 +73,16 @@ export const Gait = {
 
   // Multiplier applied on top of the terrain surface multiplier.
   speedMult(soldier) {
+    if (soldier.state === 'routing' || soldier.state === 'shattered') return Gait.runSpeedMult(soldier.unitTypeDef);
     if (soldier.isThrall) return 1;
     // A charging chargob beast runs at its full run speed.
     // A chargob beast runs only while charging; in every other state it
     // walks, whatever the unit's gait says.
     if (soldier.unitTypeDef.chargobBeast === true) {
-      if (soldier.state === 'routing' || soldier.state === 'shattered') return 1;
       if (soldier.chargeActive === true) return Gait.runSpeedMult(soldier.unitTypeDef);
       const effBeast = soldier.effectiveMoveSpeed;
       return effBeast > 0 ? walkSpeed() / effBeast : 1;
     }
-    if (soldier.state === 'routing' || soldier.state === 'shattered') return 1;
     // Unleashed and wild hounds never walk.
     if (soldier.houndMode === 'attacking' || soldier.houndMode === 'rogue') {
       return Gait.runSpeedMult(soldier.unitTypeDef);

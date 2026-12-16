@@ -32,13 +32,15 @@ import * as THREE from 'three';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
 import { createOfficerInsignia, officerDefOf } from './mesh/OfficerInsignia.js';
+import { addBackEmblem, surcoatFit } from './mesh/SurcoatLook.js';
 import { createBannerKit, POLE_LENGTH, POLE_LEAN, HOIST_DROP } from './mesh/BannerBuilder.js';
 import { ShieldViewFactory } from './ShieldViewFactory.js';
 import { getTeamColor } from './TeamColors.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
 import { mergeGeometries } from './mesh/MeshMerge.js';
+import { addAnimatorRobe, ANIMATOR_BLACK } from './mesh/AnimatorRobe.js';
 import { cachedGeometry } from './mesh/MeshCache.js';
-import { computeKneelPoseParts, KNEEL_POSE_COUNT } from './KneelPose.js';
+import { computeKneelPoseParts, KNEEL_POSE_COUNT } from './KneelPose.js?v=leap-tuck';
 import { layoutMegabowDeploy } from './mesh/MegabowBuilder.js';
 import { RACE_LOOKS, isRaceBodyVariant } from './mesh/RaceBodies.js';
 
@@ -81,14 +83,23 @@ function sizeJitter(seed) {
   return 0.95 + t * 0.1;
 }
 
+const SURCOAT_SWORD_PUSH = 0.06;
+const QUIVER_COAT_PUSH = 0.05;
+
 const SWORD_ARM_ANCHORS = {
   blob:          { shoulderX: 0.15, shoulderY: 0.85, shoulderZ: 0,    handX: 0.22, handY: 0.65, handZ: 0    },
   skeleton:      { shoulderX: 0.15, shoulderY: 0.85, shoulderZ: 0,    handX: 0.22, handY: 0.65, handZ: 0    },
+  // Animator: the robe (r ~0.25 at hand height) and mantle (r 0.27) are wider than
+  // the bare body, so the skull staff is held further out to clear them.
+  animator:      { shoulderX: 0.15, shoulderY: 0.85, shoulderZ: 0,    handX: 0.34, handY: 0.65, handZ: 0.04 },
   goblin:        { shoulderX: 0.10, shoulderY: 0.52, shoulderZ: 0.05, handX: 0.14, handY: 0.38, handZ: 0.05 },
   goblinElite:   { shoulderX: 0.10, shoulderY: 0.52, shoulderZ: 0.05, handX: 0.14, handY: 0.38, handZ: 0.05 },
   goblinSlave:   { shoulderX: 0.10, shoulderY: 0.52, shoulderZ: 0.05, handX: 0.14, handY: 0.38, handZ: 0.05 },
   hobgoblin:     { shoulderX: 0.16, shoulderY: 0.72, shoulderZ: 0.02, handX: 0.22, handY: 0.55, handZ: 0.02 },
   goblinWarlord: { shoulderX: 0.13, shoulderY: 0.62, shoulderZ: 0.04, handX: 0.18, handY: 0.47, handZ: 0.04 },
+  // Armless orc brute: the weapon rides a little ahead of the body, clear of
+  // the huge chest and shoulder masses it would otherwise clip while swinging.
+  orcBrute:      { shoulderX: 0.15, shoulderY: 0.85, shoulderZ: 0.04, handX: 0.22, handY: 0.66, handZ: 0.1 },
   // Armless trolls: the club floats just in front of and below the shoulder.
   troll:         { shoulderX: 0.165, shoulderY: 0.83, shoulderZ: 0.08, handX: 0.25, handY: 0.6, handZ: 0.16 },
   trollJuvenile: { shoulderX: 0.158, shoulderY: 0.826, shoulderZ: 0.078, handX: 0.24, handY: 0.6, handZ: 0.15 },
@@ -490,6 +501,9 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       body.userData.baseMaterial = new THREE.MeshBasicMaterial({ color });
     } else if (isSkeleton) {
       body = SoldierMeshFactory.createSkeletonBody(color, color);
+    } else if (bodyVariant === 'animator') {
+      // Necromancer: a living man in a black robe and hood.
+      body = addAnimatorRobe(SoldierMeshFactory.createBlobBody(ANIMATOR_BLACK, null), color);
     } else if (isGoblinElite) {
       body = SoldierMeshFactory.createGoblinEliteBody(color, !!officerRank);
     } else if (isGoblin) {
@@ -549,18 +563,21 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
         horseBase = SoldierMeshFactory.createChargobBeast(color);
       } else if (unitTypeDef.mountType === 'beast') {
         horseBase = SoldierMeshFactory.createBeastMount();
-      } else if (isSkeleton) {
+      } else if (isSkeleton || bodyVariant === 'animator') {
+        // Animators ride skeleton horses, like the unit they escort.
         horseBase = SoldierMeshFactory.createSkeletonHorseBase();
       } else {
         horseBase = SoldierMeshFactory.createHorseBase();
       }
       group.add(horseBase);
-      rider.position.y = horseBase.userData.riderMountHeight ?? 0;
+      rider.position.y = (horseBase.userData.riderMountHeight ?? 0)
+        + (unitTypeDef.id === 'orcBeastRider' ? 0.25 : 0);
     } else {
       rider.position.y = 0;
     }
 
     let shield = null;
+    let shield2 = null;
     if (!isRiderless && unitTypeDef.hasShield) {
       // Pass the team's display hex. Only shields whose face carries
       // team-coloured heraldry read it (today, the Warlord shield's
@@ -570,7 +587,8 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       // the seed is the unit role, not the soldier, so every captain or
       // lieutenant of a given unit type shows the same emblem.
       const officerCrestSeed = officerRank ? `${unitTypeDef.id}:${officerRank}` : undefined;
-      shield = ShieldViewFactory.createForBodyVariant(bodyVariant, color, officerCrestSeed);
+      shield = ShieldViewFactory.createForBodyVariant(bodyVariant, color, officerCrestSeed,
+        unitTypeDef.shieldStance === true && unitTypeDef.fullShield !== true);
       // Size only: SoldierView rewrites the shield's carry POSITION every
       // frame (it follows the facing and the run lean), so positioning it here
       // would be discarded. The scale survives, and keeps a short or wide
@@ -583,6 +601,13 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
           shield.scale.z * anchorW);
       }
       rider.add(shield);
+      // Twin-shield dwarf: the second (side) shield. SoldierView places both.
+      if (unitTypeDef.twinShield) {
+        shield2 = ShieldViewFactory.createForBodyVariant(bodyVariant, color, officerCrestSeed);
+        shield2.scale.copy(shield.scale);
+        shield2.material = shield.material;
+        rider.add(shield2);
+      }
     }
 
     // Riderless mount carries no weapon — a beast on its own swings
@@ -591,12 +616,17 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     // type's weapon table, but no mesh is drawn.
     let weapon = null;
     let weaponArm = null;
+    let offhandArm = null;
+    let offhandWeapon = null;
     // Crew-served weapon: the SHOOTER carries nothing (the carrier holds
     // the weapon). crewRole is null for every non-crew caller.
     const crewShooter = crewRole === 'shooter';
     // A bannerman carries no weapon mesh — the banner stands in for it
     // (see Bannerman.js / BannerBuilder.js), whatever the unit's weapon.
-    if (!isRiderless && !crewShooter && !bannerman) {
+    // A shield-bash fighter (twin-shield dwarf) holds no weapon; his officers
+    // still carry the officer's sword.
+    const bashesWithShield = unitTypeDef.shieldAttack === true && !officerRank;
+    if (!isRiderless && !crewShooter && !bannerman && !bashesWithShield) {
       const useBeastScythe = unitTypeDef.scytheWeapon === true;
       // A megabowman CARRIER gets the dedicated triple-prod arbalest,
       // not the standard bow. Distinguished by `rangedWeaponType ===
@@ -618,13 +648,27 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       weapon.rotation.order = 'YXZ';
 
       if (!useBeastScythe && (unitTypeDef.weaponType === 'sword' || unitTypeDef.weaponType === 'giantClub')) {
-        const anchor = reachOut(SWORD_ARM_ANCHORS[bodyVariant] || SWORD_ARM_ANCHORS.blob);
+        let anchor = reachOut(SWORD_ARM_ANCHORS[bodyVariant] || SWORD_ARM_ANCHORS.blob);
+        // LOD 1000 surcoat + pauldrons are wider than the bare body: hold the
+        // sword further out so hilt and blade stay clear of them.
+        if (SoldierMeshFactory.isCloseLook() && bodyVariant === 'blob') {
+          anchor ={ ...anchor, shoulderX: anchor.shoulderX + SURCOAT_SWORD_PUSH, handX: anchor.handX + SURCOAT_SWORD_PUSH };
+        }
         weapon.position.set(anchor.handX, anchor.handY, anchor.handZ);
         weaponArm = new THREE.Group();
         weaponArm.position.set(anchor.shoulderX, anchor.shoulderY, anchor.shoulderZ);
         weapon.position.sub(weaponArm.position);
         weaponArm.add(weapon);
         body.add(weaponArm);
+        if (unitTypeDef.dualSwords && !officerRank) {
+          offhandArm = new THREE.Group();
+          offhandArm.position.set(-anchor.shoulderX, anchor.shoulderY, anchor.shoulderZ);
+          offhandWeapon = WeaponViewFactory.createForWeaponType('sword', bodyVariant, false, color);
+          offhandWeapon.position.set(-anchor.handX, anchor.handY, anchor.handZ);
+          offhandWeapon.position.sub(offhandArm.position);
+          offhandArm.add(offhandWeapon);
+          body.add(offhandArm);
+        }
       } else if (useMegabow) {
         // The carrier wears a vest; two rods from the shoulders hold a hinge
         // above and behind the head; the bow hangs from that hinge. The hinge
@@ -658,6 +702,13 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
           quiverAnchor.x * anchorW, quiverAnchor.y * anchorK,
           quiverAnchor.z * anchorW - reach * 0.6);
         quiver.rotation.z = quiverAnchor.tiltZ;
+        // LOD 1000: the gambeson is thicker than the bare torso, so the quiver
+        // hangs further back, and a cloak would hide it (the archer goes without).
+        if (SoldierMeshFactory.isCloseLook() && bodyVariant === 'blob') {
+          quiver.position.z -= QUIVER_COAT_PUSH;
+          const cloak = body.userData.surcoatCloak;
+          if (cloak) body.remove(cloak);
+        }
         if (usesSmallScaleKit) quiver.scale.setScalar(GOBLIN_WEAPON_SCALE);
         if (crewRole !== 'carrier') body.add(quiver);
       } else {
@@ -684,13 +735,15 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     if (officerRank && !isRiderless && !isSkeleton && !isGoblinWarlord) {
       const insignia = createOfficerInsignia(
         officerRank, bodyVariant, unitTypeDef.hasShield, SoldierMeshFactory.getTier(), clothSlot(),
-        body.userData.officerBuild);
+        body.userData.officerBuild, surcoatFit(body));
       // No extra scaling: the goblin kit re-cuts itself to the build's own
       // waist, upper torso, slouch and back profile from
       // body.userData.officerBuild (OfficerInsignia.js goblinFit), so a runt's
       // harness vest sits on its chest instead of its head. A body that
       // publishes no build keeps the stock fit, exactly as before.
       body.add(insignia);
+      // LOD 1000 human lieutenants: the emblem again, large, on the back.
+      if (officerRank === 'lieutenant') addBackEmblem(body, body.userData.baseMaterial);
     }
 
     // Banner (see BannerBuilder.js): the pole is gripped in the free
@@ -732,6 +785,6 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       }
     });
 
-    return { group, rider, body, shield, weapon, weaponArm, horseBase, banner };
+    return { group, rider, body, shield, shield2, weapon, weaponArm, offhandArm, offhandWeapon, horseBase, banner };
   }
 }

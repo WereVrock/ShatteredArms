@@ -4,6 +4,7 @@
 
 import { OfficerStats, officersFor } from '../config/OfficerConfig.js';
 import { upgradeLevel } from '../campaign/UnitSize.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 
 // Soldier indices of the officers, in the order of `defs` (captain first).
 // Formation slots follow the soldier order and the FIRST indices fill the back
@@ -31,8 +32,8 @@ export const Officers = {
   // Without an explicit upgrade level it is read from the size.
   // `missing` is a list of ranks lost and not replaced yet: a dead captain
   // leaves the captain's place empty, a dead lieutenant a lieutenant's.
-  plan(typeDef, count, isUndead, level, missing = []) {
-    if (isUndead || count <= 0) return [];
+  plan(typeDef, count, level, missing = []) {
+    if (isUndeadType(typeDef) || count <= 0) return [];
     const defs = officersFor(typeDef, level ?? upgradeLevel({ typeId: typeDef.id, maxCount: count }));
     const gaps = [...missing];
     return defs.filter(d => {

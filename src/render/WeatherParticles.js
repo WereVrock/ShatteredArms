@@ -72,6 +72,14 @@ export class WeatherParticles {
     }
   }
 
+  // Rain 0..1 fades the dry particles (sand, snow, ash) out.
+  setDim(wet) {
+    this._dim = wet;
+    if (this._points && KIND_CFG[this._kind]) {
+      this._points.material.opacity = KIND_CFG[this._kind].alpha * (1 - 0.8 * wet);
+    }
+  }
+
   setKind(kind, bounds) {
     const newBounds = bounds || 120;
     if (kind === this._kind && newBounds === this._bounds) return;

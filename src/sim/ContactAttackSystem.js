@@ -63,6 +63,8 @@ export class ContactAttackSystem {
 
     for (const soldier of allSoldiers) {
       if (!soldier.isAlive()) continue;
+      // Animators never strike, not even in passing (see Animators.js).
+      if (soldier.isAnimator && !soldier.animatorFighting) continue;
 
       // Only marching and impetuous soldiers make passing attacks.
       // Anyone else has their contact cleared so a soldier who

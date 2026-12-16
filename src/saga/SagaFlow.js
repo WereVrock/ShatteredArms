@@ -17,6 +17,9 @@ import {
   enemyEntries, tidePickets, tideBattleSpec, runSideColumn, applyBattleToSaga
 } from './SagaBattle.js';
 import { UnitTypes } from '../config/UnitTypes.js';
+import { isUndeadType } from '../config/RaceConfig.js';
+
+const isDeadSpec = e => isUndeadType(UnitTypes[e.typeId]);
 import { computeUnitPrice } from '../campaign/UnitPreview.js';
 import { CampaignRoster } from '../campaign/CampaignRoster.js';
 import { CampaignArmy } from '../campaign/CampaignArmy.js';
@@ -544,7 +547,7 @@ export class SagaFlow {
           onBuy: () => {
             s.gold -= o.price;
             o.sold = true;
-            const e = addRecruit(s, { typeId: o.typeId, isUndead: false });
+            const e = addRecruit(s, { typeId: o.typeId });
             this.view.toast({ kind: 'unit', text: `${e ? unitLabel(e) : def.displayName} joins` });
             this._save();
             this._openShop(cfg);
@@ -579,7 +582,7 @@ export class SagaFlow {
 
   _priceOf(typeId, kind) {
     const def = UnitTypes[typeId];
-    const raw = computeUnitPrice({ typeDef: def, isUndead: false, aliveCount: entrySize(typeId) });
+    const raw = computeUnitPrice({ typeDef: def, aliveCount: entrySize(typeId) });
     const p = Math.round(raw * SagaConfig.shop.priceScale / 5) * 5;
     return Math.max(SagaConfig.shop.minPrice, p) + (kind === 'elite' ? 20 : 0);
   }
@@ -621,7 +624,7 @@ export class SagaFlow {
     const rank = free.filter(e => !e.hasChampion && e.aliveCount > 0).sort((a, b) => b.aliveCount - a.aliveCount);
     // The default split. The Second Column has nobody to steer it, so against
     // the dead it is given the sturdiest matchups: swords first, bows last.
-    const vsDead = (spec.second ? spec.second.enemy : spec.enemy).some(e => e.isUndead);
+    const vsDead = (spec.second ? spec.second.enemy : spec.enemy).some(isDeadSpec);
     const worth = e => {
       const id = e.typeId.toLowerCase();
       if (id.includes('archer')) return 0;
@@ -672,14 +675,14 @@ export class SagaFlow {
     const kinds = (arr) => [...new Set(arr.map(e => (UnitTypes[e.typeId] ? UnitTypes[e.typeId].displayName : e.typeId)))].join(', ');
     const lines = [];
     const e1 = this._scaled(spec.enemy);
-    lines.push(`<b>Enemy:</b> about ${total(e1)} ${e1.some(e => e.isUndead) ? 'undead' : 'soldiers'} (${kinds(e1)}).`);
+    lines.push(`<b>Enemy:</b> about ${total(e1)} ${e1.some(isDeadSpec) ? 'undead' : 'soldiers'} (${kinds(e1)}).`);
     if (spec.second) {
       const e2 = this._scaled(spec.second.enemy);
       lines.push(`<b>${spec.second.title}:</b> about ${total(e2)} (${kinds(e2)}).`);
     }
     lines.push(`${SagaConfig.slaveLevy.n} goblin slaves go in beside the Warlord. They will not be there afterwards.`);
     if (pickets) lines.push('The Tide is close: its pickets will join the main fight.');
-    const dead = spec.enemy.concat(spec.second ? spec.second.enemy : []).some(e => e.isUndead);
+    const dead = spec.enemy.concat(spec.second ? spec.second.enemy : []).some(isDeadSpec);
     if (dead) lines.push('Bone breaks under swords. Arrows and spear points slide through it.');
     return lines.map(t => t.replace(/<\/?b>/g, '*'));
   }
@@ -697,7 +700,7 @@ export class SagaFlow {
       ruinType: spec.ruinType || null,
       frontIds: mainIds,
       slaves: {
-        id: 'saga-slaves', typeId: SagaConfig.slaveLevy.typeId, isUndead: false,
+        id: 'saga-slaves', typeId: SagaConfig.slaveLevy.typeId,
         aliveCount: SagaConfig.slaveLevy.n, maxCount: SagaConfig.slaveLevy.n, xp: 0, level: 1
       },
       secondIds: sideIds,

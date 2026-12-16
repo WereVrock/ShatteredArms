@@ -18,8 +18,8 @@ export default {
   aiTeams: ['red', 'blue'],
   build() {
     return [
-      unit('red-skeleton-1', 'red', 'spearman', -3, 6, FACE_NORTH, { isUndead: true }),
-      unit('red-skeleton-2', 'red', 'spearman',  3, 6, FACE_NORTH, { isUndead: true }),
+      unit('red-skeleton-1', 'red', 'skeletonSpearman', -3, 6, FACE_NORTH),
+      unit('red-skeleton-2', 'red', 'skeletonSpearman',  3, 6, FACE_NORTH),
 
       unit('blue-sword-front', 'blue', 'swordsman',  0, -8, FACE_SOUTH),
       unit('blue-sword-flank', 'blue', 'swordsman', 18,  8, FACE_WEST)

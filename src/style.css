@@ -524,12 +524,12 @@ input, textarea {
   opacity: 0.35;
 }
 
-/* Top-left corner: white flag + routing soldier count. Hidden by default,
+/* Bottom-left corner, right of the activity glyph: white flag + routing soldier count. Hidden by default,
    shown only when the unit has at least one routing soldier. */
 .army-card-flag {
   position: absolute;
-  top: 2px;
-  left: 4px;
+  top: calc(45px * var(--army-scale, 1));
+  left: calc(15px * var(--army-scale, 1));
   font-size: max(8px, calc(11px * var(--army-scale, 1)));
   font-weight: bold;
   color: #fff;
@@ -541,11 +541,27 @@ input, textarea {
   display: block;
 }
 
-/* Top-right corner: current activity glyph. */
+/* A fleeing unit pulses white until it rallies or leaves the field. */
+.army-card.routing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: white;
+  pointer-events: none;
+  animation: army-card-routing-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes army-card-routing-pulse {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 0.7; }
+}
+
+/* Bottom-left corner: current activity glyph (routing flag sits beside it). */
 .army-card-icon {
   position: absolute;
-  top: 2px;
-  right: 4px;
+  top: calc(45px * var(--army-scale, 1));
+  left: 4px;
   font-size: max(8px, calc(11px * var(--army-scale, 1)));
   color: #ffd86b;
   text-shadow: 0 0 2px #000;
@@ -1937,3 +1953,5 @@ color:
   background: linear-gradient(180deg, #803a3a 0%, #602a2a 100%) !important;
   border-color: #e08a8a !important;
 }
+
+#topBar #contourToggle.active { background: #66572e; color: #fff1b5; }

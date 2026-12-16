@@ -130,6 +130,7 @@ export function createGoblinSlaveBody(color, seed, blocky = false) {
     waistY: m.waistY,
     waistRadius: m.waistRadius,
     cachePrefix,
+    seed,
     lengthScale: SLAVE_LOINCLOTH_LENGTH,
     arcRad:      SLAVE_LOINCLOTH_ARC,
     flare:       SLAVE_LOINCLOTH_FLARE

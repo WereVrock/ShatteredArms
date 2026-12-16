@@ -8,7 +8,8 @@ import { FormationFactory } from '../sim/FormationFactory.js';
 import { SoldierView } from '../render/SoldierView.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { ANIMATIONS, detectAnimations, playAnimation, moveSpeedOf, resetPose } from '../render/AnimationCatalog.js';
-import { raceOf, raceSupportsUndead } from '../config/RaceConfig.js';
+import { raceOf } from '../config/RaceConfig.js';
+import { animatedEnabled } from '../campaign/UnitFamilies.js';
 import { watchContextLoss } from '../render/ContextRecovery.js';
 import { ContactShadowView } from '../render/ContactShadowView.js';
 import { GraphicsMode } from '../render/GraphicsMode.js';
@@ -27,18 +28,16 @@ const FORMATIONS = [
   { id: 0, label: 'Full unit' }
 ];
 
-// Every unit, filed under its race. Skeletons are their own race here: the
-// undead version of every unit that can rise.
+// Every unit, filed under its race (the skeleton faction is a race of its own).
 function unitList() {
   const out = [];
   for (const [key, t] of Object.entries(UnitTypes)) {
     if (!t || !(t.baseHp > 0)) continue;
+    // Animated units only with the experimental-features setting on.
+    if (t.race === 'animated' && !animatedEnabled()) continue;
     const label = t.displayName || t.name || key;
     const race = raceOf(t);
-    out.push({ key, def: t, label, raceId: race.id, undead: false });
-    if (raceSupportsUndead(t)) {
-      out.push({ key, def: t, label: 'Skeleton ' + label, raceId: 'skeleton', undead: true });
-    }
+    out.push({ key, def: t, label, raceId: race.id });
   }
   return out.sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -47,8 +46,7 @@ function raceList(units) {
   const seen = new Map();
   for (const u of units) {
     if (seen.has(u.raceId)) continue;
-    const name = u.raceId === 'skeleton' ? 'Skeleton'
-      : (raceOf(u.def).displayName || u.raceId);
+    const name = raceOf(u.def).displayName || u.raceId;
     seen.set(u.raceId, { id: u.raceId, label: name });
   }
   return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -78,10 +76,10 @@ export class ModelViewer {
     this._onClose = onClose || null;
     this._units = unitList();
     this._races = raceList(this._units);
-    const first = this._units.find(u => u.key === 'swordsman' && !u.undead) || this._units[0];
+    const first = this._units.find(u => u.key === 'swordsman') || this._units[0];
     this._state = {
       raceId: first.raceId,
-      unitId: first.key + (first.undead ? ':u' : ''),
+      unitId: first.key,
       team: 'blue',
       formation: 1,
       anim: 'idle',
@@ -363,11 +361,11 @@ export class ModelViewer {
     sel.innerHTML = '';
     for (const u of list) {
       const opt = document.createElement('option');
-      opt.value = u.key + (u.undead ? ':u' : '');
+      opt.value = u.key;
       opt.textContent = u.label;
       sel.appendChild(opt);
     }
-    if (!list.some(u => (u.key + (u.undead ? ':u' : '')) === this._state.unitId)) {
+    if (!list.some(u => (u.key) === this._state.unitId)) {
       this._state.unitId = sel.options[0].value;
     }
     sel.value = this._state.unitId;
@@ -389,7 +387,7 @@ export class ModelViewer {
 
   _rebuildUnit() {
     this._clearViews();
-    const entry = this._units.find(u => (u.key + (u.undead ? ':u' : '')) === this._state.unitId);
+    const entry = this._units.find(u => (u.key) === this._state.unitId);
     if (!entry) return;
     this._current = entry;
     const def = entry.def;
@@ -404,8 +402,7 @@ export class ModelViewer {
       originZ: 0,
       facing: FACING,
       count,
-      spacing: SPACING,
-      isUndead: entry.undead
+      spacing: SPACING
     });
     const unit = makeUnit();
     this._unit = unit;

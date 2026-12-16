@@ -254,7 +254,7 @@ update(units, allSoldiersById, selectedUnits) {
 
     lines.push('');
     lines.push(`DEBUG TARGET ${u.id} (${u.teamId}):`);
-    lines.push(`  type:            ${u.isUndead ? 'Skeleton ' : ''}${type}`);
+    lines.push(`  type:            ${type}`);
     lines.push(`  alive:           ${alive.length} / ${u.soldiers.length}`);
     lines.push(`  center:          (${center.x.toFixed(2)}, ${center.z.toFixed(2)})`);
     lines.push(`  formationOrigin: (${u.formationOrigin.x.toFixed(2)}, ${u.formationOrigin.z.toFixed(2)})`);

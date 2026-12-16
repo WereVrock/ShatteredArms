@@ -17,7 +17,7 @@
 // notably the Goblin Warlord's retinue, whose `countsAsCavalry` is an
 // AI-only hint — are correctly excluded: they charge but cannot throw.
 // The undead flag is randomised per cycle, so skeleton horsemen appear
-// roughly half the time (via isUndead on human-race cavalry types).
+// roughly half the time (the skeleton counterparts of the human cavalry types).
 //
 // Light candidates exclude cavalry and spearmen (spearmen brace and
 // counter-kill instead of being thrown) and enforce a heavy:light mass
@@ -69,6 +69,8 @@ import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { baseSizeFor } from '../scenarios/RosterScaling.js';
 import { isCavalry, isSpearmen } from '../config/UnitClasses.js';
 import { CombatConfig } from '../config/CombatConfig.js';
+import { isUndeadType } from '../config/RaceConfig.js';
+import { legacySkeletonTypeId } from '../config/SkeletonMigration.js';
 
 const FRAME_MS = 1000 / 30;
 const PIXEL_RATIO_CAP = 1.25;
@@ -141,7 +143,7 @@ const FPS_WARMUP_FRAMES = 5;
 // auto-included and a mounted-but-not-cavalry type (Warlord retinue)
 // is auto-excluded.
 const HEAVY_POOL = Object.freeze(
-  Object.values(UnitTypes).filter(t => t && t.baseHp > 0 && isCavalry(t))
+  Object.values(UnitTypes).filter(t => t && t.baseHp > 0 && isCavalry(t) && !isUndeadType(t))
 );
 
 function pickFrom(arr) {
@@ -153,11 +155,17 @@ function pickHeavyType() {
   return UnitTypes.horsemen || Object.values(UnitTypes)[0];
 }
 
+// Half the time a living human type shows as its skeleton counterpart.
+function maybeSkeleton(typeDef) {
+  const id = legacySkeletonTypeId(typeDef.id);
+  return id && Math.random() < 0.5 ? UnitTypes[id] : typeDef;
+}
+
 function pickLightType(heavyType) {
   const heavyMass = (heavyType && heavyType.mass) || 1;
   const minRatio = (CombatConfig.charge.minMassRatioForKnockback || 1.5) * 1.15;
   const candidates = Object.values(UnitTypes).filter(t => {
-    if (!t || !(t.baseHp > 0)) return false;
+    if (!t || !(t.baseHp > 0) || isUndeadType(t) || t.race === 'animated') return false;
     if (isCavalry(t)) return false;
     if (isSpearmen(t)) return false;
     const lightMass = Math.max(0.3, t.mass || 1);
@@ -617,15 +625,17 @@ export class MainMenuBattleView {
     // the enemy (ChargobSystem starts a 'steer' charge for chargePending).
     const chargobMode = !!(UnitTypes.goblinChargob && UnitTypes.goblinChargobBeast &&
       Math.random() < CHARGOB_CHANCE);
-    const heavyType = chargobMode ? UnitTypes.goblinChargob : pickHeavyType();
-    const lightType = pickLightType(chargobMode ? UnitTypes.goblinChargobBeast : heavyType);
+    let heavyType = chargobMode ? UnitTypes.goblinChargob : pickHeavyType();
+    // A herd horse only charges while its rider runs (HorseHerd.update), so
+    // alone it never attacks and just dies to arrows: field it with its herders.
+    if (heavyType.horseHerdAnimal && UnitTypes.freeFolkHorseHerder) heavyType = UnitTypes.freeFolkHorseHerder;
+    let lightType = pickLightType(chargobMode ? UnitTypes.goblinChargobBeast : heavyType);
 
-    // Random undead per cycle. Soldier coerces to false for races
-    // without supportsUndead (goblins), so skeleton variants only
-    // appear on human-race types (horsemen, archer) — which is exactly
-    // the intent.
-    const heavyIsUndead = chargobMode ? false : Math.random() < 0.5;
-    const lightIsUndead = Math.random() < 0.5;
+    // Random skeleton per cycle: only the human types (horsemen, archer)
+    // have a skeleton counterpart; goblins, chargobs and the Horse Herders
+    // (living folk) never do.
+    if (!chargobMode && !heavyType.horseHerd) heavyType = maybeSkeleton(heavyType);
+    lightType = maybeSkeleton(lightType);
 
     const heavyCount = fullSizeFor(heavyType);
     const lightCount = fullSizeFor(lightType);
@@ -638,8 +648,7 @@ export class MainMenuBattleView {
       originZ: 0,
       facing: UNIT_FACING,
       count: heavyCount,
-      spacing: FORMATION_SPACING,
-      isUndead: heavyIsUndead
+      spacing: FORMATION_SPACING
     });
 
     const lightUnit = FormationFactory.createUnitWithCount({
@@ -650,8 +659,7 @@ export class MainMenuBattleView {
       originZ: 0,
       facing: LIGHT_FACING,
       count: lightCount,
-      spacing: FORMATION_SPACING,
-      isUndead: lightIsUndead
+      spacing: FORMATION_SPACING
     });
 
     // Speed boost. Applied BEFORE the sim starts ticking so every
@@ -799,9 +807,9 @@ export class MainMenuBattleView {
     // Pick a random combat-worthy unit type. Every real type (baseHp>0)
     // qualifies — spearmen, cavalry, archers all read well from a low
     // angle.
-    const allTypes = Object.values(UnitTypes).filter(t => t && t.baseHp > 0);
-    const typeDef = pickFrom(allTypes) || UnitTypes.horsemen;
-    const isUndead = Math.random() < 0.5;
+    // Animated types stay out of the menu background (experimental, see Animators.js).
+    const allTypes = Object.values(UnitTypes).filter(t => t && t.baseHp > 0 && !isUndeadType(t) && t.race !== 'animated');
+    const typeDef = maybeSkeleton(pickFrom(allTypes) || UnitTypes.horsemen);
     const teamId = Math.random() < 0.5 ? 'blue' : 'red';
     const count = fullSizeFor(typeDef);
 
@@ -831,8 +839,7 @@ export class MainMenuBattleView {
       originZ: 0,
       facing,
       count,
-      spacing: FORMATION_SPACING,
-      isUndead
+      spacing: FORMATION_SPACING
     });
 
     // One-time views. No LOD rebuilds, no rout flags.

@@ -7,6 +7,7 @@ import { raceOfSoldier, soldierHasProperty } from '../config/RaceConfig.js';
 import { holdsOn } from './LastStand.js';
 import { Property } from '../config/Properties.js';
 import { ShieldBlockCalculator } from './ShieldBlockCalculator.js';
+import { rootDamageTakenMult } from './RootSystem.js';
 import { UncannyApproach } from './UncannyApproach.js';
 import { SpearWall } from './SpearWall.js';
 import { SpearBrace } from './SpearBrace.js';
@@ -19,6 +20,7 @@ import { ChargeImpact } from './ChargeImpact.js';
 import { TerrainConfig } from '../config/TerrainConfig.js';
 import { rand } from './Rng.js';
 import { BannerConfig } from '../config/BannerConfig.js';
+import { HorseHerd } from './HorseHerd.js';
 
 // Fraction of a blood guard's combat XP that is additionally credited to
 // the champion they guard. See CombatResolutionSystem._accrueChampionXp.
@@ -143,6 +145,10 @@ export class CombatResolutionSystem {
 
       if (attacker.state === 'routing' || attacker.state === 'shattered') continue;
       if (attacker.leaping) continue;
+      // Animators never attack (see Animators.js).
+      if (attacker.isAnimator && !attacker.animatorFighting) continue;
+      if (attacker.unitTypeDef.horseHerdAnimal &&
+          (!attacker.horseHerdCharging || attacker.currentSpeed < toSimSpeed(CombatConfig.charge.speedThreshold) || attacker.contactChargeBonusSpent)) continue;
 
       // Which soldier is this attacker hitting this tick?
       //
@@ -166,7 +172,7 @@ export class CombatResolutionSystem {
 
       const defender = defenderId ? byId.get(defenderId) : null;
       // Out of reach while he is in the air. The leap-landing grace beat
-      // (CombatConfig.leap.untargetableTicks) blocks a NEW ordinary attack
+      // (CombatConfig.leap.landingUntargetableTicks) blocks a NEW ordinary attack
       // the same way, but a charge (fast-moving attacker, same speed test
       // _resolveAttack uses for isCharging below) still lands — only a
       // charge, an arrow already in flight, or an area strike may hit him
@@ -223,7 +229,43 @@ export class CombatResolutionSystem {
     this._regenerate(allSoldiers);
   }
 
-_resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
+  _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
+    if (!soldierHasProperty(attacker, Property.CLEAVE) || !this.spatialGrid) {
+      return this._resolveSingleAttack(attacker, defender, unitsById, isOpportunistic);
+    }
+    const visited = new Set();
+    let target = defender;
+    while (target && attacker.isAlive()) {
+      visited.add(target);
+      const start = this.events.length;
+      this._resolveSingleAttack(attacker, target, unitsById, isOpportunistic);
+      const missed = this.events.slice(start).some(e =>
+        e.type === 'miss' && e.attackerId === attacker.id && e.defenderId === target.id);
+      if (!missed && target.isAlive()) break;
+      target = this._findCleaveTarget(attacker, target, visited);
+    }
+  }
+
+  _findCleaveTarget(attacker, previous, visited) {
+    const range = CombatConfig.engagementRange;
+    const rangeSq = range * range;
+    const cells = Math.ceil(range / this.spatialGrid.cellSize);
+    let nearest = null, nearestSq = Infinity;
+    for (const candidate of this.spatialGrid.queryNearby(previous.pos.x, previous.pos.z, cells)) {
+      if (visited.has(candidate) || candidate.teamId === attacker.teamId ||
+          !candidate.isAlive() || candidate.leaping) continue;
+      const dx = candidate.pos.x - previous.pos.x, dz = candidate.pos.z - previous.pos.z;
+      const dSq = dx * dx + dz * dz;
+      const ax = candidate.pos.x - attacker.pos.x, az = candidate.pos.z - attacker.pos.z;
+      if (dSq <= rangeSq && ax * ax + az * az <= rangeSq && dSq < nearestSq) {
+        nearest = candidate;
+        nearestSq = dSq;
+      }
+    }
+    return nearest;
+  }
+
+_resolveSingleAttack(attacker, defender, unitsById, isOpportunistic = false) {
     // -------------------------------------------------------------------
     // TOOLTIP MIRROR
     //
@@ -270,6 +312,8 @@ _resolveAttack(attacker, defender, unitsById, isOpportunistic = false) {
     // jabs with the banner pole instead of the unit's real weapon,
     // regardless of what that weapon is.
     if (attacker.bannerman && attacker.hasShield) return;
+    // Twin-shield dwarf with both shields planted: he does not attack at all.
+    if (attacker.rootActive && attacker.unitTypeDef.twinShield) return;
     const matchup = attacker.bannerman
       ? BannerConfig.jab
       : WeaponMatchup[attacker.unitTypeDef.weaponMatchupKey ?? attacker.unitTypeDef.weaponType];
@@ -397,10 +441,15 @@ const baseSpeedMult = frontalVsSpearman
       : 1;
     // Rooted (dwarven shield root): swings half as often while planted.
     const rootSpeedMult = attacker.rootActive ? CombatConfig.root.attackSpeedMult : 1;
-    const speedMult = baseSpeedMult * championSpeedMult * fatigueSpeedMult * shortSpearMult * rootSpeedMult;
+    // Shield-bash types swing at a fraction of their speed into a spear wall
+    // (UnitTypes.spearWallAttackSpeedMult, scaled by how intact the wall is).
+    const wallSpeedMult = attacker.unitTypeDef.spearWallAttackSpeedMult !== undefined
+      ? 1 - (1 - attacker.unitTypeDef.spearWallAttackSpeedMult) * wallStrength
+      : 1;
+    const speedMult = baseSpeedMult * championSpeedMult * fatigueSpeedMult * shortSpearMult * rootSpeedMult * wallSpeedMult;
     attacker.attackCooldownTicks = Math.max(
       1,
-      Math.round(CombatConfig.baseMeleeCooldownTicks / speedMult)
+      Math.round(CombatConfig.baseMeleeCooldownTicks / (speedMult * (attacker.unitTypeDef.dualSwords && !attacker.officer ? 2 : 1)))
     );
 
     this.events.push({ type: 'attack', attackerId: attacker.id, defenderId: defender.id });
@@ -414,7 +463,14 @@ const baseSpeedMult = frontalVsSpearman
     }
 
     if (attacker.unitTypeDef.areaStrike) {
-      this._resolveAreaStrike(attacker, defender, matchup);
+      this._resolveAreaStrike(attacker, defender, matchup, attacker.unitTypeDef.areaStrike, 1);
+      return;
+    }
+    // Flank strike (chargob beast): hitting a man in the flank or rear sweeps
+    // the area and does double damage. Side/rear arcs as for the flank bonus.
+    const flankStrike = attacker.unitTypeDef.flankStrike;
+    if (flankStrike && angleForFlank >= sideThresholdDeg) {
+      this._resolveAreaStrike(attacker, defender, matchup, flankStrike, flankStrike.damageMult);
       return;
     }
 
@@ -590,7 +646,7 @@ const baseSpeedMult = frontalVsSpearman
     }
 
     // --- Base damage -----------------------------------------------------
-    let damage = matchup.damage;
+    let damage = attacker.unitTypeDef.horseHerdAnimal ? 0 : matchup.damage;
 
     // A raised spearman fights as an individual, not as a wall: swinging
     // the shaft rather than thrusting it. All wall bonuses (brace,
@@ -624,7 +680,7 @@ const baseSpeedMult = frontalVsSpearman
     }
 
     // Rooted (dwarven shield root): -30% damage taken while planted.
-    if (defender.rootActive) damage *= CombatConfig.root.damageTakenMult;
+    damage *= rootDamageTakenMult(defender);
 
     // Skeleton-vs-weapon-type damage modifier. The per-type flag
     // noSwordSpecialistBonuses skips this branch entirely — a club
@@ -893,12 +949,12 @@ const baseSpeedMult = frontalVsSpearman
   // Area strike (giant club): one to-hit roll, then every enemy within
   // areaStrike.radius of the target is struck and flung by mass. A shield
   // saves the HP but not the footing.
-  _resolveAreaStrike(attacker, defender, matchup) {
+  _resolveAreaStrike(attacker, defender, matchup, strike, damageMult) {
     if (rand() > Math.min(1, CombatConfig.baseToHitChance * matchup.toHitMod)) {
       this.events.push({ type: 'miss', attackerId: attacker.id, defenderId: defender.id });
       return;
     }
-    const { mass, radius } = attacker.unitTypeDef.areaStrike;
+    const { mass, radius } = strike;
     const weaponType = attacker.unitTypeDef.weaponType;
     const chargeCfg = CombatConfig.charge;
     const cx = defender.pos.x;
@@ -939,11 +995,11 @@ const baseSpeedMult = frontalVsSpearman
         continue;
       }
 
-      let damage = matchup.damage * raceOfSoldier(attacker).damageMultiplier;
+      let damage = matchup.damage * raceOfSoldier(attacker).damageMultiplier * damageMult;
       const incoming = victim.unitTypeDef.incomingDamageMultipliers
         ?? raceOfSoldier(victim).incomingDamageMultipliers;
       damage *= incoming[weaponType] ?? 1;
-      if (victim.rootActive) damage *= CombatConfig.root.damageTakenMult;
+      damage *= rootDamageTakenMult(victim);
       if (victim.isUndead) damage *= SkeletonDamageModifiers[weaponType] ?? 1;
       if (victim.combatMods?.damageTakenFlat) {
         damage = Math.max(1, damage - victim.combatMods.damageTakenFlat);
@@ -1310,6 +1366,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
       // roll at the higher marked chance.
       this._maybeRaiseThrallFromKiller(attacker, defender);
     }
+    if (damage > 0) HorseHerd.hit(defender);
   }
 
   // Blood Thrall raise. Called from the kill branches of _applyDamageToSoldier,
@@ -1329,7 +1386,7 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
   // combat pass so the sim's unit list is not mutated mid-iteration.
   //
   // Queue format: { championId, championRef, teamId, sourceTypeId,
-  //                 sourceTypeDef, sourceIsUndead, pos, statMult }.
+  //                 sourceTypeDef, pos, statMult }.
   _maybeRaiseThrall(champion, deadSoldier, killerRole = 'champion') {
     const mods = champion.combatMods;
     if (!mods) return;
@@ -1355,7 +1412,6 @@ _maybeFireBloodFury(defender, attacker, defenderMods, unitsById) {
       teamId: champion.teamId,
       sourceTypeId: deadSoldier.unitTypeDef?.id || null,
       sourceTypeDef: deadSoldier.unitTypeDef,
-      sourceIsUndead: !!deadSoldier.isUndead,
       pos: { x: deadSoldier.pos.x, z: deadSoldier.pos.z },
       statMult: mods.bloodThrallStatMult ?? 0.5,
     });

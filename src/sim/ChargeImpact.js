@@ -14,6 +14,7 @@ import { CombatConfig, WeaponMatchup, DefenderCategoryDamageModifiers } from '..
 import { SpearBrace } from './SpearBrace.js';
 import { holdsOn } from './LastStand.js';
 import { rand } from './Rng.js';
+import { HorseHerd } from './HorseHerd.js';
 
 export const ChargeImpact = {
   // Momentum check on a landed charge hit (see CombatConfig.charge
@@ -124,6 +125,7 @@ export const ChargeImpact = {
       // kill - the roll runs through the same path as any other.
       resolver._maybeRaiseThrallFromKiller(spearman, charger);
     }
+    if (dmg > 0) HorseHerd.hit(charger);
   },
 
   // Throw directly away from the striker, proportional to the mass ratio.

@@ -51,7 +51,8 @@ export class RunSystem {
     const shootersRun = alive.some(s => s.crewRole === 'shooter' && ownRun(s));
     for (let i = 0; i < alive.length; i++) {
       const s = alive[i];
-      const runs = s.officer && s.unitTypeDef.crew ? shootersRun && ownRun(s) : ownRun(s);
+      const runs = s.state === 'routing' || s.state === 'shattered' ||
+        (s.officer && s.unitTypeDef.crew ? shootersRun && ownRun(s) : ownRun(s));
       s.gaitRunning = runs;
       if (runs) s.gaitHoldTicks = delay;
       else if (s.gaitHoldTicks > 0) s.gaitHoldTicks--;

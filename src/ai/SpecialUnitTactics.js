@@ -2,7 +2,7 @@
 // infantry: hound handlers, chargob herds, megabowmen (crew crossbows) and
 // short spearmen. Stateless reads shared by the behaviors and directors.
 import { AIConfig } from '../config/AIConfig.js';
-import { isCavalry, isRanged, isSpearmen } from '../config/UnitClasses.js';
+import { isCavalry, isRanged, isSpearmen, getRangedRange } from '../config/UnitClasses.js';
 import { unitTypeOf } from './behaviorUtils.js';
 
 const W = AIConfig.specialUnits;
@@ -31,6 +31,19 @@ export function isHoundUnit(unit) {
 // and the front arc is the one place NOT to hit it.
 export function isRootedUnit(unit) {
   return unit.getAliveSoldiers().some(s => s.rootActive);
+}
+
+// True while an enemy shooter has this unit inside its range (plus margin).
+export function underBowFire(unit, enemyUnits) {
+  const c = unit.getCenter();
+  for (const e of enemyUnits) {
+    if (e.isDefeated()) continue;
+    const t = unitTypeOf(e);
+    if (!t || !isRanged(t)) continue;
+    const ec = e.getCenter();
+    if (Math.hypot(ec.x - c.x, ec.z - c.z) <= getRangedRange(t) + W.underFireMargin) return true;
+  }
+  return false;
 }
 
 function isEngaged(unit) {
@@ -76,7 +89,8 @@ export const SpecialUnitTactics = {
   // true = a fair target even while it stands free, null = no opinion.
   cavalryTarget(enemy) {
     if (isRootedUnit(enemy)) return true;
-    if (isLiveHerd(enemy)) return isEngaged(enemy) ? null : false;
+    // Beasts busy in melee leave the handlers open; a free herd would meet the rider.
+    if (isLiveHerd(enemy)) return isEngaged(enemy) ? true : false;
     if (isShortSpearUnit(enemy)) return true;
     return null;
   },

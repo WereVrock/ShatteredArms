@@ -7,6 +7,7 @@ import { numberScenarios } from './helpers.js';
 // Core archetype sanity / baseline
 import eliteGoblinsVsHumans from './eliteGoblinsVsHumans.js';
 import newRacesVsHumans from './newRacesVsHumans.js';
+import twinShieldDwarf from './twinShieldDwarf.js';
 import trollsVsHumans from './trollsVsHumans.js';
 import { bridgeCrossing, wallGapCrossing } from './bridgeCrossing.js';
 import sanity from './sanity.js';
@@ -14,6 +15,7 @@ import baseline from './baseline.js';
 
 // Cavalry behavior
 import cavVsExposedArchers from './cavVsExposedArchers.js';
+import chargobRiderCharge from './chargobRiderCharge.js';
 import cavVsSpearLine from './cavVsSpearLine.js';
 import cavVsScreenedArchers from './cavVsScreenedArchers.js';
 import cavVsScreenedArchersWide from './cavVsScreenedArchersWide.js';
@@ -60,8 +62,11 @@ import arrowFriendlyIntermingled from './arrowFriendlyIntermingled.js';
 import chargobHerd from './chargobHerdScript.js';
 import chargobBattleAI from './chargobBattleAI.js';
 import { arenaMixed, arenaCavalry, arenaArchers, arenaInfantry } from './aiArenaExperimental.js';
+import feralArena from './feralArena.js';
 import chargobCrossing from './chargobCrossing.js';
 import groupRoutCheck from './groupRoutCheck.js';
+import animatedChannel from './animatedChannel.js';
+import animatedFight from './animatedFight.js';
 import houndsAcrossWater from './houndsAcrossWater.js';
 
 export const SCENARIOS = [
@@ -69,6 +74,7 @@ export const SCENARIOS = [
   baseline,
 
   cavVsExposedArchers,
+  chargobRiderCharge,
   cavVsSpearLine,
   cavVsScreenedArchers,
   cavVsScreenedArchersWide,
@@ -111,12 +117,16 @@ export const SCENARIOS = [
   arenaCavalry,
   arenaArchers,
   arenaInfantry,
+  feralArena,
   chargobCrossing,
   groupRoutCheck,
+  animatedChannel,
+  animatedFight,
   houndsAcrossWater,
 
   eliteGoblinsVsHumans,
   newRacesVsHumans,
+  twinShieldDwarf,
   trollsVsHumans,
   bridgeCrossing,
   wallGapCrossing

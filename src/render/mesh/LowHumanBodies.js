@@ -4,6 +4,8 @@
 // from the same seed as the higher tiers, so a soldier keeps its colours when
 // the LOD tier changes.
 import * as THREE from 'three';
+import { HelmetFactory } from '../HelmetFactory.js';
+import { HERDER_HAT, addHerderHair } from './HerderHair.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix } from './MeshMerge.js';
 import { addLegs } from './LegBuilder.js';
@@ -118,7 +120,23 @@ export function createSimpleHumanBody(color, helmetType, seed) {
     group.add(noShadowMesh(geo, templateMaterial(look.cloth)));
   }
 
-  if (helmetType) group.add(createSimpleHelmet(color));
+  if (!helmetType) {
+    const hairMat = cachedMaterial(`simple.herderHair.${look.hair}`, () =>
+      new THREE.MeshLambertMaterial({ color: look.hair, side: THREE.DoubleSide }));
+    // Bare head: soldier hair down to the ears (herder hair is Free Folk only).
+    const cap = new THREE.Mesh(cachedGeometry(`simple.hairCap.${look.hairStyle % 3}`, () =>
+      new THREE.SphereGeometry(0.162, 6, 4, Math.PI * 0.86, Math.PI * 1.28,
+        Math.PI / 2, [0.15, 0.25, 0.35][look.hairStyle % 3] * Math.PI)), hairMat);
+    cap.position.y = head.position.y;
+    group.add(cap);
+  } else if (helmetType === HERDER_HAT) {
+    const hairMat = cachedMaterial(`simple.herderHair.${look.hair}`, () =>
+      new THREE.MeshLambertMaterial({ color: look.hair, side: THREE.DoubleSide }));
+    addHerderHair(group, look.hairStyle, hairMat, head.position.y);
+    group.add(HelmetFactory.createForType(helmetType, color, seed));
+  } else if (helmetType) {
+    group.add(createSimpleHelmet(color));
+  }
 
   group.userData.baseMaterial = torsoMat;
   group.userData.skinMaterial = skinMat;

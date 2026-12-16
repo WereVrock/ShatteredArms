@@ -83,7 +83,8 @@ export class SelectionController {
   }
 
   isControllable(unit) {
-    return !!unit && this.controllableTeamIds.has(unit.teamId);
+    // The skeletons an abandon split off take no orders: never selectable.
+    return !!unit && !unit.animatedFreed && this.controllableTeamIds.has(unit.teamId);
   }
 
   // Aims this.raycaster from a mouse event. Used by callers that need a
@@ -306,10 +307,12 @@ export class SelectionController {
   // any part of the long body selects the whole unit.
   _beastPickPoints(unit, withCharging = false) {
     if (unit.companionKind !== 'chargob') {
-      // Hounds: a click on a hound picks (or targets) its whole unit.
+      // Released hounds can be targeted individually; leashed ones pick the pack.
       const hounds = [];
       for (const h of unit.companions || []) {
-        if (h.isAlive()) hounds.push({ pos: { x: h.pos.x, z: h.pos.z }, isHoundPick: true });
+        if (h.isAlive()) hounds.push({ pos: { x: h.pos.x, z: h.pos.z },
+          isHoundPick: unit.companionKind !== 'horse',
+          part: unit.companionKind !== 'horse' && h.houndMode !== 'leashed' ? h.id : null });
       }
       return hounds;
     }

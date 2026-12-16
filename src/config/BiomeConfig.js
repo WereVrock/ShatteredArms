@@ -122,6 +122,11 @@ const marsh = {
 const highland = {
   id: 'highland', index: 3, displayName: 'Highland',
   relief: 0.8, roadChance: 0.5, wallChance: 0.6,
+  // Real mountains: a few separate massifs on top of the hills (see
+  // sim/TerrainMountains.js). peak = height added at the crest; from/to = the
+  // noise band of the mask (higher = fewer massifs); clear/clearFade = ground
+  // around both armies kept free of them.
+  mountains: { peak: 34, freq: 0.012, from: 0.50, to: 0.64, clear: 38, clearFade: 34 },
   ground: [
     { type: T.MUD,           field: 'wet',    min: 0.80 },
     { type: T.ROCKY,         field: 'rocky',  min: 0.54 },

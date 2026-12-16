@@ -158,14 +158,13 @@ const BANNER_STYLES = {
 // "goblin_warlord_champion" or any similar champion race string inherits
 // a goblin-ish banner without further code changes. HOBGOBLIN is checked
 // first because the string "hobgoblin" contains "goblin".
-function resolveRaceId(unitTypeDef, isUndead) {
-  if (isUndead) return BannerRace.SKELETON;
+function resolveRaceId(unitTypeDef) {
   if (!unitTypeDef) return BannerRace.HUMAN;
   const r = unitTypeDef.race;
   if (typeof r === 'string') {
     if (r.includes('hobgoblin')) return BannerRace.HOBGOBLIN;
     if (r.includes('goblin'))    return BannerRace.GOBLIN;
-    if (r === 'skeleton')        return BannerRace.SKELETON;
+    if (r === 'skeleton' || r === 'animated') return BannerRace.SKELETON;
   }
   return BannerRace.HUMAN;
 }
@@ -176,8 +175,8 @@ function resolveRaceId(unitTypeDef, isUndead) {
 //   { id, outline, borderColor, borderWidth }
 // Consumers trace `outline`, use `borderColor`/`borderWidth` for the
 // banner edge, and match on `id` if they need to special-case a race.
-export function getBannerShape(unitTypeDef, isUndead) {
-  const raceId = resolveRaceId(unitTypeDef, isUndead);
+export function getBannerShape(unitTypeDef) {
+  const raceId = resolveRaceId(unitTypeDef);
   const style = BANNER_STYLES[raceId];
   const shape = {
     id: raceId,

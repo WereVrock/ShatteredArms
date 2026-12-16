@@ -54,7 +54,7 @@ export const CrossingAdvance = {
     const typeDef = unit.soldiers[0]?.unitTypeDef;
     // Shooters can fire across water.
     if (!typeDef || isRanged(typeDef)) return false;
-    const handlers = unit.companionKind !== 'chargob' && unit.companions.some(h => h.isAlive());
+    const handlers = unit.companionKind !== 'chargob' && unit.companionKind !== 'horse' && unit.companions.some(h => h.isAlive());
 
     const from = unit.getCenter();
     const current = _crossing.get(unit);

@@ -19,7 +19,9 @@ const NAMES = {
   [TerrainType.ROCKY]: 'Rocky ground',
   [TerrainType.DEEP_WATER]: 'Deep water',
   [TerrainType.ROAD_STONE]: 'Stone road',
-  [TerrainType.VOLCANO]: 'Volcano'
+  [TerrainType.BRIDGE_WOOD]: 'Wooden bridge',
+  [TerrainType.VOLCANO]: 'Volcano',
+  [TerrainType.CLIFF]: 'Cliff face'
 };
 const OBSTACLES = {
   [ObstacleKind.TREE]: ['Tree', 'Blocks the way. The trunk stops arrows.'],

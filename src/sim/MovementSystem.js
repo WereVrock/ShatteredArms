@@ -22,18 +22,7 @@ import { isCavalry } from '../config/UnitClasses.js';
 // sideways when a different-unit friendly is heading at them from close
 // range. This opens a corridor in the blocking formation rather than
 // steering the mover around it. See _applyMakeWay below.
-// Routing and shattered soldiers move at normal walk speed. Previously
-// 1.3 (a "sprint" boost) which made routers leave the field in a hurry
-// regardless of how broken they were — a soldier at -400 morale and one
-// at -10 both exited at the same 1.3x clip. Removing the multiplier
-// means rout duration is governed purely by morale recovery time, which
-// is what the deep-negative-morale change was for: a soldier has to
-// actually walk home, not sprint off the map.
-const FLEE_SPEED_MULT = 1.0;
 const FLEE_LOOKAHEAD = 8;
-// Soldiers of a unit ordered to leave the battle (see BattleWithdrawal)
-// walk off faster than a rout.
-const WITHDRAW_SPEED_MULT = 1.6;
 const HOUND_MAX_SETTLE_BONUS = 0.6;
 // Same cap for crew members: after a split ("leave carrier") the ramp grows
 // for as long as the far half is still walking, and an uncapped one froze at
@@ -42,7 +31,7 @@ const CREW_MAX_SETTLE_BONUS = 0.3;
 
 function settleBonus(soldier, unit) {
   const bonus = unit ? (unit._settleToleranceBonus || 0) : 0;
-  if (soldier.houndMode === 'leashed') return Math.min(bonus, HOUND_MAX_SETTLE_BONUS);
+  if (soldier.houndMode === 'leashed' || soldier.unitTypeDef.horseHerdAnimal) return Math.min(bonus, HOUND_MAX_SETTLE_BONUS);
   // unitTypeDef.crew also covers the crew unit's officers, who have no role.
   if (soldier.unitTypeDef.crew) return Math.min(bonus, CREW_MAX_SETTLE_BONUS);
   return bonus;
@@ -213,7 +202,6 @@ export class MovementSystem {
           x: soldier.pos.x + soldier.fleeDirection.x * FLEE_LOOKAHEAD,
           z: soldier.pos.z + soldier.fleeDirection.z * FLEE_LOOKAHEAD
         };
-        speed *= soldier.withdrawing ? WITHDRAW_SPEED_MULT : FLEE_SPEED_MULT;
         if (soldier.unitTypeDef.chargobBeast === true) {
           // Never sideways or backwards: move along the facing, and only as far
           // as the facing points the way out (ChargobHerd.afterFacing turns it).
@@ -261,7 +249,7 @@ export class MovementSystem {
               x: soldier.pos.x + Math.sin(soldier.rideThroughHeading) * FLEE_LOOKAHEAD,
               z: soldier.pos.z + Math.cos(soldier.rideThroughHeading) * FLEE_LOOKAHEAD
             };
-          } else if (isCavalry(soldier.unitTypeDef)) {
+          } else if (isCavalry(soldier.unitTypeDef) || (soldier.unitTypeDef.mounted && soldier.unitTypeDef.pierceSpearwall)) {
             const dxr = target.pos.x - soldier.pos.x;
             const dzr = target.pos.z - soldier.pos.z;
             const dr = Math.sqrt(dxr * dxr + dzr * dzr);
@@ -295,15 +283,21 @@ export class MovementSystem {
 
       soldier.pushedSinceLastMovement = false;
 
-      // Target across water or lava: walk a personal path round it. Routers,
-      // chargers and the chargob herd steer themselves.
+      // Route fleeing soldiers around distant water as well as local obstacles.
       let wayRound = null;
       if (this.terrain !== null &&
           (this.terrain.hasBlockedCells || this.terrain.obstacles.length > 0) &&
-          soldier.state !== 'routing' && soldier.state !== 'shattered' &&
           soldier.chargeActive !== true && soldier.herdWalkSet !== true &&
           soldier.unitTypeDef.chargobBeast !== true) {
-        wayRound = this._waterDetour.steer(soldier, targetPos, this.terrain, this._tick);
+        let detourTarget = targetPos;
+        if (soldier.state === 'routing' || soldier.state === 'shattered') {
+          const b = CombatConfig.mapBounds;
+          detourTarget = {
+            x: Math.max(b.minX + 1, Math.min(b.maxX - 1, soldier.pos.x + soldier.fleeDirection.x * 80)),
+            z: Math.max(b.minZ + 1, Math.min(b.maxZ - 1, soldier.pos.z + soldier.fleeDirection.z * 80))
+          };
+        }
+        wayRound = this._waterDetour.steer(soldier, detourTarget, this.terrain, this._tick);
       }
 
       // Walk decision. Non-slot targets (an enemy to chase, a flee

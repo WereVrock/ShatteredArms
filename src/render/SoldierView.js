@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { groundSinkAt } from './GroundSink.js';
 import { SoldierModelComposer } from './SoldierModelComposer.js';
+import { applyCorpseFate, corpseFadeActive } from './CorpseFate.js';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
+import { createRoutingFlag, syncRoutingFlag } from './RoutingFlag.js';
 import { ArrowArc } from '../sim/ArrowArc.js';
 import { SpearWall } from '../sim/SpearWall.js';
 import { layoutBowString } from './mesh/BowBuilder.js';
 import { officerDefOf } from './mesh/OfficerInsignia.js';
 import { layoutMegabowDraw, layoutMegabowDeploy } from './mesh/MegabowBuilder.js';
-import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL, KNEEL_REAR_HIP_RAD } from './KneelPose.js';
+import { KNEEL_STAGE_CROUCH, LEAP_TUCK_FIRST_STAGE, KNEEL_STAGE_KNEEL, KNEEL_REAR_HIP_RAD } from './KneelPose.js?v=leap-tuck';
 import { isDown, getUpProgress, bipedGetUpPose, mountFallProgress, resetMountLegs } from './GetUpMotion.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { isCavalry } from '../config/UnitClasses.js';
@@ -16,6 +18,7 @@ import { GraphicsMode } from './GraphicsMode.js';
 import { Wind } from './Wind.js';
 import { POLE_LEAN } from './mesh/BannerBuilder.js';
 import { applyBipedFall, mountSlope } from './CorpseGroundFit.js';
+import { crumbles, applySkeletonCrumble, resetSkeletonCrumble, CRUMBLE_DURATION } from './SkeletonCrumble.js';
 import { riderIsThrown, applyThrownRider } from './RiderThrow.js';
 import {
   SIDE_FALL,
@@ -28,8 +31,10 @@ import {
 import { ChargobAttackMotion, CHARGOB_ATTACK_DURATION } from './ChargobAttackMotion.js';
 import { idleBreathLevel, applyIdleBreath } from './IdleBreath.js';
 import { stepRootPlant, rootPlantPose, applyRootShieldPose } from './RootPlantMotion.js';
+import { stepTwinGuard, twinShieldSlot, bashPose, BASH_SECONDS } from './TwinShieldMotion.js';
 import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
-import { LodTier } from './LodConfig.js';
+import { LodTier, baseTierOf } from './LodConfig.js';
+import { runKind, speedK, leanTarget, strideLength, runPose, weightFactor } from './RunMotion.js';
 import { getTintedMaterial, quantizeTint } from './TintedMaterialCache.js';
 import { initExtraTints, syncExtraTints } from './ExtraTints.js';
 import {
@@ -138,6 +143,11 @@ const THRALL_TINT_COLOR = new THREE.Color(0x8a0e0e);
 const THRALL_TINT_BLEND = 0.78;
 
 const SHIELD_LATERAL = 0.18;
+// Long spearman buckler held out to the left, turned side-on.
+const STANCE_SIDE_LATERAL = 0.27;
+const STANCE_SIDE_BACK = 0.22;
+const STANCE_SIDE_LATERAL_FULL = 0.27;
+const STANCE_SIDE_BACK_FULL = 0.22;
 const MOUNTED_SHIELD_SPIN_RAD = 0.20;
 const MOUNTED_SHIELD_LATERAL_EXTRA = 0.04;
 
@@ -323,7 +333,7 @@ export class SoldierView {
       || soldier.bodyVariant === 'goblinSlave'
       || soldier.bodyVariant === 'goblinElite') ? 0.85
       : (soldier.bodyVariant === 'troll' ? 2.6 : 1.15);
-    this.flag = SoldierMeshFactory.createWhiteFlag();
+    this.flag = createRoutingFlag();
     this.flag.position.set(-0.18, flagY, -0.1);
     this.flag.visible = false;
 
@@ -335,6 +345,11 @@ export class SoldierView {
     // of any future size difference.
 
     this._currentModel = null;
+    // Twin-shield dwarf: guard progress (0 split .. 1 both front) and bash clock.
+    this._twinK = 0;
+    // Long spearman shield: 0 out to the side .. 1 in front.
+    this._shieldK = 0;
+    this._bashT = 0;
     this._buildModel(this._tier);
 
     scene.add(this.group);
@@ -343,6 +358,7 @@ export class SoldierView {
     // Chargob gore runs on its own clock: a rider strikes at the same time.
     this._goreTimeLeft = 0;
     this.blockFlashTimeLeft = 0;
+    this.shattered = false;   // skeleton came apart into props (SkeletonCollapse)
     this.deathProgress = 0;
 
     // An officer fights with a sword whatever the unit carries (see OfficerInsignia).
@@ -401,6 +417,10 @@ export class SoldierView {
     // target (RUN_FORWARD_LEAN_RAD while running, 0 otherwise) so a gait
     // toggle does not pop the body upright in one frame.
     this._runLean = 0;
+    // Blend 0..1 of the run style (0 = walking) and of the charge style on
+    // top of it (0 = plain run); see RunMotion.js.
+    this._runMix = 0;
+    this._chargeMix = 0;
 
     // Wind-yaw smoothed angles (see _applyWindYaw). One slot per possible
     // cloth; harmless if the soldier has none of them.
@@ -468,8 +488,11 @@ export class SoldierView {
     this.rider = model.rider;
     this.body = model.body;
     this.shield = model.shield;
+    this.shield2 = model.shield2 || null;
     this.weapon = model.weapon;
     this.weaponArm = model.weaponArm;
+    this.offhandArm = model.offhandArm;
+    this.offhandWeapon = model.offhandWeapon;
     this.horseBase = model.horseBase;
     this.banner = model.banner;
     // Wind-yaw nodes (see _applyWindYaw): looked up once per model build,
@@ -611,6 +634,11 @@ export class SoldierView {
 
 triggerAttackAnim() {
     if (GraphicsMode.disableAnimations) return;
+    // Shield bash (twin-shield dwarf): no weapon, the shields do the work.
+    if (this.shield2 && !this.weapon) {
+      if (this._bashT <= 0) this._bashT = 1e-4;
+      return;
+    }
     if (this._isChargob) {
       this._goreTimeLeft = CHARGOB_ATTACK_DURATION;
       this._chargobAttack.start();
@@ -681,6 +709,8 @@ triggerAttackAnim() {
 
   sync(cameraPos, unitsById, deltaSeconds) {
     const s = this.soldier;
+    // Live settings and death visibility must precede the idle/LOD early returns.
+    syncRoutingFlag(this);
 
     // Bannerman handoff (Bannerman.update reassigns the carrier on the sim
     // side instantly): rebuild so the right soldier shows the banner mesh.
@@ -694,7 +724,7 @@ triggerAttackAnim() {
     // Far soldiers: sync every second frame and carry the skipped time
     // into the next full sync so timers and walk phase stay correct. A
     // pending forced sync (new model after a tier change) is never skipped.
-    const syncPeriod = this._tier >= FAR_TIER ? FAR_SYNC_PERIOD : _nearSyncPeriod;
+    const syncPeriod = baseTierOf(this._tier) >= FAR_TIER ? FAR_SYNC_PERIOD : _nearSyncPeriod;
     if (syncPeriod > 1 && !this._forceSync) {
       this._skipCounter = (this._skipCounter + 1) % syncPeriod;
       if (this._skipCounter !== 0) {
@@ -742,9 +772,12 @@ triggerAttackAnim() {
     const animating =
       down || this._rise != null ||
       rootT !== (rootPlanted ? 1 : 0) ||
+      (this.shield && s.unitTypeDef?.shieldStance === true && this._shieldK !== (s.shieldFront ? 1 : 0)) ||
+      (this.shield2 !== null && (this._bashT > 0 || this._twinK !== (s.twinFront ? 1 : 0))) ||
       (deltaSeconds > 0 && (this.attackAnimTimeLeft > 0 || this._goreTimeLeft > 0)) ||
       (deltaSeconds > 0 && this.blockFlashTimeLeft > 0) ||
       (deltaSeconds > 0 && s.state === 'dead' && this.deathProgress < 1) ||
+      corpseFadeActive(this) ||
       this._walkAmplitude > 0 ||
       this._walkSpeed > 0 ||
       this._horseAmplitude > 0 ||
@@ -799,11 +832,9 @@ triggerAttackAnim() {
     if (s.state === 'dead' && this.deathProgress < 1) {
       const duration = this._fallShape && !this._riderOnly()
         ? this._fallShape.duration
-        : DEATH_FALL_DURATION;
+        : crumbles(s, this.horseBase) ? CRUMBLE_DURATION : DEATH_FALL_DURATION;
       this.deathProgress = Math.min(1, this.deathProgress + deltaSeconds / duration);
     }
-
-    this.group.visible = true;
 
     // A corpse that has finished toppling lies on the ground inside its
     // own silhouette; its shadow adds nothing but draw calls.
@@ -827,8 +858,26 @@ triggerAttackAnim() {
     this._rootT = s.state === 'dead' ? 0
       : stepRootPlant(rootT, rootPlanted, deltaSeconds, GraphicsMode.disableAnimations);
     const rootPose = this._rootT > 0 && this.shield ? rootPlantPose(this._rootT) : null;
+    // Shield bash clock (twin-shield dwarf), 0 when not bashing.
+    if (this._bashT > 0) {
+      this._bashT = s.state === 'dead' || GraphicsMode.disableAnimations
+        ? 0 : this._bashT + deltaSeconds / BASH_SECONDS;
+      if (this._bashT >= 1) this._bashT = 0;
+    }
+    const bash = bashPose(this._bashT);
+    // Run bounce + torso twist from last frame's stride phase (one frame of
+    // lag is invisible); the lean and style blends are advanced here too.
+    this._updateRunLean(s, deltaSeconds);
+    let runBob = 0;
+    let runTwist = 0;
+    if (this._runMix > 0.001) {
+      const rp = runPose(this._walkPhase, this._runMix, this._chargeMix,
+        Math.min(1, this._walkAmplitude / WALK_LEG_SWING_RAD), weightFactor(s.unitTypeDef));
+      runBob = rp.bob;
+      runTwist = rp.twist;
+    }
     this.group.position.set(s.pos.x,
-      groundY + airborneY - sink - (rootPose ? rootPose.crouch : 0), s.pos.z);
+      groundY + airborneY - sink - (rootPose ? rootPose.crouch : 0) + runBob, s.pos.z);
 
     const wasDown = this._rise != null;
     this._rise = !down ? null : GraphicsMode.disableAnimations ? 0
@@ -851,16 +900,32 @@ triggerAttackAnim() {
         // land exactly upright at t=1, same formula, same arc.
         rotX = Math.PI * 2 * t;
       }
-      this.group.rotation.set(rotX, 0, getUp ? getUp.roll : 0);
+      const leapFlip = s.leaping && !GraphicsMode.disableAnimations;
+      this.group.rotation.order = 'YXZ';
+      this.group.rotation.set(rotX, leapFlip ? s.facing : 0, getUp ? getUp.roll : 0);
+      if (leapFlip) {
+        // Rotate about the waist, rather than sweeping the feet around the ground.
+        const pivot = 0.6;
+        this.group.position.y += pivot * (1 - Math.cos(rotX));
+        this.group.position.x -= Math.sin(s.facing) * pivot * Math.sin(rotX);
+        this.group.position.z -= Math.cos(s.facing) * pivot * Math.sin(rotX);
+      }
       // The dead topple their own way and rest on the slope.
-      if (this.deathProgress > 0) applyBipedFall(this.group, s, this.deathProgress, rotX);
+      if (this.deathProgress > 0) {
+        if (crumbles(s, this.horseBase)) {
+          // Shattered: its bones are loose props (SkeletonCollapse); else squash.
+          if (this.shattered) this.body.visible = false;
+          else applySkeletonCrumble(this.body, this.deathProgress, this.soldier.id);
+        }
+        else applyBipedFall(this.group, s, this.deathProgress, rotX);
+      }
       if (getUp && getUp.drop > 0) this.group.position.y -= getUp.drop * this._kneelDrop();
     }
 
     // Facing of the parts under the group (mounted: the group already has it).
-    const partFacing = this.horseBase ? 0 : s.facing;
+    const partFacing = this.horseBase || (s.leaping && !GraphicsMode.disableAnimations) ? 0 : s.facing;
     const swing = this._sampleSwordSwing(deltaSeconds);
-    const twist = swing ? swing.twist : 0;
+    const twist = (swing ? swing.twist : 0) + runTwist;
     const swingLean = swing ? swing.lean : 0;
     if (swing && !this.horseBase) {
       this.group.position.x += Math.sin(s.facing) * swing.lunge;
@@ -871,15 +936,16 @@ triggerAttackAnim() {
     // _buildModel), so rotation.x pitches in the body's local frame —
     // leaning into the direction of travel, not into world +Z. Smoothed
     // toward the target so a mid-march gait toggle eases instead of pops.
-    this._updateRunLean(s, deltaSeconds);
-    this.body.rotation.x = this._runLean + swingLean + (rootPose ? rootPose.lean : 0)
+    this.body.rotation.x = this._runLean + swingLean + (rootPose ? rootPose.lean : 0) + bash.lean
       + (getUp ? getUp.lean : 0);
-    applyIdleBreath(this.body, breath);
+    // A crumbling skeleton owns body.scale (applySkeletonCrumble ran above);
+    // breath would reset scale.y to 1 and leave it standing.
+    if (!(this.deathProgress > 0 && crumbles(s, this.horseBase))) applyIdleBreath(this.body, breath);
     // Riderless mounts have a null weapon (see SoldierModelComposer's
     // riderless branch). Skip the yaw reset for them.
     if (this.weapon) {
       this.weapon.rotation.y = 0;
-      this.weapon.visible = !this.weaponDropped && !this.weaponSevered;
+      this.weapon.visible = !this.weaponDropped && !this.weaponSevered && !this.shattered;
     }
     this._applyWeaponPitch(s);
     this._applyAttackAnim(deltaSeconds);
@@ -894,7 +960,21 @@ triggerAttackAnim() {
     }
 
     if (this.shield) {
-      const lateralBase = s.shieldSide === 'front' ? 0 : -SHIELD_LATERAL;
+      // Long spearmen swing the shield between side (marching) and front.
+      let stanceK = 0;
+      const stanceActive = s.unitTypeDef?.shieldStance === true;
+      const smallShield = stanceActive && s.unitTypeDef.fullShield !== true;
+      if (stanceActive) {
+        const goal = s.shieldFront ? 1 : 0;
+        const step = deltaSeconds / 0.25;
+        this._shieldK = GraphicsMode.disableAnimations ? goal
+          : goal > this._shieldK ? Math.min(goal, this._shieldK + step)
+          : Math.max(goal, this._shieldK - step);
+        stanceK = this._shieldK * this._shieldK * (3 - 2 * this._shieldK);
+      }
+      const sideK = 1 - stanceK;
+      const lateralBase = s.shieldSide === 'front' ? 0
+        : -(stanceActive ? (smallShield ? STANCE_SIDE_LATERAL : STANCE_SIDE_LATERAL_FULL) : SHIELD_LATERAL) * sideK;
       const lateralExtra = (this.horseBase && s.shieldSide !== 'front')
         ? -MOUNTED_SHIELD_LATERAL_EXTRA
         : 0;
@@ -902,10 +982,13 @@ triggerAttackAnim() {
       // The shield rides with the leaning torso, or a running body pokes
       // out through it.
       const forward = (s.shieldSide === 'front' ? 0.32 : 0.30)
+        - (stanceActive ? (smallShield ? STANCE_SIDE_BACK : STANCE_SIDE_BACK_FULL) * sideK : 0)
         + Math.sin(this._runLean + swingLean * 0.5) * 0.55;
-      const shieldFacing = partFacing + twist;
-      const sinF = Math.sin(shieldFacing);
-      const cosF = Math.cos(shieldFacing);
+      // Out to the side the buckler turns side-on, away from the spear.
+      const shieldFacing = partFacing + twist - (stanceActive ? Math.PI / 2 * sideK : 0);
+      // Offsets follow the body's facing; only the shield's own yaw turns.
+      const sinF = Math.sin(partFacing + twist);
+      const cosF = Math.cos(partFacing + twist);
       // This carry height was authored on the stock goblin build. A runt's
       // shield rode up over its head and a hulk's sank into its chest, so the
       // body's own published proportions scale the whole offset: the shield
@@ -924,7 +1007,8 @@ triggerAttackAnim() {
         shieldFacing,
         this.horseBase ? -MOUNTED_SHIELD_SPIN_RAD : 0
       );
-      this.shield.visible = s.hasShield;
+      this.shield.visible = s.hasShield && !this.shattered;
+      if (this.shield2) this.shield2.visible = s.hasShield && !this.shattered;
 
       const shieldRatioExact = Math.max(0, Math.min(1,
         s.shieldHp / CombatConfig.shieldMaxHp));
@@ -932,7 +1016,11 @@ triggerAttackAnim() {
       this._applyShieldTint(tint);
 
       this._applyBlockFlash(deltaSeconds);
-      if (rootPose) applyRootShieldPose(this.shield, rootPose, shieldFacing, lateral);
+      if (this.shield2) {
+        this._placeTwinShields(s, deltaSeconds, shieldFacing, forward, anchorK, anchorW, rootPose, bash);
+      } else if (rootPose) {
+        applyRootShieldPose(this.shield, rootPose, shieldFacing, lateral);
+      }
     }
 
     if (this._hasWindCloth) this._applyWindYaw(s, deltaSeconds);
@@ -945,8 +1033,6 @@ triggerAttackAnim() {
     // still reads as nearly-dead.
     this._applyBodyTint(s, hpRatioExact, deathDim);
 
-    this.flag.visible = s.isRouting;
-
     this._updateWalkSpeed(s, deltaSeconds);
     this._applyWalkCycle(s, deltaSeconds);
     this._applyHorseWalkCycle(s, deltaSeconds);
@@ -957,6 +1043,7 @@ triggerAttackAnim() {
         this._houndDeathSide(), this._deathSeed());
     }
     this._applyTail(s);
+    applyCorpseFate(this, deltaSeconds);
   }
 
   // True when only the rider is left to draw: the mount became its own unit
@@ -968,7 +1055,7 @@ triggerAttackAnim() {
   _pickFallShape() {
     const mountType = this.soldier.unitTypeDef.mountType;
     if (SIDE_FALL[mountType]) return SIDE_FALL[mountType];
-    return this.soldier.bodyVariant === 'skeleton' ? SIDE_FALL.skeletonHorse : SIDE_FALL.horse;
+    return (this.soldier.bodyVariant === 'skeleton' || this.soldier.bodyVariant === 'animator') ? SIDE_FALL.skeletonHorse : SIDE_FALL.horse;
   }
 
   _deathSeed() {
@@ -977,11 +1064,17 @@ triggerAttackAnim() {
   }
 
   _resetDeath() {
+    resetSkeletonCrumble(this.body);
+    this.body.visible = true;
+    this.shattered = false;
     this.deathProgress = 0;
     this.deathHandled = false;
     this.mountFled = false;
     this.weaponDropped = false;
     this.weaponSevered = false;
+    this._fadeLevel = 1;
+    this._corpseT = 0;
+    if (this._stone) this._stone.visible = false;
     this._buildModel(this._tier);
   }
 
@@ -1085,6 +1178,36 @@ _applyBodyTint(s, hpRatio, deathDim) {
     this._shieldTintLevel = level;
     this.shield.material = getTintedMaterial(
       this._shieldTemplate, this._baseShieldColor, level);
+    if (this.shield2) this.shield2.material = this.shield.material;
+  }
+
+  // Twin-shield dwarf: both shields. The front shield is `this.shield`, the
+  // side shield `this.shield2`; TwinShieldMotion says where each sits for the
+  // guard (split / both front), the planted slam and the bash. Runs after the
+  // block flash, whose scale on `this.shield` both shields share.
+  _placeTwinShields(s, deltaSeconds, facing, forward, anchorK, anchorW, rootPose, bash) {
+    this._twinK = stepTwinGuard(this._twinK, s.twinFront === true, deltaSeconds,
+      GraphicsMode.disableAnimations);
+    const sin = Math.sin(facing);
+    const cos = Math.cos(facing);
+    const spread = rootPose ? rootPose.scale : 1;
+    const flash = this.shield.scale.x;
+    const pair = [this.shield, this.shield2];
+    for (let i = 0; i < 2; i++) {
+      const m = pair[i];
+      const slot = twinShieldSlot(i, this._twinK, spread);
+      const fwd = forward + slot.forward + bash.forward;
+      m.position.set(
+        (cos * slot.lateral + sin * fwd) * anchorW,
+        (0.55 + bash.lift) * anchorK,
+        (-sin * slot.lateral + cos * fwd) * anchorW
+      );
+      m.rotation.order = 'YXZ';
+      m.rotation.set(this._runLean + bash.pitch, facing + slot.yaw, 0);
+      m.scale.set(flash, flash, 1);
+      // Planted: both slam down side by side (no pull to the centre).
+      if (rootPose) applyRootShieldPose(m, rootPose, facing, 0);
+    }
   }
 
 _maybeUpdateLod(cameraPos) {
@@ -1136,12 +1259,24 @@ _maybeUpdateLod(cameraPos) {
   // produce a weird compound pose.
   _updateRunLean(s, deltaSeconds) {
     let target = 0;
-    if (s.gaitRunning && s.state !== 'dead'
-        && !isDown(s)
-        && s.airborneTicksLeft <= 0) {
+    const grounded = s.gaitRunning && s.state !== 'dead'
+      && !isDown(s)
+      && s.airborneTicksLeft <= 0;
+    const blend = Math.min(1, RUN_LEAN_SMOOTHING * (deltaSeconds / 0.016));
+    // Styled run (bounce, twist, speed lean, charge): foot men only, near
+    // enough to see it, setting on. Everything else keeps the plain lean.
+    const styled = grounded && !this.horseBase && GraphicsMode.runMotion
+      && !GraphicsMode.disableAnimations && baseTierOf(this._tier) < 3;
+    const kind = styled ? runKind(s) : 0;
+    this._runMix += ((kind > 0 ? 1 : 0) - this._runMix) * blend;
+    this._chargeMix += ((kind === 2 ? 1 : 0) - this._chargeMix) * blend;
+    if (this._runMix < 0.001) this._runMix = 0;
+    if (this._chargeMix < 0.001) this._chargeMix = 0;
+    if (styled) {
+      target = leanTarget(this._runMix, this._chargeMix, speedK(this._walkSpeed));
+    } else if (grounded) {
       target = RUN_FORWARD_LEAN_RAD;
     }
-    const blend = Math.min(1, RUN_LEAN_SMOOTHING * (deltaSeconds / 0.016));
     this._runLean += (target - this._runLean) * blend;
     if (Math.abs(this._runLean) < 0.001) this._runLean = 0;
   }
@@ -1291,7 +1426,11 @@ _maybeUpdateLod(cameraPos) {
       this._walkAmplitude = 0;
     }
 
-    this._walkPhase += (this._walkSpeed * dt / WALK_STRIDE_LENGTH) * Math.PI * 2;
+    // A running stride is longer than a walking one (RunMotion.strideLength).
+    const stride = this._runMix > 0
+      ? strideLength(WALK_STRIDE_LENGTH, this._runMix, this._chargeMix)
+      : WALK_STRIDE_LENGTH;
+    this._walkPhase += (this._walkSpeed * dt / stride) * Math.PI * 2;
 
     // Pose selection. When the walk amplitude has settled to zero, use
     // the rest pose at index 0 — both legs straight, no knee flex.
@@ -1330,6 +1469,13 @@ _maybeUpdateLod(cameraPos) {
 
     // Kneeling megabow carrier: the kneel poses sit after the walk poses in
     // both pose arrays.
+    if (s.leaping && s.airborneTicksLeft > 0 && poseGeometries) {
+      const t = 1 - s.airborneTicksLeft / s.airborneTotalTicks;
+      const tuck = Math.sin(Math.PI * t);
+      const stage = Math.min(2, Math.floor(tuck * 3));
+      this._applyLegPose(poseCount + 1 + LEAP_TUCK_FIRST_STAGE + stage, poseGeometries);
+      return;
+    }
     const kneelIdx = this._kneelPoseIndex();
     if (kneelIdx >= 0 && poseGeometries) {
       this._applyLegPose(kneelIdx, poseGeometries);
@@ -1578,6 +1724,12 @@ _applyAttackAnim(deltaSeconds) {
   _applySwordSwing() {
     const pose = this._swingPose;
     if (!pose) return;
+    if (this.offhandArm && this._swingCount % 2 === 0) {
+      this.offhandArm.rotation.set(pose.arm, -pose.yaw, -this._swordSplay);
+      this.offhandWeapon.rotation.x = pose.pitch - pose.arm;
+      this.offhandWeapon.rotation.z = -pose.roll;
+      return;
+    }
     this.weaponArm.rotation.set(pose.arm, pose.yaw, this._swordSplay);
     // The wrist makes up what the shoulder pitch does not.
     this.weapon.rotation.x = pose.pitch - pose.arm;
@@ -1636,6 +1788,10 @@ _applyWeaponPitch(s) {
     }
 
     if (this._isSword) {
+      if (this.offhandArm) {
+        this.offhandArm.rotation.set(0, 0, -this._swordSplay);
+        this.offhandWeapon.rotation.set(this._swordRestRad, 0, 0);
+      }
       this.weapon.rotation.x = this._swordRestRad;
       this.weapon.rotation.z = 0;
       // The arm is only written during a slash, so without this reset it kept
@@ -1898,6 +2054,7 @@ _applyWeaponPitch(s) {
   }
 
   dispose(scene) {
+    if (this.flag.userData.icon) scene.remove(this.flag.userData.icon);
     scene.remove(this.group);
   }
 }

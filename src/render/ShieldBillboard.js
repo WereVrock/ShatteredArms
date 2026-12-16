@@ -156,8 +156,8 @@ const BAR_BG_COLOR   = 'rgba(0, 0, 0, 0.65)';
 const BAR_OUTLINE    = 'rgba(0, 0, 0, 0.85)';
 
 export class ShieldBillboard {
-  constructor(typeDef, isUndead, teamId, isThrall = false) {
-    this._entry = getShieldEntry(typeDef, isUndead, teamId, isThrall);
+  constructor(typeDef, teamId, isThrall = false) {
+    this._entry = getShieldEntry(typeDef, teamId, isThrall);
     // Per-chunk break thresholds, indexed by chunk. Read by
     // UnitOverlayView when deciding which chunks to break at the
     // unit's current HP.

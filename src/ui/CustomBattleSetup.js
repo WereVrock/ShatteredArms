@@ -34,7 +34,6 @@
 
 import { UnitTypes } from '../config/UnitTypes.js';
 import { UnitFamilies, visibleArmyRaces, armyRaceId } from '../campaign/UnitFamilies.js';
-import { raceSupportsUndead } from '../config/RaceConfig.js';
 import { unitIconSvg } from './UnitIcon.js';
 import { insertPowerStatsAbove } from './PowerBadge.js';
 import { buildPreviewUnit, previewPower } from '../campaign/UnitPreview.js';
@@ -72,8 +71,11 @@ function saveArmyRace(id) {
 }
 
 export class CustomBattleSetup {
-  constructor(rootElement, { onStart, onBack, onReset, unitInfoPanel }) {
+  constructor(rootElement, { onStart, onBack, onReset, unitInfoPanel, humanVsHuman }) {
     this.root = rootElement;
+    // Same-device multiplayer: both teams are human, so there is no player
+    // role to pick and no AI tier. playerTeamId is pinned to 'blue'.
+    this.humanVsHuman = !!humanVsHuman;
     this.onStart = onStart;
     this.onBack = onBack;
     // Optional. Called when the player clicks Reset to Blank. main.js
@@ -119,7 +121,7 @@ export class CustomBattleSetup {
     // Terrain biome for this battle. 'auto' = hybrid mosaic; any other
     // id forces that single biome everywhere. Passed to onStart as the
     // 5th argument.
-    this.biome = 'auto';
+    this.biome = 'random';
 
     // Ruin archetype. Only matters when biome === 'ruins'. 'random' picks
     // one from the seed at generation time. Passed to onStart as the 6th
@@ -135,10 +137,6 @@ export class CustomBattleSetup {
   // mutate the caller's objects (which may still be referenced by the
   // persisted payload).
   //
-  // The skeleton toggle always resets to false regardless of the initial
-  // state — it's a mode switch for FUTURE additions, not a property of the
-  // existing roster. Any unit already added carries its own isUndead flag
-  // independently.
   //
   // playerTeamId is read defensively: older saves predate this field and
   // fall back to 'blue'; a save written as both-AI carries null explicitly
@@ -172,9 +170,9 @@ export class CustomBattleSetup {
       // 'auto'. An unrecognised id falls back too, rather than passing a
       // stale value through to the generator.
       this.biome = (typeof initialState.biome === 'string'
-        && (initialState.biome === 'auto' || Biomes[initialState.biome]))
+        && (initialState.biome === 'random' || Biomes[initialState.biome]))
         ? initialState.biome
-        : 'auto';
+        : 'random';
 
       // Ruin archetype. 'random' or any id from RuinTypes. Unknown ids
       // (from a future build) fall back to 'random'.
@@ -188,12 +186,13 @@ export class CustomBattleSetup {
       this.redRoster = [];
       this.playerTeamId = 'blue';
       this.aiTierByTeamId = { blue: defaultTier, red: defaultTier };
-      this.biome = 'auto';
+      this.biome = 'random';
       this.ruinType = 'random';
     }
     // Default the mobile tab to the player's own team (falling back to
     // blue in spectator mode) — that is the roster you most likely came
     // here to edit.
+    if (this.humanVsHuman) this.playerTeamId = 'blue';
     this._mobilePane = this.playerTeamId || 'blue';
     this._render();
   }
@@ -282,15 +281,17 @@ export class CustomBattleSetup {
     const header = document.createElement('div');
     header.className = 'custom-team-header';
 
-    const roleBtn = document.createElement('button');
-    roleBtn.type = 'button';
-    roleBtn.className = `custom-role-btn ${isPlayer ? 'player' : 'ai'}`;
-    roleBtn.textContent = isPlayer ? '⚔ Player' : 'AI';
-    roleBtn.title = isPlayer
-      ? 'This team is the player. Click to switch it to AI.'
-      : 'Click to make this team the player.';
-    roleBtn.addEventListener('click', () => this._toggleRole(teamId));
-    header.appendChild(roleBtn);
+    if (!this.humanVsHuman) {
+      const roleBtn = document.createElement('button');
+      roleBtn.type = 'button';
+      roleBtn.className = `custom-role-btn ${isPlayer ? 'player' : 'ai'}`;
+      roleBtn.textContent = isPlayer ? '⚔ Player' : 'AI';
+      roleBtn.title = isPlayer
+        ? 'This team is the player. Click to switch it to AI.'
+        : 'Click to make this team the player.';
+      roleBtn.addEventListener('click', () => this._toggleRole(teamId));
+      header.appendChild(roleBtn);
+    }
 
     // Team aggregates. Total soldier count = sum of every entry's
     // aliveCount; total power = sum of every entry's full-strength
@@ -306,7 +307,7 @@ export class CustomBattleSetup {
       totalSoldiers += e.aliveCount || 0;
       const typeDef = UnitTypes[e.typeId];
       if (typeDef) {
-        totalPower += previewPower(typeDef, e.isUndead, e.aliveCount);
+        totalPower += previewPower(typeDef, e.aliveCount);
       }
     }
 
@@ -329,6 +330,15 @@ export class CustomBattleSetup {
     // is a greedy per-step search rather than a single ratio scale.
     header.appendChild(this._buildFillButton(teamId));
 
+    // Per-team Random Army / Reset Army: only touch THIS team.
+    header.appendChild(this._buildSimpleTeamButton(teamId, 'randomArmy', '🎲 Random Army',
+      "Replace this team's units with random ones from the open army list (matches the other team's power if it has units).",
+      () => this._randomArmy(teamId)));
+    header.appendChild(this._buildSimpleTeamButton(teamId, 'resetArmy', '✖ Reset Army',
+      "Remove all of this team's units. The other team is untouched.",
+      () => this._resetTeam(teamId),
+      (teamId === 'blue' ? this.blueRoster : this.redRoster).length > 0));
+
     // Per-team AI difficulty picker. Rendered only for AI-controlled
     // teams — the player team has no difficulty to speak of. Compact
     // variant so it sits inline in the header.
@@ -337,7 +347,7 @@ export class CustomBattleSetup {
     // AITierPreference, so each team's selection is independent. The
     // onChange callback writes straight back into aiTierByTeamId — no
     // _render() call, so roster / scroll state is preserved on toggle.
-    if (!isPlayer) {
+    if (!isPlayer && !this.humanVsHuman) {
       const picker = new AITierPicker({
         value: this.aiTierByTeamId[teamId] || AITierPreference.get(),
         compact: true,
@@ -422,7 +432,7 @@ export class CustomBattleSetup {
   // would mean picking units for the player (what Mirror is for).
   _buildFillButton(teamId) {
     const roster = teamId === 'blue' ? this.blueRoster : this.redRoster;
-    const canFill = roster.length > 0;
+    const canFill = (teamId === 'blue' ? this.redRoster : this.blueRoster).length > 0;
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -452,6 +462,28 @@ export class CustomBattleSetup {
     return btn;
   }
 
+  _buildSimpleTeamButton(teamId, key, text, title, onClick, enabled = true) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `custom-mirror-btn custom-${key}-btn custom-${key}-${teamId}`;
+    btn.textContent = text;
+    btn.title = title;
+    btn.disabled = !enabled;
+    btn.style.cssText = [
+      'padding:3px 10px', 'font-family:inherit', 'font-size:11px',
+      'letter-spacing:0.6px', 'border-radius:4px', 'border:1px solid #3a4a5e',
+      'background:#1e2430', 'color:#aab',
+      'cursor:' + (enabled ? 'pointer' : 'not-allowed'),
+      'opacity:' + (enabled ? '1' : '0.4')
+    ].join(';');
+    if (enabled) {
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#28303e'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = '#1e2430'; });
+      btn.addEventListener('click', onClick);
+    }
+    return btn;
+  }
+
   // Roster tile. DOM construction lives in RosterUnitTile; this method only
   // supplies the data (power at the entry's CURRENT count) and the three
   // callbacks. On Custom Battle every entry is full-strength by
@@ -463,7 +495,7 @@ export class CustomBattleSetup {
 
     return buildRosterUnitTile({
       entry,
-      power: previewPower(typeDef, entry.isUndead, entry.aliveCount),
+      power: previewPower(typeDef, entry.aliveCount),
       onStep: (delta) => this._stepUnitSize(entry, delta),
       onRemove: () => this._removeEntry(roster, entry),
       // Right-click opens the info panel with a preview built from this
@@ -471,7 +503,6 @@ export class CustomBattleSetup {
       onInspect: this.unitInfoPanel
         ? (anchor) => this._openPreview(
             entry.typeId,
-            entry.isUndead,
             entry.aliveCount,
             entry.maxCount,
             teamId,
@@ -493,7 +524,7 @@ export class CustomBattleSetup {
 
     const palette = document.createElement('div');
     palette.className = 'custom-palette';
-    for (const typeId of UnitFamilies.customBattlePaletteTypeIds(this.armyRace)) {
+    for (const typeId of this._paletteTypeIds()) {
       palette.appendChild(this._buildPaletteCard(typeId));
     }
     wrap.appendChild(palette);
@@ -507,7 +538,6 @@ export class CustomBattleSetup {
     // the right-click preview all agree — the palette card is a static
     // preview of what "+Blue"/"+Red" would add RIGHT NOW, and the current
     // skeleton toggle is part of that.
-    const isUndead = this._undeadFor(typeDef);
     const size = baseSizeFor(typeDef);
 
     const card = document.createElement('div');
@@ -515,12 +545,12 @@ export class CustomBattleSetup {
 
     const icon = document.createElement('div');
     icon.className = 'custom-palette-icon';
-    icon.innerHTML = unitIconSvg(typeDef, isUndead);
+    icon.innerHTML = unitIconSvg(typeDef);
     card.appendChild(icon);
 
     const name = document.createElement('div');
     name.className = 'custom-palette-name';
-    name.textContent = (isUndead ? 'Skeleton ' : '') + typeDef.displayName;
+    name.textContent = typeDef.displayName;
     card.appendChild(name);
 
     // Power + soldier count, placed in normal flow above the icon so they
@@ -529,7 +559,7 @@ export class CustomBattleSetup {
     // what lands in the roster. This is the palette's ONE place the base
     // count is shown; roster tiles show their count in the stepper.
     const stats = insertPowerStatsAbove(icon, {
-      power: previewPower(typeDef, isUndead, size),
+      power: previewPower(typeDef, size),
       soldiers: size
     });
     if (stats) stats.style.margin = '0';
@@ -544,7 +574,6 @@ export class CustomBattleSetup {
         e.preventDefault();
         this._openPreview(
           typeId,
-          isUndead,
           size,
           size,
           this.playerTeamId || 'blue',
@@ -617,7 +646,7 @@ export class CustomBattleSetup {
       let power = 0;
       for (const e of roster) {
         const typeDef = UnitTypes[e.typeId];
-        if (typeDef) power += previewPower(typeDef, e.isUndead, e.aliveCount);
+        if (typeDef) power += previewPower(typeDef, e.aliveCount);
       }
 
       const tab = document.createElement('button');
@@ -720,7 +749,7 @@ export class CustomBattleSetup {
 
     const availCards = document.createElement('div');
     availCards.className = 'custom-palette custom-mobile-available-cards';
-    for (const typeId of UnitFamilies.customBattlePaletteTypeIds(this.armyRace)) {
+    for (const typeId of this._paletteTypeIds()) {
       availCards.appendChild(this._buildMobilePaletteCard(typeId, teamId));
     }
     availPane.appendChild(availCards);
@@ -738,7 +767,6 @@ export class CustomBattleSetup {
   // tooltip instead of a line of its own.
   _buildMobilePaletteCard(typeId, teamId) {
     const typeDef = UnitTypes[typeId];
-    const isUndead = this._undeadFor(typeDef);
     const size = baseSizeFor(typeDef);
 
     const card = document.createElement('div');
@@ -747,16 +775,16 @@ export class CustomBattleSetup {
 
     const icon = document.createElement('div');
     icon.className = 'custom-palette-icon';
-    icon.innerHTML = unitIconSvg(typeDef, isUndead);
+    icon.innerHTML = unitIconSvg(typeDef);
     card.appendChild(icon);
 
     const name = document.createElement('div');
     name.className = 'custom-palette-name';
-    name.textContent = (isUndead ? 'Skeleton ' : '') + typeDef.displayName;
+    name.textContent = typeDef.displayName;
     card.appendChild(name);
 
     const stats = insertPowerStatsAbove(icon, {
-      power: previewPower(typeDef, isUndead, size),
+      power: previewPower(typeDef, size),
       soldiers: size
     });
     if (stats) stats.style.margin = '0';
@@ -764,7 +792,7 @@ export class CustomBattleSetup {
     if (this.unitInfoPanel) {
       card.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        this._openPreview(typeId, isUndead, size, size, teamId, card);
+        this._openPreview(typeId, size, size, teamId, card);
       });
     }
 
@@ -835,8 +863,8 @@ export class CustomBattleSetup {
     ].join(';');
 
     const auto = document.createElement('option');
-    auto.value = 'auto';
-    auto.textContent = 'Auto (hybrid mosaic)';
+    auto.value = 'random';
+    auto.textContent = 'Random';
     sel.appendChild(auto);
 
     // Alphabetical for predictability — the option order should not
@@ -992,7 +1020,7 @@ export class CustomBattleSetup {
   // a full-strength preview of the unit the card describes and opens the
   // shared UnitInfoPanel on it. No-op if the panel was not supplied or the
   // type id does not resolve.
-  _openPreview(typeId, isUndead, aliveCount, maxCount, teamId, anchorEl) {
+  _openPreview(typeId, aliveCount, maxCount, teamId, anchorEl) {
     if (!this.unitInfoPanel) return;
     const typeDef = UnitTypes[typeId];
     if (!typeDef) return;
@@ -1000,7 +1028,6 @@ export class CustomBattleSetup {
     const preview = buildPreviewUnit({
       id: `preview-${typeId}`,
       typeDef,
-      isUndead,
       aliveCount,
       maxCount,
       teamId
@@ -1010,23 +1037,18 @@ export class CustomBattleSetup {
 
   // --- state ---------------------------------------------------------------
 
-  // Applies the skeleton toggle to a specific unit type, honouring the
-  // race's supportsUndead flag. A goblin added while skeleton mode is on
-  // deploys as a living goblin — the palette card preview and the roster
-  // entry both route through here, so the icon the player sees before
-  // clicking and the unit that ends up in the roster can never disagree.
-  //
-  // Skeleton mode itself is left untouched: it stays on so the next
-  // human-type click still produces an undead unit. Only the affected
-  // entry ignores it.
-  // Skeletons are an army race of their own: the palette shows only the
-  // races that can rise as undead, all of them as skeletons.
+  // Skeletons are an army race of their own (their own unit types), so the
+  // palette of the Skeletons army is just their types.
   get skeletonMode() {
     return this.armyRace === 'skeleton';
   }
 
-  _undeadFor(typeDef) {
-    return this.skeletonMode && raceSupportsUndead(typeDef);
+  _paletteTypeIds() {
+    const ids = UnitFamilies.customBattlePaletteTypeIds(this.armyRace).slice();
+    if (this.armyRace === 'free') {
+      ids.push(...UnitFamilies.customBattlePaletteTypeIds('skeleton'));
+    }
+    return ids;
   }
 
   _addUnit(side, typeId) {
@@ -1035,7 +1057,6 @@ export class CustomBattleSetup {
     const entry = {
       id: `custom-${side}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       typeId,
-      isUndead: this._undeadFor(typeDef),
       aliveCount: size,
       maxCount: size
     };
@@ -1092,7 +1113,7 @@ export class CustomBattleSetup {
     let total = 0;
     for (const e of roster) {
       const typeDef = UnitTypes[e.typeId];
-      if (typeDef) total += previewPower(typeDef, e.isUndead, e.aliveCount);
+      if (typeDef) total += previewPower(typeDef, e.aliveCount);
     }
     return total;
   }
@@ -1113,10 +1134,21 @@ export class CustomBattleSetup {
   _fillArmy(teamId) {
     const roster = teamId === 'blue' ? this.blueRoster : this.redRoster;
     const otherRoster = teamId === 'blue' ? this.redRoster : this.blueRoster;
-    if (roster.length === 0) return;
-
     const target = this._rosterPower(otherRoster);
     let current = this._rosterPower(roster);
+    const pool = this._paletteTypeIds();
+    for (let guard = 0; guard < 100 && current < target; guard++) {
+      const candidates = pool.map(typeId => {
+        const def = UnitTypes[typeId];
+        const size = baseSizeFor(def);
+        return { typeId, size, power: previewPower(def, size) };
+      }).filter(c => Math.abs(target - current - c.power) < Math.abs(target - current));
+      if (!candidates.length) break;
+      const c = candidates[Math.floor(Math.random() * candidates.length)];
+      roster.push({ id: `custom-${teamId}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        typeId: c.typeId, aliveCount: c.size, maxCount: c.size });
+      current += c.power;
+    }
 
     // Generous but bounded: each entry can move at most MAX_UPGRADES
     // steps in one direction, so a handful of entries converges in well
@@ -1132,14 +1164,14 @@ export class CustomBattleSetup {
         const typeDef = UnitTypes[entry.typeId];
         if (!typeDef) continue;
         const { base, count, canDecrease, canIncrease } = sizeStateOf(entry);
-        const curPower = previewPower(typeDef, entry.isUndead, count);
+        const curPower = previewPower(typeDef, count);
 
         const candidates = [];
         if (canDecrease) candidates.push(count - base);
         if (canIncrease) candidates.push(count + base);
 
         for (const newCount of candidates) {
-          const newTotal = current - curPower + previewPower(typeDef, entry.isUndead, newCount);
+          const newTotal = current - curPower + previewPower(typeDef, newCount);
           const diff = Math.abs(target - newTotal);
           if (diff < bestDiff - 1e-6) {
             bestDiff = diff;
@@ -1157,6 +1189,37 @@ export class CustomBattleSetup {
     }
 
     this._render();
+  }
+
+  // Clears ONE team's roster (the other team and all settings stay).
+  _resetTeam(teamId) {
+    if (teamId === 'blue') this.blueRoster = [];
+    else this.redRoster = [];
+    this._render();
+  }
+
+  // Replaces ONE team's roster with random units from the open palette
+  // (current race/skeleton filter). Target power is the other team's; when
+  // that team is empty, a random 5-9 unit army is built instead.
+  _randomArmy(teamId) {
+    const otherRoster = teamId === 'blue' ? this.redRoster : this.blueRoster;
+    const pool = this._paletteTypeIds();
+    if (!pool.length) return;
+    const roster = [];
+    const mk = (typeId) => {
+      const size = baseSizeFor(UnitTypes[typeId]);
+      return { id: `custom-${teamId}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+        typeId, aliveCount: size, maxCount: size };
+    };
+    if (otherRoster.length === 0) {
+      const n = 5 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < n; i++) roster.push(mk(pool[Math.floor(Math.random() * pool.length)]));
+      if (teamId === 'blue') this.blueRoster = roster; else this.redRoster = roster;
+      this._render();
+      return;
+    }
+    if (teamId === 'blue') this.blueRoster = roster; else this.redRoster = roster;
+    this._fillArmy(teamId);
   }
 
   // Role model, in one place:
@@ -1194,7 +1257,7 @@ export class CustomBattleSetup {
   _handleReset() {
     this.blueRoster = [];
     this.redRoster = [];
-    this.biome = 'auto';
+    this.biome = 'random';
     this.ruinType = 'random';
     const defaultTier = AITierPreference.get();
     this.aiTierByTeamId = { blue: defaultTier, red: defaultTier };

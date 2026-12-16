@@ -34,7 +34,6 @@ export function rosterPower(roster) {
     const preview = buildPreviewUnit({
       id: entry.id || 'score-preview',
       typeDef,
-      isUndead: !!entry.isUndead,
       aliveCount: alive,
       maxCount: entry.maxCount || alive,
       teamId: 'red'

@@ -37,7 +37,8 @@
 // would not draw while instancing is on.
 import * as THREE from 'three';
 import { computeLegPoseParts } from './SoldierModelComposer.js';
-import { computeKneelPoseParts } from './KneelPose.js';
+import { computeKneelPoseParts } from './KneelPose.js?v=leap-tuck';
+import { createOutlineMaterial } from './SoldierOutline.js';
 
 const INITIAL_CAPACITY = 32;
 
@@ -154,6 +155,12 @@ export class SoldierInstancer {
     this.rebuiltLastUpdate = true;
     // PartRecord being filled by the walk in progress, or null.
     this._rec = null;
+    // Opacity level of the view being walked (1 = solid).
+    this._fade = 1;
+    // Outline look of the highlighted view being walked (view._highlight =
+    // 'friend' | 'enemy'), or null. Looks are made on first use.
+    this._hlLook = null;
+    this._outlineLooks = {};
 
     this._cpuMsSum = 0;
     this._cpuFrames = 0;
@@ -432,16 +439,48 @@ export class SoldierInstancer {
     let record = view._partRecord;
     if (!record) record = view._partRecord = new PartRecord();
 
-    if (!view._dirty && record.matches(this._generation, cast)) {
+    // A highlighted soldier always walks: the replay record holds no outline.
+    const hl = view._highlight ? this._outlineLook(view._highlight) : null;
+    if (!hl && !view._dirty && record.matches(this._generation, cast)) {
       this._replay(record, group);
       return;
     }
 
+    // A fading corpse (render/CorpseFate.js) draws through translucent look
+    // variants and casts no shadow.
+    const fade = view._fadeLevel !== undefined && view._fadeLevel < 1 ? view._fadeLevel : 1;
+    if (fade < 1) cast = false;
     record.begin(this._generation, cast);
     this._rec = record;
+    this._fade = fade;
+    this._hlLook = fade < 1 ? null : hl;
     this._walk(group, IDENTITY, cast);
+    this._hlLook = null;
+    this._fade = 1;
     this._rec = null;
     view._dirty = false;
+  }
+
+  _outlineLook(kind) {
+    let look = this._outlineLooks[kind];
+    if (!look) {
+      look = this._outlineLooks[kind] = {
+        hidden: false, id: this._nextLookId++, material: createOutlineMaterial(kind)
+      };
+    }
+    return look;
+  }
+
+  // One extra instance of a part, drawn as the soldier's outline hull.
+  _emitOutline(geometry, matrix) {
+    const bucket = this._bucketFor(geometry, this._hlLook, false);
+    if (bucket.n >= bucket.cap) this._grow(bucket);
+    const i = bucket.n++;
+    matrix.toArray(bucket.matArr, i * 16);
+    const o = i * 3;
+    bucket.colArr[o] = 1;
+    bucket.colArr[o + 1] = 1;
+    bucket.colArr[o + 2] = 1;
   }
 
   // Writes a recorded soldier into the buckets. Mirrors the write in
@@ -547,6 +586,7 @@ _emitLegs(mesh, rig, material, soldierCast) {
     let look = this._looks.get(material);
     if (!look) look = this._registerLook(material);
     if (look.hidden) return;
+    if (this._fade < 1) look = this._fadeLook(look, this._fade);
 
     const bucket = this._bucketFor(geometry, look, cast);
 
@@ -562,6 +602,7 @@ _emitLegs(mesh, rig, material, soldierCast) {
     bucket.colArr[o + 2] = c.b;
 
     if (this._rec) this._rec.push(bucket, material, matrix);
+    if (this._hlLook && geometry.attributes.normal) this._emitOutline(geometry, matrix);
 
     // Audit tracking: record the FIRST mesh emitted per view per frame.
     //
@@ -616,6 +657,21 @@ _emitLegs(mesh, rig, material, soldierCast) {
     }
     this._looks.set(material, look);
     return look;
+  }
+
+  // Translucent twin of a look, one per opacity level (levels are quantized by
+  // CorpseFate, so a handful of extra buckets at most).
+  _fadeLook(look, level) {
+    const key = 'fade|' + look.id + '|' + level;
+    let v = this._lookByKey.get(key);
+    if (!v) {
+      const clone = look.material.clone();
+      clone.transparent = true;
+      clone.opacity = level;
+      v = { hidden: false, id: this._nextLookId++, material: clone };
+      this._lookByKey.set(key, v);
+    }
+    return v;
   }
 
   _bucketFor(geometry, look, cast) {

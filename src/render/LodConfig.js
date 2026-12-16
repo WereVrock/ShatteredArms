@@ -2,7 +2,8 @@
 // Level-of-detail tier definitions and distance thresholds.
 //
 // Five tiers, ordered by detail level. Tier 0 is the close-up tier (faceted
-// blocky heads with faces, a bone-by-bone skeleton, a guarded sword), tier 1
+// blocky heads with faces, a bone-by-bone skeleton, a guarded sword, and the
+// surcoat look LOD 1000 also uses), tier 1
 // is the standard detailed model, tier 4 is an abstracted silhouette.
 // SoldierMeshFactory picks the actual mesh builder by tier (a family with no
 // tier-0 builder uses its tier-1 one); SoldierView decides which tier a
@@ -24,8 +25,23 @@ export const LodTier = Object.freeze({
   DETAILED: 1,
   MEDIUM:   2,
   SIMPLE:   3,
-  ULTRA:    4
+  ULTRA:    4,
+  // Experimental tier. Not a step on the distance ladder: it is picked only by
+  // choosing it as Model Detail (Experimental features gate), and then every
+  // soldier uses it at every distance. New models under test go in the
+  // `t1000` slot of SoldierMeshFactory's pick(); a family with no such slot
+  // builds its tier-1 model. Code that indexes arrays or compares by tier
+  // must use baseTierOf() first.
+  EXPERIMENTAL: 1000
 });
+
+export const EXPERIMENTAL_TIER = LodTier.EXPERIMENTAL;
+
+// The ladder tier that stands in for `tier` where only 0-4 make sense
+// (array lookups, "is it far" checks, builders with no experimental slot).
+export function baseTierOf(tier) {
+  return tier === EXPERIMENTAL_TIER ? LodTier.DETAILED : tier;
+}
 
 // Display names for the settings panel. Keyed by tier number so a
 // <select> can render them in order. Must stay in sync with LodTier.
@@ -34,7 +50,8 @@ export const LOD_TIER_NAMES = Object.freeze({
   1: 'Detailed',
   2: 'Reduced Details',
   3: 'Simplified',
-  4: 'Abstracted'
+  4: 'Abstracted',
+  1000: 'Experimental'
 });
 
 // Distance thresholds, in world units, measured on the XZ plane.
@@ -78,6 +95,7 @@ const HYSTERESIS_MARGIN = 4;
 export function tierForDistance(rawDistanceXZ, maxDetail, minDetail, distanceScale = 1) {
   // distanceScale < 1 shrinks every detail zone (less detail, faster);
   // 1 is the authored thresholds.
+  if (maxDetail === EXPERIMENTAL_TIER) return EXPERIMENTAL_TIER;
   const distanceXZ = rawDistanceXZ / distanceScale;
   let tier;
   if (distanceXZ <= LOD_DISTANCE[0]) tier = 0;
@@ -104,6 +122,7 @@ export function tierForDistance(rawDistanceXZ, maxDetail, minDetail, distanceSca
 export function tierForDistanceWithHysteresis(
   rawDistanceXZ, currentTier, maxDetail, minDetail, distanceScale = 1
 ) {
+  if (maxDetail === EXPERIMENTAL_TIER) return EXPERIMENTAL_TIER;
   const distanceXZ = rawDistanceXZ / distanceScale;
   const M = HYSTERESIS_MARGIN;
   let tier;

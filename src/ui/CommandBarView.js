@@ -125,6 +125,17 @@ const ICON_ROOT = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="
   <line x1="12" y1="9" x2="12" y2="22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
 </svg>`;
 
+// Animators fight toggle: a staff topped by a skull.
+const ICON_ANIMATOR_FIGHT = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  <circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2"/>
+  <circle cx="10.6" cy="6.6" r="0.9" fill="currentColor"/>
+  <circle cx="13.4" cy="6.6" r="0.9" fill="currentColor"/>
+  <line x1="12" y1="11" x2="12" y2="22" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+</svg>`;
+
+const ANIMATOR_FIGHT_OFF = 'Animators: Hold back — the Animators stay behind the skeletons and fight only if hurt or ordered to attack. Click to send them in.';
+const ANIMATOR_FIGHT_ON = 'Animators: Fight — the Animators fight like clubmen beside the skeletons. Click to hold them back.';
+
 // Units whose run switch is a button of their own: crew units (crew run
 // button) and chargob units until their beasts are abandoned (abandon button).
 function hasOwnRunSwitch(u) {
@@ -235,6 +246,11 @@ function ensureStyles() {
   document.head.appendChild(el);
 }
 
+const BEAST_ABANDON_TITLE = 'Abandon chargob beasts: they stop obeying and run wild once the handlers have moved away. Cannot be undone.';
+// Animated: the skeletons keep their last action for 5 s, then vanish. The
+// Animators are released and may run. Cannot be undone (see Animators.js).
+const ANIMATED_ABANDON_TITLE = 'Abandon animated: the skeletons keep their last action for 5 seconds, then vanish. The Animators are released and may run. Cannot be undone.';
+
 export class CommandBarView {
   // `belowElement` is the DOM element this bar sits on top of — normally
   // the army bar container. When supplied, the bar's bottom offset is
@@ -288,6 +304,9 @@ export class CommandBarView {
     this._lastRootShown = false;
     this._lastRootToggleDisabled = null;
     this._lastRootToggleActive = null;
+
+    this._lastAnimFightShown = false;
+    this._lastAnimFightActive = null;
 
     this._leaveArmedUntil = 0;
     this._leaveArmedKey = '';
@@ -362,6 +381,19 @@ export class CommandBarView {
     this._rootBtn.disabled = true;
     this.root.appendChild(this._rootBtn);
 
+    // Animators (experimental): hold back or fight. Shown while a selected animated
+    // unit still has a skeleton (see Animators.canToggleFight).
+    this._animFightBtn = this._buildButton(ANIMATOR_FIGHT_OFF, ICON_ANIMATOR_FIGHT, () => {
+      if (this._animFightBtn.disabled) return;
+      const on = !this._animFightBtn.classList.contains('run-on');
+      for (const u of this._selected) {
+        if (u.canToggleAnimatorsFight && u.canToggleAnimatorsFight()) u.setAnimatorsFight(on);
+      }
+    });
+    this._animFightBtn.style.display = 'none';
+    this._animFightBtn.disabled = true;
+    this.root.appendChild(this._animFightBtn);
+
     // Leave battle, any unit, two clicks (arm, then confirm).
     this._leaveBtn = this._buildButton('Leave battle', ICON_LEAVE, () => {
       if (this._leaveBtn.disabled) return;
@@ -433,7 +465,7 @@ export class CommandBarView {
     this.onAbandonBeasts = null;
     this._lastAbandonShown = false;
     this._abandonBtn = this._buildButton(
-      'Abandon chargob beasts: they stop obeying and run wild once the handlers have moved away. Cannot be undone.',
+      BEAST_ABANDON_TITLE,
       ICON_ABANDON,
       () => {
         if (this._abandonBtn.disabled) return;
@@ -540,6 +572,7 @@ export class CommandBarView {
 
     this._updateCrewButton(units);
     this._updateRootButton(units);
+    this._updateAnimatorFightButton(units);
     this._updateLeaveButton(units);
     this._updateHoundButton(units);
     this._updateChargeButton(units);
@@ -689,6 +722,28 @@ export class CommandBarView {
     }
   }
 
+  _updateAnimatorFightButton(units) {
+    let count = 0;
+    let allOn = true;
+    for (const u of units) {
+      if (!u.canToggleAnimatorsFight || !u.canToggleAnimatorsFight()) continue;
+      count++;
+      if (!u.animatorsFight) allOn = false;
+    }
+    const shown = count > 0;
+    if (shown !== this._lastAnimFightShown) {
+      this._animFightBtn.style.display = shown ? '' : 'none';
+      this._animFightBtn.disabled = !shown;
+      this._lastAnimFightShown = shown;
+    }
+    const active = shown && allOn;
+    if (active !== this._lastAnimFightActive) {
+      this._animFightBtn.classList.toggle('run-on', active);
+      this._animFightBtn.title = active ? ANIMATOR_FIGHT_ON : ANIMATOR_FIGHT_OFF;
+      this._lastAnimFightActive = active;
+    }
+  }
+
   _setRootActive(newState) {
     if (this.onSetRootActive) {
       this.onSetRootActive(newState);
@@ -733,7 +788,7 @@ export class CommandBarView {
     let withHounds = 0;
     let canRecall = 0;
     for (const u of units) {
-      if (!u.companions || u.companions.length === 0 || u.companionKind === 'chargob') continue;
+      if (!u.companions || u.companions.length === 0 || u.companionKind === 'chargob' || u.companionKind === 'horse') continue;
       withHounds++;
       if (u.canRecallHounds()) canRecall++;
     }
@@ -790,15 +845,23 @@ export class CommandBarView {
 
   // Shown while a selected chargob unit still has beasts to abandon.
   _updateAbandonButton(units) {
-    let can = 0;
+    let beasts = 0;
+    let animated = 0;
     for (const u of units) {
-      if (u.canAbandonBeasts && u.canAbandonBeasts()) can++;
+      if (u.canAbandonBeasts && u.canAbandonBeasts()) beasts++;
+      else if (u.canAbandonAnimated && u.canAbandonAnimated()) animated++;
     }
-    const shown = can > 0;
+    const shown = beasts + animated > 0;
     if (shown !== this._lastAbandonShown) {
       this._abandonBtn.style.display = shown ? '' : 'none';
       this._abandonBtn.disabled = !shown;
       this._lastAbandonShown = shown;
+    }
+    // Same button for both kinds; the tooltip says which one it will abandon.
+    const title = animated > 0 && beasts === 0 ? ANIMATED_ABANDON_TITLE : BEAST_ABANDON_TITLE;
+    if (shown && title !== this._lastAbandonTitle) {
+      this._abandonBtn.title = title;
+      this._lastAbandonTitle = title;
     }
   }
 
@@ -809,6 +872,7 @@ export class CommandBarView {
     }
     for (const u of this._selected) {
       if (u.canAbandonBeasts && u.canAbandonBeasts()) u.abandonBeasts();
+      else if (u.canAbandonAnimated && u.canAbandonAnimated()) u.abandonAnimated();
     }
   }
 

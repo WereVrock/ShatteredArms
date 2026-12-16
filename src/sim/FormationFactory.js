@@ -8,11 +8,12 @@ import { HoundPack } from './HoundPack.js';
 import { CrewFormation } from './CrewFormation.js';
 import { ChargobPack } from './ChargobPack.js';
 import { Officers } from './Officers.js';
+import { Animators } from './Animators.js';
 import { Bannerman } from './Bannerman.js';
+import { HorseHerd } from './HorseHerd.js';
 
-// Builds a Unit with soldiers arranged in a grid formation. isUndead is set
-// once on the Unit and passed down to every soldier — whole-unit trait, not
-// a per-soldier random pick.
+// Builds a Unit with soldiers arranged in a grid formation. Whether the unit
+// is skeleton comes from its unit type's race, not from a flag.
 //
 // Spacing: a unit type may declare formationSpacing (cavalry does, because
 // mounts are longer than a footman's footprint). When present it overrides
@@ -29,9 +30,9 @@ import { Bannerman } from './Bannerman.js';
 // createUnitWithCount, where the caller passes an explicit surviving count
 // (campaign path) and a multiplier would silently double it.
 export class FormationFactory {
-static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows, cols, spacing: requestedSpacing, isUndead }) {
+static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows, cols, spacing: requestedSpacing }) {
     const spacing = unitTypeDef.formationSpacing ?? requestedSpacing;
-    const unit = new Unit({ id, teamId, formationFacing: facing, isUndead });
+    const unit = new Unit({ id, teamId, formationFacing: facing, unitTypeDef });
 
     // Race unit-size multiplier. rows x cols is a STANDARD-size template —
     // "what a human unit of this archetype looks like". A race may build
@@ -47,14 +48,17 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     // and the derived row count are what the placement loop below uses,
     // so a scenario-deployed unit starts in the shape it will fight in —
     // no post-deploy reformation.
-    const sizeMult = raceOf(unitTypeDef).unitSizeMultiplier;
+    const sizeMult = unitTypeDef.gridSizeMultiplier ?? raceOf(unitTypeDef).unitSizeMultiplier;
     const size = Math.max(1, Math.round(rows * cols * sizeMult));
-    const officers = Officers.plan(unitTypeDef, size, isUndead);
-    const hasBanner = Bannerman.eligible(unitTypeDef, isUndead, size);
-    const totalSoldiers = size + officers.length + (hasBanner ? 1 : 0);
+    const officers = Officers.plan(unitTypeDef, size);
+    const hasBanner = Bannerman.eligible(unitTypeDef, size);
+    // Animated units: Animators first (back row), then the skeletons.
+    const animatorDef = Animators.animatorDefOf(unitTypeDef);
+    const animatorCount = animatorDef ? Animators.plan(unitTypeDef, size) : 0;
+    const totalSoldiers = animatorCount + size + officers.length + (hasBanner ? 1 : 0);
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
-        id, teamId, unitTypeDef, originX, originZ, facing, count: totalSoldiers, spacing, isUndead, officers
+        id, teamId, unitTypeDef, originX, originZ, facing, count: totalSoldiers, spacing, officers
       });
     }
     const baseCols = Math.max(1, Math.ceil(totalSoldiers / rows));
@@ -83,11 +87,10 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
         const soldier = new Soldier({
           unitId: id,
           teamId,
-          unitTypeDef,
+          unitTypeDef: placed < animatorCount ? animatorDef : unitTypeDef,
           x,
           z,
-          facing,
-          isUndead
+          facing
         });
         unit.addSoldier(soldier);
         placed++;
@@ -96,11 +99,13 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
 
     unit.formationOrigin = { x: originX, z: originZ };
     unit.finalizeFormationOffsets(effectiveCols);
+    Animators.attach(unit, animatorCount);
     Officers.attach(unit, officers);
     if (hasBanner) Bannerman.attach(unit);
     ChargobPack.attach(unit);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
+    HorseHerd.attach(unit);
 
     return unit;
   }
@@ -115,20 +120,22 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
   // explicit number (typically a surviving soldier count read back from the
   // extraction record) and doubling it would be wrong. A goblin unit
   // deployed at 30 survivors deploys with 30 goblins.
-static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, count: size, spacing: requestedSpacing, isUndead, officerLevel, officersMissing }) {
+static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, count: size, spacing: requestedSpacing, officerLevel, officersMissing }) {
     const spacing = unitTypeDef.formationSpacing ?? requestedSpacing;
-    const unit = new Unit({ id, teamId, formationFacing: facing, isUndead });
+    const unit = new Unit({ id, teamId, formationFacing: facing, unitTypeDef });
     if (size <= 0) {
       unit.formationOrigin = { x: originX, z: originZ };
       return unit;
     }
-    const officers = Officers.plan(unitTypeDef, size, isUndead, officerLevel, officersMissing);
-    const hasBanner = Bannerman.eligible(unitTypeDef, isUndead, size);
-    const count = size + officers.length + (hasBanner ? 1 : 0);
+    const officers = Officers.plan(unitTypeDef, size, officerLevel, officersMissing);
+    const hasBanner = Bannerman.eligible(unitTypeDef, size);
+    const animatorDef = Animators.animatorDefOf(unitTypeDef);
+    const animatorCount = animatorDef ? Animators.plan(unitTypeDef, size) : 0;
+    const count = animatorCount + size + officers.length + (hasBanner ? 1 : 0);
 
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
-        id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, isUndead, officers
+        id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, officers
       });
     }
 
@@ -153,11 +160,10 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
       const soldier = new Soldier({
         unitId: id,
         teamId,
-        unitTypeDef,
+        unitTypeDef: i < animatorCount ? animatorDef : unitTypeDef,
         x: originX + rotatedX,
         z: originZ + rotatedZ,
-        facing,
-        isUndead
+        facing
       });
       soldier.formationOffset = { x: localX, z: localZ };
       unit.addSoldier(soldier);
@@ -170,24 +176,26 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
     // rather than setting the fields manually keeps every caller on the
     // same code path.
     unit.finalizeFormationOffsets(cols);
+    Animators.attach(unit, animatorCount);
     Officers.attach(unit, officers);
     if (hasBanner) Bannerman.attach(unit);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
     ChargobPack.attach(unit);
+    HorseHerd.attach(unit);
     return unit;
   }
 
   // Crew-served units (goblin megabowman): soldiers are laid out as cells,
   // one shooter + one carrier per cell (see CrewFormation). `unit` is the
   // empty Unit the caller already created.
-  static _createCrewUnit(unit, { id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, isUndead, officers }) {
+  static _createCrewUnit(unit, { id, teamId, unitTypeDef, originX, originZ, facing, count, spacing, officers }) {
     unit.formationOrigin = { x: originX, z: originZ };
     if (count <= 0) return unit;
 
     for (let i = 0; i < count; i++) {
       unit.addSoldier(new Soldier({
-        unitId: id, teamId, unitTypeDef, x: originX, z: originZ, facing, isUndead
+        unitId: id, teamId, unitTypeDef, x: originX, z: originZ, facing
       }));
     }
 

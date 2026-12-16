@@ -21,7 +21,7 @@ import { SagaConfig } from './SagaConfig.js';
 
 let enemySerial = 0;
 
-// spec: [{ typeId, isUndead, n, name }]. Returns roster-shaped entries.
+// spec: [{ typeId, n, name }]. Returns roster-shaped entries.
 export function enemyEntries(spec, tag = 'e') {
   const out = [];
   for (const s of spec || []) {
@@ -32,7 +32,6 @@ export function enemyEntries(spec, tag = 'e') {
       out.push({
         id: `saga-${tag}-${enemySerial++}`,
         typeId: s.typeId,
-        isUndead: !!s.isUndead,
         aliveCount: size,
         maxCount: size,
         xp: 0,
@@ -46,8 +45,8 @@ export function enemyEntries(spec, tag = 'e') {
 // Pickets of the Pale Tide that join an ordinary fight when the gap is small.
 export function tidePickets(state) {
   const lvl = state.tideLevel || 0;
-  const spec = [{ typeId: 'spearman', isUndead: true, n: 12 + lvl * 2 }];
-  if (lvl >= 1) spec.push({ typeId: 'archer', isUndead: true, n: 10 });
+  const spec = [{ typeId: 'skeletonSpearman', n: 12 + lvl * 2 }];
+  if (lvl >= 1) spec.push({ typeId: 'skeletonArcher', n: 10 });
   return spec;
 }
 
@@ -55,12 +54,12 @@ export function tidePickets(state) {
 export function tideBattleSpec(state) {
   const lvl = state.tideLevel || 0;
   const spec = [
-    { typeId: 'spearmanNoShield', isUndead: true, n: 14 + lvl * 2 },
-    { typeId: 'swordsmanNoShield', isUndead: true, n: 12 + lvl * 2 },
-    { typeId: 'archer', isUndead: true, n: 10 }
+    { typeId: 'skeletonSpearmanNoShield', n: 14 + lvl * 2 },
+    { typeId: 'skeletonSwordsmanNoShield', n: 12 + lvl * 2 },
+    { typeId: 'skeletonArcher', n: 10 }
   ];
-  if (lvl >= 1) spec.push({ typeId: 'spearman', isUndead: true, n: 14 });
-  if (lvl >= 2) spec.push({ typeId: 'horsemen', isUndead: true, n: 8 });
+  if (lvl >= 1) spec.push({ typeId: 'skeletonSpearman', n: 14 });
+  if (lvl >= 2) spec.push({ typeId: 'skeletonHorsemen', n: 8 });
   return spec;
 }
 

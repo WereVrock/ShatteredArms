@@ -136,6 +136,33 @@ function buildGoblinOfficerShieldGeometry(designIdx, colourIdx) {
   return mergeColoredGeometries(entries);
 }
 
+// Small round buckler of the long spearmen (UnitTypes.shieldStance): a
+// plain wooden disc with an iron rim and a central boss. Baked like the
+// goblin disc (face normal along +Z).
+const BUCKLER_RADIUS = 0.17;
+const BUCKLER_DEPTH = 0.04;
+
+function buildBucklerGeometry() {
+  const disc = new THREE.CylinderGeometry(BUCKLER_RADIUS, BUCKLER_RADIUS, BUCKLER_DEPTH, 20);
+  disc.rotateX(Math.PI / 2);
+  const rim = new THREE.TorusGeometry(BUCKLER_RADIUS, 0.013, 6, 20);
+  rim.translate(0, 0, BUCKLER_DEPTH / 2 - 0.004);
+  const boss = new THREE.SphereGeometry(0.05, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+  boss.rotateX(Math.PI / 2);
+  boss.translate(0, 0, BUCKLER_DEPTH / 2);
+  return mergeColoredGeometries([
+    { geometry: paint(disc, 0x7a5230) },
+    { geometry: paint(rim, 0x6b7078) },
+    { geometry: paint(boss, 0x8a8f96) }
+  ]);
+}
+
+export function createBuckler() {
+  const geo = cachedGeometry('shield.bucklerGeo', buildBucklerGeometry);
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+  return new THREE.Mesh(geo, mat);
+}
+
 export function createGoblinShield(crestSeed) {
   if (crestSeed == null) {
     const geo = cachedGeometry('shield.goblinGeo', buildGoblinShieldDiscGeometry);

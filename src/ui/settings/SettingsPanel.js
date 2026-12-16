@@ -49,6 +49,7 @@ export class SettingsPanel {
     this._doubleClickToggle = null;
     this._experimentalToggle = null;
     this._presetSelect = null;
+    this._groundTracksToggle = null;
     this._fpsToggle = null;
     this._lodToggle = null;
     this._modelDetailSelect = null;
@@ -58,9 +59,12 @@ export class SettingsPanel {
     this._powerScaleToggle = null;
     this._powerSwordsToggle = null;
     this._bannerSizeSelect = null;
+    this._routingFlagSelect = null;
     this._legacyBannersToggle = null;
     this._waterEffectsToggle = null;
-    this._staticClothToggle = null;
+    this._clothSelect = null;
+    this._runMotionToggle = null;
+    this._soldierHighlightToggle = null;
     this._cullDistantObstaclesToggle = null;
     this._musicEnabledToggle = null;
     this._musicVolumeRow = null;
@@ -68,6 +72,8 @@ export class SettingsPanel {
     this._uiSfxEnabledToggle = null;
     this._uiSfxVolumeRow = null;
     this._goreLevelSelect = null;
+    this._groundArrowsSelect = null;
+    this._soldierArrowsToggle = null;
 
     // Page listeners. Fired with the page name on every page transition:
     //   'root'      — top-level category list
@@ -257,6 +263,9 @@ _showGraphics() {
     this._panel.appendChild(this._buildSectionHeader('Scene'));
     this._groundToggle = this._buildToggleRow('Ground texture', 'groundTexture');
     this._panel.appendChild(this._groundToggle);
+    this._groundTracksToggle = this._buildToggleRow('Ground tracks', 'groundTracks');
+    this._groundTracksToggle.title = 'Footprints, hoofprints and pawprints on soft ground';
+    this._panel.appendChild(this._groundTracksToggle);
     this._grassToggle = this._buildToggleRow('Grass', 'grass');
     this._panel.appendChild(this._grassToggle);
     this._fieldEdgeToggle = this._buildToggleRow('Field boundary', 'fieldEdge');
@@ -270,11 +279,34 @@ _showGraphics() {
       'Turn off for a flat static tint on weak hardware — takes effect immediately.';
     this._panel.appendChild(this._waterEffectsToggle);
 
-    this._staticClothToggle = this._buildToggleRow('Static cloth (no flapping)', 'staticCloth');
-    this._staticClothToggle.title =
-      'Banners, officer capes and lance pennons stop waving in the wind and ' +
-      'stay as still meshes. Slightly cheaper — takes effect immediately.';
-    this._panel.appendChild(this._staticClothToggle);
+    this._clothSelect = this._buildSelectRow(
+      'Cloth physics',
+      'clothPhysics',
+      [
+        { value: 'none',  label: 'None (still)' },
+        { value: 'flags', label: 'Flags only' },
+        { value: 'on',    label: 'On' }
+      ]
+    );
+    this._clothSelect.title =
+      'None: banners, officer capes, lance pennons and goblin rags stay still. ' +
+      'Flags only: banners, capes and pennons wave; goblin rags stay still. ' +
+      'On: goblin waist rags and loincloths sway too. Takes effect immediately.';
+    this._panel.appendChild(this._clothSelect);
+
+    this._runMotionToggle = this._buildToggleRow('Running motion', 'runMotion');
+    this._runMotionToggle.title =
+      'Running soldiers bounce, twist their torso and lean with speed; a charge ' +
+      'is harder than a run. Cheap, but turn off on weak hardware for the old ' +
+      'plain run — takes effect immediately.';
+    this._panel.appendChild(this._runMotionToggle);
+
+    this._soldierHighlightToggle = this._buildToggleRow('Soldier highlight', 'soldierHighlight');
+    this._soldierHighlightToggle.title =
+      'Outlines the soldiers under the mouse: green for friendly units, red for enemies. ' +
+      'With a unit selected, an enemy is outlined only where your attack would land ' +
+      '(hounds, herd, handlers). Needs instanced rendering — takes effect immediately.';
+    this._panel.appendChild(this._soldierHighlightToggle);
 
     // --- Quality -----------------------------------------------------
     // The big levers — shadow pass, resolution multiplier, anti-aliasing.
@@ -531,7 +563,61 @@ _showGameplay() {
     this._goreLevelSelect.title =
       'None: no blood. Low: blood splatter and pools. Normal: more splatter, ' +
       'and some of the dead lose a head, leg or hand. Can be changed at any time.';
-    this._panel.appendChild(this._goreLevelSelect);
+    this._permanentCorpsesToggle = this._buildToggleRow(
+      'Permanent corpses',
+      'permanentCorpses'
+    );
+    this._permanentCorpsesToggle.title =
+      'Off: every corpse fades out within a second. On: corpses stay, and a ' +
+      'dead Orc Chargob Rider stays as a solid stone obstacle of the same size.';
+
+    // Gore and corpses share one framed box.
+    const goreBox = document.createElement('div');
+    Object.assign(goreBox.style, {
+      border: '1px solid #4a5160',
+      borderRadius: '6px',
+      margin: '10px 0',
+      padding: '0 6px'
+    });
+    this._goreLevelSelect.style.borderBottom = '1px solid #2a2f3a';
+    this._permanentCorpsesToggle.style.borderBottom = 'none';
+    goreBox.appendChild(this._goreLevelSelect);
+    goreBox.appendChild(this._permanentCorpsesToggle);
+    this._panel.appendChild(goreBox);
+
+    // Arrows that stick where they land: ground, soldiers and shields.
+    this._groundArrowsSelect = this._buildSelectRow(
+      'Arrows in the ground',
+      'groundArrows',
+      [
+        { value: 'none', label: 'None' },
+        { value: 'permanent', label: 'Permanent' },
+        { value: 'momentary', label: 'Momentary (1 s)' },
+        { value: 'temporary', label: 'Temporary (10 s)' }
+      ]
+    );
+    this._groundArrowsSelect.title =
+      'Arrows that miss stay stuck in the ground. Permanent: they never go. ' +
+      'Momentary: fade out within a second. Temporary: fade out within ten seconds.';
+    this._soldierArrowsToggle = this._buildToggleRow(
+      'Arrows in soldiers and shields',
+      'soldierArrows'
+    );
+    this._soldierArrowsToggle.title =
+      'Arrows that hit stay stuck in the body or the shield. They follow the soldier, ' +
+      'and fall with him.';
+    const arrowBox = document.createElement('div');
+    Object.assign(arrowBox.style, {
+      border: '1px solid #4a5160',
+      borderRadius: '6px',
+      margin: '10px 0',
+      padding: '0 6px'
+    });
+    this._groundArrowsSelect.style.borderBottom = '1px solid #2a2f3a';
+    this._soldierArrowsToggle.style.borderBottom = 'none';
+    arrowBox.appendChild(this._groundArrowsSelect);
+    arrowBox.appendChild(this._soldierArrowsToggle);
+    this._panel.appendChild(arrowBox);
 
     // "Formation drag: start from current shape" (the virtual-cursor
     // drag setting) was removed because the feature was buggy in
@@ -634,6 +720,16 @@ _showGameplay() {
       ]
     );
     this._panel.appendChild(this._bannerSizeSelect);
+
+    this._routingFlagSelect = this._buildSelectRow(
+      'Routing white flags', 'routingFlagStyle', [
+        { value: 'physical', label: 'Physical' },
+        { value: 'symbolic', label: 'Symbolic (icon)' }
+      ]
+    );
+    this._routingFlagSelect.title =
+      'A carried white flag or a floating screen-facing icon. Both disappear on death.';
+    this._panel.appendChild(this._routingFlagSelect);
 
     // Legacy banner style toggle — swaps between the current
     // silhouette-on-race-shape look and the pre-refactor heater-shield
@@ -773,11 +869,18 @@ _showGameplay() {
     this._powerScaleToggle = null;
     this._powerSwordsToggle = null;
     this._bannerSizeSelect = null;
+    this._routingFlagSelect = null;
     this._legacyBannersToggle = null;
     this._waterEffectsToggle = null;
-    this._staticClothToggle = null;
+    this._clothSelect = null;
+    this._groundTracksToggle = null;
+    this._runMotionToggle = null;
+    this._soldierHighlightToggle = null;
     this._cullDistantObstaclesToggle = null;
     this._goreLevelSelect = null;
+    this._groundArrowsSelect = null;
+    this._soldierArrowsToggle = null;
+    this._permanentCorpsesToggle = null;
     this._moraleBarToggle = null;
     this._fatigueBarToggle = null;
     this._unitFlagsToggle = null;
@@ -1293,6 +1396,15 @@ _showGameplay() {
       'is the tier for units closest to the camera. When LOD is off, ' +
       'every unit uses this tier at every distance.';
     const modelSelect = modelRow._select;
+    // Experimental tier: only offered (and only honoured, see
+    // GraphicsMode._detail) while Experimental features are on. Picking it
+    // shows the experimental models for every soldier at every distance.
+    if (SettingsStore.get().enableTestFeatures) {
+      const opt = document.createElement('option');
+      opt.value = '1000';
+      opt.textContent = '1000 — Experimental';
+      modelSelect.appendChild(opt);
+    }
     block.appendChild(modelRow);
 
     // --- Minimum Model Version dropdown (indented, tier 1 absent) ---
@@ -1331,7 +1443,8 @@ _showGameplay() {
       const v = parseInt(modelSelect.value, 10);
       SettingsStore.set('modelDetail', v);
       const s = SettingsStore.get();
-      if (v > s.minModelDetail) SettingsStore.set('minModelDetail', v);
+      // Experimental (1000) ignores the range: leave the minimum alone.
+      if (v <= 4 && v > s.minModelDetail) SettingsStore.set('minModelDetail', v);
     });
 
     // Minimum Model Version change: mirror of the above. If the chosen
@@ -1443,11 +1556,14 @@ _showGameplay() {
     }
     if (this._renderScaleSelect)   this._renderScaleSelect._select.value       = s.renderScale;
     if (this._groundToggle)        this._groundToggle._checkbox.checked        = !!s.groundTexture;
+    if (this._groundTracksToggle) this._groundTracksToggle._checkbox.checked = s.groundTracks === true;
     if (this._grassToggle)         this._grassToggle._checkbox.checked         = !!s.grass;
     if (this._fieldEdgeToggle)     this._fieldEdgeToggle._checkbox.checked     = !!s.fieldEdge;
     if (this._fogToggle)           this._fogToggle._checkbox.checked           = !!s.fog;
     if (this._waterEffectsToggle)  this._waterEffectsToggle._checkbox.checked  = s.waterEffects !== false;
-    if (this._staticClothToggle) this._staticClothToggle._checkbox.checked = s.staticCloth === true;
+    if (this._clothSelect) this._clothSelect._select.value = s.clothPhysics || 'on';
+    if (this._runMotionToggle) this._runMotionToggle._checkbox.checked = s.runMotion !== false;
+    if (this._soldierHighlightToggle) this._soldierHighlightToggle._checkbox.checked = s.soldierHighlight !== false;
     if (this._cullDistantObstaclesToggle) this._cullDistantObstaclesToggle._checkbox.checked = s.cullDistantObstacles === true;
     if (this._fpsToggle)           this._fpsToggle._checkbox.checked           = !!s.showFps;
     if (this._lodToggle) {
@@ -1480,9 +1596,13 @@ _showGameplay() {
     if (this._doubleClickToggle)   this._doubleClickToggle._checkbox.checked   = !!s.doubleClickDirectMarch;
     if (this._experimentalToggle)  this._experimentalToggle._checkbox.checked  = !!s.enableTestFeatures;
     if (this._goreLevelSelect)     this._goreLevelSelect._select.value         = s.goreLevel || 'low';
+    if (this._groundArrowsSelect)  this._groundArrowsSelect._select.value      = s.groundArrows || 'temporary';
+    if (this._soldierArrowsToggle) this._soldierArrowsToggle._checkbox.checked = s.soldierArrows !== false;
+    if (this._permanentCorpsesToggle) this._permanentCorpsesToggle._checkbox.checked = !!s.permanentCorpses;
     if (this._powerScaleToggle)    this._powerScaleToggle._checkbox.checked    = !!s.showPowerScale;
     if (this._powerSwordsToggle)   this._powerSwordsToggle._checkbox.checked   = !!s.showPowerSwords;
     if (this._bannerSizeSelect)    this._bannerSizeSelect._select.value        = s.bannerSize || 'small';
+    if (this._routingFlagSelect) this._routingFlagSelect._select.value = s.routingFlagStyle || 'physical';
     if (this._legacyBannersToggle) this._legacyBannersToggle._checkbox.checked = s.legacyBanners === true;
     // Explicit !== false so a save written before this key existed (where
     // the merged value is already the DEFAULTS true) reads as on, and a

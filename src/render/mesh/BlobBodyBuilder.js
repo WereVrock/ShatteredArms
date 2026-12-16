@@ -23,13 +23,16 @@
 // The helmet (from HelmetFactory) is added on top of the head; hair pokes out
 // from under it at the back.
 import * as THREE from 'three';
+import { addSurcoat } from './SurcoatLook.js';
 import { HelmetFactory } from '../HelmetFactory.js';
+import { HERDER_HAT, addHerderHair } from './HerderHair.js';
 import { addLegs } from './LegBuilder.js';
 import { NECK_HUMAN } from '../gore/HeadCut.js';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import {
   buildHumanHeadGeometry,
   buildHumanHairGeometry,
+  buildHumanBrowsGeometry,
   buildHumanEyesGeometry,
   HUMAN_BLOCKY_FACE_SCALE_X
 } from './BlockyHead.js';
@@ -59,10 +62,12 @@ const HEAD_LON_SEGMENTS = 8;
 // helmet. Theta length sets how far down the back of the head the hair reaches.
 const HAIR_RADIUS = HEAD_RADIUS + 0.002;
 
+// Spans a little past the ears on both sides (phi 0.86..2.14 PI), so the hair
+// comes forward to the ears instead of stopping behind them.
 function makeHairCap(downThetaLength) {
   return new THREE.SphereGeometry(
-    HAIR_RADIUS, 8, 6,
-    Math.PI, Math.PI,
+    HAIR_RADIUS, 10, 6,
+    Math.PI * 0.86, Math.PI * 1.28,
     Math.PI / 2, downThetaLength
   );
 }
@@ -95,7 +100,9 @@ function blockyFacialHairGeometry(style) {
 // brows (bare head or hood only) and eyes instead of the sphere (see
 // BlockyHead.js), and narrows the beard to fit. Everything else is identical,
 // so the same seed gives the same soldier at every tier.
-export function createBlobBody(color, helmetType, seed, blocky = false) {
+// surcoat: LOD 1000 only. Armoured men wear a team-colour surcoat with a white
+// castle over their armour (SurcoatLook.js).
+export function createBlobBody(color, helmetType, seed, blocky = false, surcoat = false) {
   const look = rollHumanLook(helmetType, seed);
   const group = new THREE.Group();
 
@@ -120,17 +127,23 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
 
   // Hair: style + colour from the look.
   const hairStyle = look.hairStyle % HAIR_BUILDERS.length;
-  // Brows would sit inside a helmet; the hood is worn pushed back, so they show.
+  const hairMat = new THREE.MeshLambertMaterial({ color: look.hair, side: THREE.DoubleSide });
+  // Brows show on bare heads and under the pushed-back hood.
   const brows = !HelmetFactory._builders[helmetType] || helmetType === 'hood';
-  const hairGeo = blocky
-    ? cachedGeometry(`blob.hairGeo.blocky.${brows ? '' : 'nobrow.'}${hairStyle}`,
-      () => buildHumanHairGeometry(hairStyle, brows))
-    : cachedGeometry(`blob.hairGeo.${hairStyle}`, () => HAIR_BUILDERS[hairStyle]());
-  const hairMat = new THREE.MeshLambertMaterial({ color: look.hair });
-  const hairMesh = new THREE.Mesh(hairGeo, hairMat);
-  hairMesh.position.y = BLOB_HEAD_Y;
-  hairMesh.userData.goreHead = true;
-  group.add(hairMesh);
+  if (helmetType === HERDER_HAT) {
+    // Free folk (herder hat) keep the herder's hair.
+    addHerderHair(group, hairStyle, hairMat, BLOB_HEAD_Y);
+  } else {
+    // Everyone else (bare heads included) wears the soldier hair, down to the ears.
+    const hairGeo = blocky
+      ? cachedGeometry(`blob.hairGeo.blocky.${brows ? 'brow' : 'nobrow'}.${hairStyle}`,
+        () => buildHumanHairGeometry(hairStyle, brows))
+      : cachedGeometry(`blob.hairGeo.v2.${hairStyle}`, () => HAIR_BUILDERS[hairStyle]());
+    const hairMesh = new THREE.Mesh(hairGeo, hairMat);
+    hairMesh.position.y = BLOB_HEAD_Y;
+    hairMesh.userData.goreHead = true;
+    group.add(hairMesh);
+  }
 
   if (blocky) {
     const eyeMat = cachedMaterial('blob.eyeMat', () =>
@@ -162,13 +175,14 @@ export function createBlobBody(color, helmetType, seed, blocky = false) {
   addLegs(group, legMat);
 
   // Pants band, belt, armor, scarf, sash, mantle.
-  addHumanOutfit(group, look);
+  addHumanOutfit(group, look, surcoat);
+  if (surcoat) addSurcoat(group, look, torsoMat, seed);
 
   // Helmet is data-driven from UnitType.helmetType. null / unknown leaves the
   // head sphere bare.
-  const helmet = HelmetFactory.createForType(helmetType, color);
+  const helmet = HelmetFactory.createForType(helmetType, color, seed);
   if (helmet) {
-    if (blocky) {
+    if (blocky && helmetType !== HERDER_HAT) {
       // The tier 0 head is slimmer than the sphere the helmets were sized for:
       // narrow them to hug it (the hood is also shorter), about the head centre.
       const hood = helmetType === 'hood';

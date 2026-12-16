@@ -114,8 +114,8 @@ export const ChampionConfig = {
     // mercenaries, and skeletons require a necromancer's work.
     //
     // Keyed by race id, plus `undead` as a special key checked BEFORE
-    // race (a skeleton's race is still 'human', but the undead branch is
-    // the one that should apply).
+    // race (the skeleton faction has its own race, but `undead` is its
+    // champion-price key).
     costMultipliers: {
       goblin: 0.5,
       human: 1.3,
@@ -142,7 +142,7 @@ export const ChampionConfig = {
       + 'rider in your company, and you squeeze 50 more gold out of every '
       + 'victory.',
     pseudoCommander: true,
-    startingUnit: { typeId: 'horsemen', isUndead: false, level: 2 },
+    startingUnit: { typeId: 'horsemen', level: 2 },
     goldPerWin: 50,
     startingEffects: [
       { label: 'Starting force', value: '1 × Horsemen (shielded, level 2)' },

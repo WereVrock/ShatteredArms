@@ -107,7 +107,7 @@ _panRelativeToCamera(rightAmount, forwardAmount) {
     // Zoomed far out, a fixed pan speed crawls across a 400-unit field.
     // Scale it with the camera distance; at the default distance and
     // closer the multiplier is exactly 1.
-    const scale = panScale(this.sceneSetup.cameraDistance);
+    const scale = panScale(this.sceneSetup.panDistance ?? this.sceneSetup.cameraDistance);
     const yaw = this.sceneSetup.cameraYaw;
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);

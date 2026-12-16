@@ -25,8 +25,7 @@ export function unit(id, teamId, typeKey, x, z, facing, opts = {}) {
     facing,
     rows: opts.rows ?? 3,
     cols: opts.cols ?? 5,
-    spacing: opts.spacing ?? 0.7,
-    isUndead: !!opts.isUndead
+    spacing: opts.spacing ?? 0.7
   });
 }
 

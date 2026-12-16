@@ -1,7 +1,7 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { MoraleConfig } from '../config/MoraleConfig.js';
 import { toSimSpeed } from '../config/SpeedScale.js';
-import { raceOf } from '../config/RaceConfig.js';
+import { raceOf, isUndeadType } from '../config/RaceConfig.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
 import { TerrainConfig } from '../config/TerrainConfig.js';
 import { SpearWall } from './SpearWall.js';
@@ -43,7 +43,7 @@ export function hash32(n) {
 }
 
 export class Soldier {
-  constructor({ unitId, teamId, unitTypeDef, x, z, facing, isUndead }) {
+  constructor({ unitId, teamId, unitTypeDef, x, z, facing }) {
     this.id = nextId++;
     this.unitId = unitId;
     this.teamId = teamId;
@@ -88,6 +88,10 @@ export class Soldier {
     // Read by Soldier.effectiveMass, MovementSystem, FacingSystem and
     // CombatResolutionSystem.
     this.rootActive = false;
+    // Twin-shield dwarf: both shields turned to the front (sim/TwinGuard.js).
+    this.twinFront = false;
+    // Long spearman shield carried in front (sim/ShieldStance.js).
+    this.shieldFront = false;
 
     this.state = 'idle';
     this.targetId = null;
@@ -147,17 +151,11 @@ export class Soldier {
     this.isImpetuous = false;
     this.rallyTargetId = null;
 
-    // Undead is a race-level capability, not a per-call request. Races
-    // with supportsUndead === false (currently only goblin) never carry
-    // the flag, regardless of what the caller passed in. Resolved here,
-    // BEFORE maxHp, because maxHp depends on it — skeletons take an extra
-    // brittleness multiplier on top of the normal HP path.
-    //
-    // Enforced here rather than at each call site so a UI slip, a stale
-    // save, or a future roster entry cannot produce a unit whose race has
-    // no skeleton body. See RaceConfig.raceSupportsUndead.
-    const raceAllowsUndead = raceOf(unitTypeDef).supportsUndead !== false;
-    this.isUndead = raceAllowsUndead && !!isUndead;
+    // Undead is a property of the faction (race 'skeleton'), not a flag the
+    // caller passes in. Resolved here, BEFORE maxHp, because maxHp depends on
+    // it — skeletons take an extra brittleness multiplier on top of the normal
+    // HP path.
+    this.isUndead = isUndeadType(unitTypeDef);
 
     // HP path. Base from the unit type, scaled by the race's HP multiplier
     // (the type is a shared template; two races using the same type get
@@ -191,16 +189,34 @@ export class Soldier {
     this.throwPeakHeight = 0;
     // Leap attack (LeapSystem): in the air by his own jump, not thrown.
     this.leaping = false;
-    // Ticks remaining in the "cannot be newly targeted" window that starts
-    // the moment a leapAttack soldier jumps (CombatConfig.leap.untargetableTicks).
-    // Independent of `leaping` (which only covers the flight itself) so the
-    // grace period can outlast the jump. See LeapSystem.update.
+    // New-target protection: held throughout flight, then counts down for
+    // CombatConfig.leap.landingUntargetableTicks after landing (LeapSystem).
     this.leapUntargetableTicks = 0;
     this.leapCooldownTicks = 0;
     this.leapStrikeTicks = 0;
     // Orc Last Stand (see LastStand.js).
     this.lastStandTicks = 0;
     this.lastStandUsed = false;
+
+    // Animated race (see Animators.js). An Animator is the necromancer at the
+    // back of an animated unit: it never attacks, has morale, and channels to
+    // revive skeletons. Its channel state lives on the Animator itself; a
+    // skeleton points at its Animator by id. `vanished` marks a skeleton that
+    // is gone by conjuring rules (not killed in combat): it is dead for the
+    // sim and its corpse is not drawn.
+    this.isAnimated = raceOf(unitTypeDef).animated === true;
+    this.isAnimator = unitTypeDef.animator === true;
+    this.animatorId = null;
+    this.animatorSlotIds = null;
+    this.channelProgress = 0;
+    this.channelFatigue = 0;
+    this.animatorLastHp = this.hp;
+    this.vanished = false;
+    this.animatorReleased = false;
+    this.animatorRoutImmune = false;
+    // True while this Animator fights like a club man (see Animators.js).
+    this.animatorFighting = false;
+    this.animatorProvokedLeft = 0;
 
     // Race morale ceiling. maxMorale is a new per-soldier field the race
     // can lower (goblins do); starting morale equals it, so a fresh unit
@@ -359,6 +375,8 @@ export class Soldier {
     this.scuffleTarget = null;
     // beastDetached: the beast started charging and left its unit for good.
     this.beastDetached = false;
+    // The enemy among the handlers this beast is going for (ChargobIntruders).
+    this.beastIntruderId = null;
     this.beastOrphaned = false;
     // Herd movement (ChargobBeasts / ChargobStray): velocity in herd px/s,
     // the velocity of this tick in world units/s, stray state.
@@ -590,7 +608,9 @@ get effectiveMass() {
       mass *= this._thrallMassMultiplier;
     }
     if (this.chargeActive) mass *= CombatConfig.chargob.chargeMassMult;
-    if (this.rootActive) mass *= CombatConfig.root.massMult;
+    if (this.rootActive) {
+      mass *= this.unitTypeDef.twinShield ? CombatConfig.root.twin.massMult : CombatConfig.root.massMult;
+    }
     return mass;
   }
 

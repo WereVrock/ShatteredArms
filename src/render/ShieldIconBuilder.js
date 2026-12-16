@@ -452,8 +452,8 @@ function composePiece(ctx, S, mask, shape, teamCss, iconImg) {
 
 const _cache = new Map();
 
-function cacheKey(typeId, isUndead, teamId, isThrall, isLegacy) {
-  return `${typeId}|${isUndead ? 'u' : 'a'}|${teamId}` +
+function cacheKey(typeId, teamId, isThrall, isLegacy) {
+  return `${typeId}|${teamId}` +
     (isThrall ? '|thrall' : '') +
     (isLegacy ? '|legacy' : '');
 }
@@ -511,13 +511,13 @@ function buildBloodIcon() {
 
 // --- public entry ----------------------------------------------------------
 
-export function getShieldEntry(typeDef, isUndead, teamId, isThrall = false) {
+export function getShieldEntry(typeDef, teamId, isThrall = false) {
   // Which pipeline to use. Reads the setting once at cache-miss time —
   // UnitOverlayView rebuilds entries when the setting flips, so this
   // always reflects the current player choice on a fresh build.
   const isLegacy = SettingsStore.get().legacyBanners === true;
 
-  const key = cacheKey(typeDef.id, isUndead, teamId, isThrall, isLegacy);
+  const key = cacheKey(typeDef.id, teamId, isThrall, isLegacy);
   let entry = _cache.get(key);
   if (entry) return entry;
 
@@ -532,7 +532,7 @@ export function getShieldEntry(typeDef, isUndead, teamId, isThrall = false) {
   // race-driven shape from BannerShape.
   const shape = isLegacy
     ? getLegacyBannerShape()
-    : getBannerShape(typeDef, isUndead);
+    : getBannerShape(typeDef);
 
   // Deterministic per-key random crack pattern.
   const rng = mulberry32(hashString(key));
@@ -578,8 +578,8 @@ export function getShieldEntry(typeDef, isUndead, teamId, isThrall = false) {
     // SVG from UnitBannerIcon.js (single bold shape + optional shield
     // frame).
     const svg = isLegacy
-      ? unitIconSvg(typeDef, isUndead)
-      : unitBannerIconSvg(typeDef, isUndead);
+      ? unitIconSvg(typeDef)
+      : unitBannerIconSvg(typeDef);
     const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     const img = new Image();
 

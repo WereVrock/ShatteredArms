@@ -7,9 +7,10 @@
 // integrates it, collision ignores him), with `leaping` set so that it keeps
 // its speed, does not tumble and cannot be struck in melee. After landing,
 // leapStrikeTicks switches the spear wall off against him (UncannyApproach),
-// and the landing staggers the enemies around him.
+// and landing blasts lighter enemies with his own effective mass.
 // Tuning: CombatConfig.leap.
 import { CombatConfig } from '../config/CombatConfig.js';
+import { ChargeImpact } from './ChargeImpact.js';
 
 export class LeapSystem {
   constructor(spatialGrid) {
@@ -17,20 +18,23 @@ export class LeapSystem {
     this._near = [];
   }
 
-  update(allSoldiers, unitsById, terrain, deltaSeconds) {
+  update(allSoldiers, unitsById, terrain, deltaSeconds, resolver) {
     const cfg = CombatConfig.leap;
     for (const s of allSoldiers) {
       if (!s.unitTypeDef.leapAttack) continue;
       if (s.leapStrikeTicks > 0) s.leapStrikeTicks--;
       if (s.leapCooldownTicks > 0) s.leapCooldownTicks--;
-      if (s.leapUntargetableTicks > 0) s.leapUntargetableTicks--;
       if (s.airborneTicksLeft > 0) continue;
       if (s.leaping) {
         s.leaping = false;
+        s.leapUntargetableTicks = cfg.landingUntargetableTicks;
         s.leapStrikeTicks = cfg.strikeTicks;
-        if (s.isAlive()) this._land(s, cfg);
+        if (s.isAlive()) this._land(s, cfg, resolver);
         continue;
       }
+      // Flight never spends the landing grace period. Start counting only
+      // on subsequent grounded ticks, after the landing tick itself.
+      if (s.leapUntargetableTicks > 0) s.leapUntargetableTicks--;
       if (s.leapCooldownTicks > 0 || !s.isAlive()) continue;
       if (s.state === 'routing' || s.state === 'shattered' ||
           s.state === 'knockedDown' || s.state === 'staggered') continue;
@@ -47,23 +51,34 @@ export class LeapSystem {
     }
   }
 
-  // He comes down striking: enemies right around him reel, and his own next
-  // blow is ready. Without this he would only land among ready blades.
-  _land(s, cfg) {
+  // The landing is a physical blast, not a race check: lighter bodies take
+  // damage, and a 1.5x mass advantage throws them. Equal/heavier bodies ignore it.
+  _land(s, cfg, resolver) {
     s.attackCooldownTicks = 0;
     const near = this._near;
-    this.spatialGrid.queryNearbyInto(near, s.pos.x, s.pos.z, 1);
+    const cells = Math.ceil(cfg.landRadius / this.spatialGrid.cellSize);
+    this.spatialGrid.queryNearbyInto(near, s.pos.x, s.pos.z, cells);
     const rSq = cfg.landRadius * cfg.landRadius;
+    const charge = CombatConfig.charge;
     for (const other of near) {
       if (other.teamId === s.teamId || !other.isAlive() || other.leaping) continue;
-      if (other.state === 'routing' || other.state === 'shattered' ||
-          other.state === 'knockedDown') continue;
       const dx = other.pos.x - s.pos.x;
       const dz = other.pos.z - s.pos.z;
       if (dx * dx + dz * dz > rSq) continue;
-      if (other.state !== 'staggered') other.stateBeforeStagger = other.state;
-      other.state = 'staggered';
-      other.staggerTicksLeft = Math.max(other.staggerTicksLeft, cfg.landStaggerTicks);
+      const ratio = s.effectiveMass / other.effectiveMass;
+      if (ratio <= 1) continue;
+      if (ratio >= charge.minMassRatioForKnockback) {
+        // A coincident landing still pushes outward along the jump bearing.
+        const origin = dx * dx + dz * dz < 1e-6
+          ? { pos: { x: s.pos.x - Math.sin(s.facing), z: s.pos.z - Math.cos(s.facing) } }
+          : s;
+        ChargeImpact.applyFling(origin, other, ratio);
+        if (other.state !== 'routing' && other.state !== 'shattered') other.state = 'knockedDown';
+        other.knockedDownTicksLeft = charge.knockedDownDurationTicks + charge.getUpTicks;
+        resolver.events.push({ type: 'knockdown', attackerId: s.id, defenderId: other.id });
+      }
+      resolver._applyDamageToSoldier(other, (ratio - 1) * charge.bonusDamagePerMassRatio, s, null);
+      other.lastHitWeapon = null; // Impact, not a sword cut.
     }
   }
 
@@ -108,7 +123,7 @@ export class LeapSystem {
     s.throwPeakHeight = cfg.peakHeight;
     s.leaping = true;
     s.leapCooldownTicks = cfg.cooldownTicks;
-    s.leapUntargetableTicks = cfg.untargetableTicks;
+    s.leapUntargetableTicks = cfg.landingUntargetableTicks;
     s.facing = Math.atan2(ux, uz);
     s.desiredFacing = s.facing;
     s.state = 'engaged';

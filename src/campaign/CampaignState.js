@@ -22,6 +22,7 @@
 //   highscoreSubmitted: boolean     // avoid double-submit on re-show
 // }
 
+import { migrateLegacyUndead } from '../config/SkeletonMigration.js';
 import { CampaignConfig } from './CampaignConfig.js';
 import { Champion } from './Champion.js';
 import { CampaignRoster } from './CampaignRoster.js';
@@ -62,6 +63,12 @@ function removeKey(key) {
 
 function hydrateChampion(parsed) {
   if (!parsed) return parsed;
+  // Pre-faction saves: `{typeId, isUndead:true}` becomes a skeleton type id.
+  // A mid-battle snapshot holds the old human-typed units, so drop it.
+  const snapshot = parsed.battleSnapshot;
+  parsed.battleSnapshot = null;
+  if (migrateLegacyUndead(parsed) > 0) parsed.battleSnapshot = null;
+  else parsed.battleSnapshot = snapshot;
   if (!areChampionsEnabled()) {
     parsed.champion = null;
   } else if (parsed.champion && typeof parsed.champion === 'object') {

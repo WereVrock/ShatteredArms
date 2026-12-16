@@ -4,6 +4,7 @@ import { unitHasClass, UnitClass, getRangedRange } from '../config/UnitClasses.j
 import { rand } from './Rng.js';
 import { CavalryRideThrough } from './CavalryRideThrough.js';
 import { FocusPart } from './FocusPart.js';
+import { ChargobIntruders } from './ChargobIntruders.js';
 
 // Assigns nearest-enemy targets. Soldiers in their post-order disengage grace
 // period are skipped entirely (can't be re-engaged) so a player order to pull
@@ -64,6 +65,12 @@ export class TargetingSystem {
 
     for (const soldier of allSoldiers) {
       if (!soldier.isAlive()) continue;
+      // Animators (animated necromancers) never pick a target (see Animators.js).
+      if (soldier.isAnimator && !soldier.animatorFighting) {
+        soldier.targetId = null;
+        if (soldier.state === 'engaged') soldier.state = 'idle';
+        continue;
+      }
       // Beasts (goblin hounds) are driven by HoundSystem.
       if (soldier.unitTypeDef.beast === true) continue;
       // Charging chargob beasts run a fixed course (ChargobSystem).
@@ -169,7 +176,7 @@ export class TargetingSystem {
             this._focusAliveCache.set(focusKey, focusSoldiers);
           }
           // Player clicked the enemy's hounds: go for them, not the handlers.
-          if (unit.focusHoundsOnly && unit.focusTargetUnitId === focusId
+          if (part === null && unit.focusHoundsOnly && unit.focusTargetUnitId === focusId
               && focusUnit.companionKind !== 'chargob' && focusUnit.companions) {
             const hounds = focusUnit.companions.filter(h => h.isAlive());
             if (hounds.length > 0) focusSoldiers = hounds;
@@ -199,6 +206,8 @@ export class TargetingSystem {
           }
         }
       }
+
+      if (soldier.unitTypeDef.chargobBeast === true && this._beastHuntsIntruder(soldier, unit)) continue;
 
       const searchRadius = this._searchRadiusFor(soldier);
       const searchRadiusSq = searchRadius * searchRadius;
@@ -335,6 +344,29 @@ export class TargetingSystem {
     }
   }
 
+  // A beast of the herd goes for an enemy who got in among the handlers
+  // (ChargobIntruders) before anything else. True when it has a target.
+  _beastHuntsIntruder(beast, unit) {
+    const intruders = unit && !beast.beastDetached && !beast.chargeActive && !beast.chargePending
+      ? unit.chargobIntruders : null;
+    const st = beast.state;
+    const prey = intruders && intruders.length > 0 && st !== 'routing' && st !== 'shattered'
+      && st !== 'staggered' && st !== 'knockedDown'
+      ? ChargobIntruders.pickFor(beast, intruders) : null;
+    if (!prey) {
+      beast.beastIntruderId = null;
+      return false;
+    }
+    beast.beastIntruderId = prey.id;
+    beast.targetId = prey.id;
+    const dx = prey.pos.x - beast.pos.x;
+    const dz = prey.pos.z - beast.pos.z;
+    beast.state = dx * dx + dz * dz <= CombatConfig.engagementRange * CombatConfig.engagementRange
+      ? 'engaged' : 'marching';
+    beast.isImpetuous = false;
+    return true;
+  }
+
   // True while the soldier's chargob unit has a herd (unit.chargobHold, set by
   // ChargobSystem). The handler then neither targets nor fights: it stays idle
   // on the herd arc. A handler an enemy has reached (herdSelfSave) or already
@@ -444,7 +476,7 @@ _findNearestEnemy(soldier, searchRadius) {
       if (other.teamId === soldier.teamId) continue;
       if (!other.isAlive()) continue;
       // Mid-leap or in the grace beat after landing: no new attack may be
-      // aimed at him (CombatConfig.leap.untargetableTicks). Already-locked
+      // aimed at him (CombatConfig.leap.landingUntargetableTicks). Already-locked
       // targets are dropped by the targetStillValid check above, not here.
       if (other.leapUntargetableTicks > 0) continue;
 

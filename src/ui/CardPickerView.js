@@ -7,11 +7,11 @@
 //
 // Card shape:
 //   { id, name, description?, imageHtml?, disabled?,
-//     power?, typeId?, isUndead?, aliveCount?, maxCount?, teamId? }
+//     power?, typeId?, aliveCount?, maxCount?, teamId? }
 //
 // `power` is optional. When a finite number, it is displayed as a small
 // badge in the card's top-right corner (see PowerBadge.appendPowerBadge).
-// The other unit-descriptive fields (typeId, isUndead, aliveCount,
+// The other unit-descriptive fields (typeId, aliveCount,
 // maxCount, teamId) are opaque to this view — they are forwarded verbatim
 // to onCardRightClick, which is how the caller (CampaignFlow) knows enough
 // to build a preview for the UnitInfoPanel. CardPickerView does not read

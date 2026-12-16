@@ -10,11 +10,9 @@
 //
 // What a thrall is:
 //   - A soldier of the champion's team, raised from a dead enemy.
-//   - It PRESERVES the source's living/undead state. A dead human rises
-//     as a living human thrall; a dead skeleton rises as an undead
-//     skeleton thrall. (A goblin source still resolves to a goblin body
-//     because RaceConfig.supportsUndead is false for goblins — that is
-//     the correct outcome for a goblin, not a bug.)
+//   - It is raised from the source's own unit type, so it keeps the
+//     source's faction. A dead human rises as a living human thrall; a
+//     dead skeleton rises as a skeleton thrall; a goblin as a goblin.
 //   - Half-statted: HP, damage, and mass scaled by the skill's
 //     statMult. Speed, stagger recovery, and vision unchanged.
 //   - Morale-immune (see MoraleSystem). Never routs, never shatters.
@@ -206,7 +204,6 @@ export class BloodThrallSystem {
         id: `${THRALL_UNIT_PREFIX}${nextThrallUnitId++}`,
         teamId: spec.teamId,
         formationFacing: 0,
-        isUndead: false,
       });
       // Thralls do not use formations. Keep the unit single-column so a
       // formation reflow is a no-op — the soldiers path individually
@@ -223,12 +220,9 @@ export class BloodThrallSystem {
     // resolved race + undead multipliers, and re-entering that path
     // would double-apply them.
     //
-    // The undead flag is PRESERVED from the source: a thrall raised
-    // from a living soldier is a living thrall, one raised from a
-    // skeleton is an undead thrall. The Soldier constructor still
-    // applies RaceConfig.supportsUndead, so a goblin source produces a
-    // goblin body regardless — a goblin cannot be a skeleton in this
-    // codebase.
+    // Undead-ness follows the source TYPE: a thrall raised from a living
+    // soldier is a living thrall, one raised from a skeleton type is an
+    // undead thrall (the Soldier constructor reads it from the race).
     const soldier = new Soldier({
       unitId: targetUnit.id,
       teamId: spec.teamId,
@@ -236,7 +230,6 @@ export class BloodThrallSystem {
       x: spec.pos.x,
       z: spec.pos.z,
       facing: 0,
-      isUndead: !!spec.sourceIsUndead,
     });
 
     // Apply halving. Damage is via combatMods.outgoingDamageMult (the

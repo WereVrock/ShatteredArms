@@ -10,12 +10,15 @@ const JETTY_HALF_WIDTH = 3.2;
 function addBoat(terrain, x, z, angle, length) {
   const ca = Math.cos(angle), sa = Math.sin(angle);
   const at = (lx, lz) => ({ x: x + lx * ca - lz * sa, z: z + lx * sa + lz * ca });
-  const hull = [at(-length, 0), at(0, -1.4), at(length, 0), at(0, 1.4)];
-  for (let i = 0; i < 4; i++) {
-    const a = hull[i], b = hull[(i + 1) % 4];
-    // Boats ride on the water, not on the sea bed below it.
-    terrain.addFallenLog(a.x, a.z, b.x, b.z).floatY = terrain.waterLevel || 0;
+  // Reject a berth whose hull touches the beach or jetty. The coastline
+  // bends, so testing only the centre can leave the bow buried in sand.
+  for (let lx = -length; lx <= length; lx += 0.5) {
+    for (const lz of [-1.6, 0, 1.6]) {
+      const p = at(lx, lz), type = terrain.typeAt(p.x, p.z);
+      if (type !== TerrainType.SHALLOW_WATER && type !== TerrainType.DEEP_WATER) return;
+    }
   }
+  (terrain.boats ||= []).push({ x, z, angle, length, y: (terrain.waterLevel || 0) - 0.2 });
 }
 
 export const TerrainHarborPass = {
@@ -35,20 +38,29 @@ export const TerrainHarborPass = {
     for (let d = -4; d <= JETTY_LENGTH; d += 1) {
       terrain.fillCircle(end.x, end.z + dir * d, JETTY_HALF_WIDTH, TerrainType.ROAD_STONE);
     }
-    const ix0 = Math.floor((end.x - JETTY_HALF_WIDTH - b.minX) / cs);
-    const ix1 = Math.ceil((end.x + JETTY_HALF_WIDTH - b.minX) / cs);
+    const ix0 = Math.max(0, Math.floor((end.x - JETTY_HALF_WIDTH - b.minX) / cs));
+    const ix1 = Math.min(terrain.cols, Math.ceil((end.x + JETTY_HALF_WIDTH - b.minX) / cs));
     const za = end.z - dir * 4, zb = end.z + dir * JETTY_LENGTH;
-    const iz0 = Math.floor((Math.min(za, zb) - b.minZ) / cs);
-    const iz1 = Math.ceil((Math.max(za, zb) - b.minZ) / cs);
+    const iz0 = Math.max(0, Math.floor((Math.min(za, zb) - JETTY_HALF_WIDTH - b.minZ) / cs));
+    const iz1 = Math.min(terrain.rows, Math.ceil((Math.max(za, zb) + JETTY_HALF_WIDTH - b.minZ) / cs));
     for (let iz = iz0; iz <= iz1; iz++) {
       for (let ix = ix0; ix <= ix1; ix++) {
         if (H.getVertex(ix, iz) < deck) H.setVertex(ix, iz, deck);
       }
     }
+    // One ring of vertices round the deck sits just under the surface, so the
+    // jetty side is a short ramp into the sea instead of a sheer wall.
+    const ramp = level - 0.15;
+    for (let iz = Math.max(0, iz0 - 1); iz <= Math.min(terrain.rows, iz1 + 1); iz++) {
+      for (let ix = Math.max(0, ix0 - 1); ix <= Math.min(terrain.cols, ix1 + 1); ix++) {
+        if (ix >= ix0 && ix <= ix1 && iz >= iz0 && iz <= iz1) continue;
+        if (H.getVertex(ix, iz) < ramp) H.setVertex(ix, iz, ramp);
+      }
+    }
 
     for (let d = 2; d <= JETTY_LENGTH; d += 5) {
       for (const side of [-1, 1]) {
-        terrain.addColumn(end.x + side * (JETTY_HALF_WIDTH + 0.4), end.z + dir * d, 1.5);
+        terrain.addColumn(end.x + side * (JETTY_HALF_WIDTH - 0.9), end.z + dir * d, 1.5);
       }
     }
     addBoat(terrain, end.x + 8, end.z + dir * (11 + rng() * 5), Math.PI / 2 + (rng() - 0.5) * 0.4, 4);

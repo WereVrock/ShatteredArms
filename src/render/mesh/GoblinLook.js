@@ -21,14 +21,17 @@ import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeGeometries, partMatrix, poseMatrix } from './MeshMerge.js';
 import { templateMaterial, LEATHER_COLORS } from './HumanLook.js';
 import {
-  flat,
   goblinBlockyHeadEntries,
-  goblinEyesGeometry,
   goblinBlockyBandGeometry,
   GOBLIN_BAND_BACK_Z,
   GOBLIN_BLOCKY_EAR_X
 } from './BlockyHead.js';
 import { pickGoblinBuild, pickGoblinSlaveBuild } from './goblinBodies/index.js';
+import { rollGoblinFace, buildGoblinFaceGeometry, faceKeyOf } from './GoblinFace.js';
+import { clothMaterial, folds, tatter } from './GoblinCloth.js';
+import { buildGoblinClothDetail, buildTeamSash } from './GoblinClothDetail.js';
+import { buildNoseGeometry, buildNostrilGeometry, noseFrame } from './GoblinNose.js';
+import { buildEarGeometry } from './GoblinEar.js';
 
 export const GOBLIN_HEAD_RADIUS = 0.13;
 export const GOBLIN_HEAD_VARIANTS = 12;
@@ -45,7 +48,15 @@ export const GOBLIN_GREENS = [
   0x73903f,
   0x6a8442,
   0x788a3a,
-  0x5f8a45
+  0x5f8a45,
+  0x7a8f48, // yellower
+  0x5c7c3a, // deeper
+  0x6c8a56, // greyer
+  0x82923f, // sallow
+  0x66803a,
+  0x5a8450, // cooler
+  0x75854a,
+  0x6f8f36
 ];
 
 // Dirty, faded cloth colours. No blues or reds (team colours).
@@ -145,7 +156,9 @@ export function rollGoblinLook(seed) {
     headWrap,
     outfit,
     strapColor,
-    plateColor
+    plateColor,
+    // Own seed stream (GoblinFace.js), so it never shifts the rolls above.
+    face: rollGoblinFace(seed)
   };
 }
 
@@ -240,16 +253,7 @@ function buildHeadGeometry(index, blocky = false, brow = true) {
   // Nose: base stays buried in the face; length, thickness, sideways drift
   // and downward tilt vary per variant, so some noses hook and some are
   // snubbed and off-centre.
-  const t = p.noseTilt;
-  const noseDir = new THREE.Vector3(0, -Math.sin(t), Math.cos(t));
-  const noseBase = new THREE.Vector3(p.noseX, 0.0285, R - 0.11);
-  const noseCenter = noseBase.clone().addScaledVector(noseDir, p.noseLen / 2);
-  entries.push({
-    geometry: blocky
-      ? flat(new THREE.ConeGeometry(p.noseRad, p.noseLen, 4))
-      : new THREE.ConeGeometry(p.noseRad, p.noseLen, 6),
-    matrix: partMatrix(noseCenter.x, noseCenter.y, noseCenter.z, Math.PI / 2 + t, 0, 0)
-  });
+  entries.push({ geometry: buildNoseGeometry(p, R, blocky, dK), matrix: noseFrame(p, R) });
 
   // Ears: thin blades angled down and back; length, thickness and splay vary.
   const up = new THREE.Vector3(0, 1, 0);
@@ -262,13 +266,11 @@ function buildHeadGeometry(index, blocky = false, brow = true) {
     // sphere's at its own radius.
     const base = new THREE.Vector3(
       side * (blocky ? GOBLIN_BLOCKY_EAR_X * wK : R - 0.030), 0.020, -0.010);
-    const position = base.clone().addScaledVector(dir, len / 2);
+    const position = base; // the ear geometry starts at its root
     const quaternion = new THREE.Quaternion().setFromUnitVectors(up, dir);
     entries.push({
-      geometry: blocky
-        ? flat(new THREE.ConeGeometry(p.earWidth, len, 4))
-        : new THREE.ConeGeometry(p.earWidth, len, 4),
-      matrix: poseMatrix(position, quaternion, new THREE.Vector3(0.22, 1, 1))
+      geometry: buildEarGeometry(len, p.earWidth * 0.85, side),
+      matrix: poseMatrix(position, quaternion, new THREE.Vector3(1, 1, 1))
     });
   }
 
@@ -345,15 +347,28 @@ export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true,
     : cachedGeometry(`goblin.head.v${look.headVariant}`, () =>
       buildHeadGeometry(look.headVariant));
   head.add(new THREE.Mesh(geo, skinMat));
+  const holeMesh = new THREE.Mesh(
+    cachedGeometry(`goblin.nostrils.${blocky ? (brow ? 'b' : 'bh') : 's'}${look.headVariant}`, () => {
+      const p = variantParams(look.headVariant);
+      return buildNostrilGeometry(p, GOBLIN_HEAD_RADIUS, blocky, blocky && !brow ? 1 : p.depthK);
+    }),
+    cachedMaterial('goblin.nostrilMat', () => new THREE.MeshLambertMaterial({ color: 0x1c130e })));
+  holeMesh.userData.noShadow = true;
+  head.add(holeMesh);
 
-  if (blocky) {
-    const eyeMat = cachedMaterial('goblin.eyeMat.blocky', () =>
-      new THREE.MeshLambertMaterial({ color: 0xd8c63a }));
-    const eyes = new THREE.Mesh(
-      cachedGeometry('goblin.eyesGeo.blocky', goblinEyesGeometry), eyeMat);
-    eyes.userData.noShadow = true;
-    eyes.scale.set(wK, 1, dK);
-    head.add(eyes);
+  // Face details (eyes at tier 0, mouth, tusks, scar): one vertex-coloured
+  // mesh, stretched with the skull like the eyes always were. A sphere head's
+  // geometry already carries its own width / depth, so the details follow it.
+  const face = look.face;
+  if (face) {
+    const key = faceKeyOf(face, blocky, brow);
+    const faceMat = cachedMaterial('goblin.faceMat', () =>
+      new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const faceMesh = new THREE.Mesh(
+      cachedGeometry(`goblin.face.${key}`, () => buildGoblinFaceGeometry(face, blocky, brow)), faceMat);
+    faceMesh.userData.noShadow = true;
+    faceMesh.scale.set(blocky ? wK : p.widthK, 1, blocky ? dK : p.depthK);
+    head.add(faceMesh);
   }
 
   const templates = [];
@@ -399,16 +414,44 @@ export function profileRadiusAt(profile, y) {
 function buildVest(profile) {
   const pad = 0.018;
   const top = profile[profile.length - 1].y;
-  const ys = [0.02, 0.065, 0.143, 0.19, 0.215].map((y) => (y / 0.26) * top);
+  const ys = [0.02, 0.045, 0.065, 0.105, 0.143, 0.17, 0.19, 0.215].map((y) => (y / 0.26) * top);
   const pts = ys.map((y) => new THREE.Vector2(profileRadiusAt(profile, y) + pad, y));
   const gap = 0.55;
-  return new THREE.LatheGeometry(pts, 10, gap, Math.PI * 2 - gap * 2);
+  const g = new THREE.LatheGeometry(pts, 28, gap, Math.PI * 2 - gap * 2);
+  // Cloth, not a shell: folds that deepen toward the hem, a ragged hem line,
+  // frayed front edges and grime baked into vertex colours (GoblinCloth.js).
+  const yMin = ys[0];
+  const yMax = ys[ys.length - 1];
+  const p = g.attributes.position;
+  const col = new Float32Array(p.count * 3);
+  const k = top / 0.26;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i); let y = p.getY(i); let z = p.getZ(i);
+    const phi = Math.atan2(x, z);
+    const v = 1 - (y - yMin) / (yMax - yMin);       // 0 shoulders .. 1 hem
+    const f = folds(phi * 1.6 + y * 9, 0.4);
+    const r = Math.hypot(x, z) * (1 + 0.05 * f * (0.3 + 0.7 * v));
+    x = r * Math.sin(phi); z = r * Math.cos(phi);
+    const edge = Math.abs(phi) - gap;               // distance from the open front
+    if (y <= yMin + 1e-6) y -= 0.032 * k * tatter(phi * 2.4, 1.2);
+    else if (edge < 0.25) y -= 0.012 * k * (1 - edge / 0.25) * v;
+    p.setXYZ(i, x, y, z);
+    let sh = 0.98 - 0.36 * v * v + 0.10 * f * v;
+    if (edge < 0.14) sh *= 0.78 + 0.22 * (edge / 0.14);
+    sh = Math.max(0.42, Math.min(1, sh));
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = sh;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.deleteAttribute('uv');
+  g.computeVertexNormals();
+  return g;
 }
 
 // Poncho: a cone of cloth from the neck over the shoulders, with a torn hem
-// (the bottom ring's vertices are pushed down by uneven amounts).
+// (the bottom ring's vertices are pushed down by uneven amounts), soft folds,
+// and grime toward the hem.
 function buildPoncho(profile) {
-  const rs = 10;
+  const rs = 28;
   // Vertical scale from the upper torso's length, radial from its width, so
   // the hem lands on the shoulders of a short build instead of hanging in
   // mid-air (and does not sink into a wide one). Both are 1 on the stock
@@ -421,16 +464,28 @@ function buildPoncho(profile) {
   let widest = 0;
   for (const p of profile) if (p.x > widest) widest = p.x;
   const w = widest / 0.100;
-  const g = new THREE.CylinderGeometry(0.075 * w, 0.138 * w, 0.15 * k, rs, 1, true);
-  const teeth = [0.000, 0.035, 0.012, 0.045, 0.005, 0.030, 0.040, 0.008, 0.028, 0.015];
+  const h = 0.15 * k;
+  const g = new THREE.CylinderGeometry(0.075 * w, 0.138 * w, h, rs, 4, true);
   const pos = g.attributes.position;
-  const bottomStart = rs + 1; // row 0 is the top ring, row 1 the bottom ring
-  for (let x = 0; x <= rs; x++) {
-    const i = bottomStart + x;
-    pos.setY(i, pos.getY(i) - teeth[x % rs] * k);
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i); let y = pos.getY(i); let z = pos.getZ(i);
+    const v = 0.5 - y / h;                           // 0 neck .. 1 hem
+    const phi = Math.atan2(x, z);
+    const f = folds(phi * 1.3, 0.2);
+    const r = Math.hypot(x, z) * (1 + 0.055 * f * (0.15 + 0.85 * v));
+    x = r * Math.sin(phi); z = r * Math.cos(phi);
+    // Hangs lower at the front and back, rides up over the shoulders.
+    y -= 0.012 * k * Math.cos(phi * 2) * v;
+    if (v > 0.999) y -= (0.015 + 0.055 * tatter(phi * 2.1, 0.6)) * k;
+    pos.setXYZ(i, x, y, z);
+    const sh = Math.max(0.42, Math.min(1, 0.98 - 0.38 * v * v + 0.10 * f * v));
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = sh;
   }
-  pos.needsUpdate = true;
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.deleteAttribute('uv');
   g.translate(0, 0.16 * k, 0);
+  g.computeVertexNormals();
   return g;
 }
 
@@ -481,9 +536,11 @@ function buildPlates(profile, side) {
 // Returns { mesh, template } or null when this goblin goes bare. `mesh` is a
 // Group to add to the slouch pivot; the HP tint finds its materials through
 // userData.tintGroup, so nothing else needs to be registered.
-export function goblinChestRag(look, upperProfile, cachePrefix = 'goblin') {
+export function goblinChestRag(look, upperProfile, cachePrefix = 'goblin', teamMat = null) {
   const kind = look.outfit;
-  if (!kind || kind === 'bare') return null;
+  const bare = !kind || kind === 'bare';
+  // A bare goblin still wears the team sash; with no sash material it is naked.
+  if (bare && !teamMat) return null;
 
   const group = new THREE.Group();
   let first = null;
@@ -494,14 +551,16 @@ export function goblinChestRag(look, upperProfile, cachePrefix = 'goblin') {
     if (!first) first = material;
   };
 
-  if (kind === 'vest') {
+  if (bare) {
+    // nothing but the sash below
+  } else if (kind === 'vest') {
     addPiece(
-      cachedGeometry(`${cachePrefix}.cloth.vest`, () => buildVest(upperProfile)),
-      templateMaterial(look.chestColor, true));
+      cachedGeometry(`${cachePrefix}.cloth.vest2`, () => buildVest(upperProfile)),
+      clothMaterial(look.chestColor));
   } else if (kind === 'poncho') {
     addPiece(
-      cachedGeometry(`${cachePrefix}.cloth.poncho`, () => buildPoncho(upperProfile)),
-      templateMaterial(look.chestColor, true));
+      cachedGeometry(`${cachePrefix}.cloth.poncho2`, () => buildPoncho(upperProfile)),
+      clothMaterial(look.chestColor));
   } else {
     addPiece(
       cachedGeometry(`${cachePrefix}.straps`, () => buildStraps(upperProfile)),
@@ -515,5 +574,41 @@ export function goblinChestRag(look, upperProfile, cachePrefix = 'goblin') {
     }
   }
 
+  // Costume detail (patches, lacing, buckles, rivets). Built once per
+  // prefix / outfit / side, shared by every goblin wearing it.
+  const dkey = `${cachePrefix}.${kind}.${look.chestSide}`;
+  let detail = bare ? {} : _detailCache.get(dkey);
+  if (!detail) {
+    detail = buildGoblinClothDetail(kind, upperProfile, look.chestSide);
+    _detailCache.set(dkey, detail);
+  }
+  const roleMat = {
+    cloth: () => templateMaterial(look.chestColor, true),
+    patch: () => templateMaterial(look.wrapColor, true),
+    trim: () => templateMaterial(look.strapColor),
+    metal: () => templateMaterial(look.plateColor)
+  };
+  for (const role of Object.keys(roleMat)) {
+    if (detail[role]) addPiece(detail[role], roleMat[role]());
+  }
+
+  // Team-colour sash slung across the chest (pure team material, no HP tint,
+  // like the waist rags). Its stitched edges are leather.
+  if (teamMat) {
+    const skey = `${cachePrefix}.teamSash.${look.chestSide}`;
+    let sash = _sashCache.get(skey);
+    if (!sash) {
+      sash = buildTeamSash(upperProfile, look.chestSide);
+      _sashCache.set(skey, sash);
+    }
+    const sm = new THREE.Mesh(sash.sash, teamMat);
+    sm.userData.noShadow = true;
+    group.add(sm);
+    addPiece(sash.edge, templateMaterial(look.strapColor));
+  }
+
   return { mesh: group, template: first };
 }
+
+const _sashCache = new Map();
+const _detailCache = new Map();

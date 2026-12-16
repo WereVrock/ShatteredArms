@@ -5,6 +5,8 @@ import { BiomeVisuals, TERRAIN_TYPE_KEY } from '../config/BiomeVisuals.js';
 import { hash2 } from '../sim/TerrainNoise.js';
 import { createWaterMaterial, createSimpleWaterMaterial } from './WaterShader.js';
 import { biomeWaterColors } from './TerrainWaterView.js';
+import { BirdSky } from './BirdSky.js';
+import { FarCreatures } from './FarCreatures.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 
 // What lies beyond the generated terrain, so a map never ends at a visible
@@ -193,8 +195,57 @@ const SKYLINE = {
   seaside: [0.015, 0.2], marsh: [0.03, 0.4], default: [0.065, 0.7]
 };
 
+// Far landmark types (see landmarkShape): 0 castle, 1 wizard tower, 2 spires, 3 floating isle,
+// 4 windmill, 5 pagoda, 6 village + church, 7 stepped pyramid, 8 lighthouse, 9 colonnade ruin,
+// 10 twin-tower cathedral. Each biome draws from its own fitting set.
+const LANDMARK_POOL = {
+  highland: [0, 1, 2, 3, 6, 10], volcanic: [0, 1, 2, 9, 3], wasteland: [0, 1, 9, 2, 3],
+  arid: [7, 9, 5, 1, 0], oasis: [7, 9, 5, 6, 1], steppes: [4, 6, 0, 10, 1],
+  seaside: [8, 6, 4, 0, 10], marsh: [1, 6, 4, 9, 2],
+  default: [0, 1, 2, 3, 4, 5, 6, 10]
+};
+
+// Per-map weather: each map gets its own cloud pattern, cover and mix of
+// cumulus / cirrus / stratus, seeded so a map always looks the same.
+const CLOUD_MOOD = { // biases added to the kind-patchwork; cover shifts thresholds
+  volcanic: { st: 0.25, cover: 0.08 }, wasteland: { st: 0.2, cover: 0.05 },
+  marsh: { st: 0.2, cover: 0.05 }, highland: { cu: 0.08, cover: 0.03 },
+  arid: { ci: 0.15, cover: -0.1 }, oasis: { ci: 0.1, cover: -0.08 }
+};
+function cloudSettings(terrain) {
+  let s = Number(terrain.seed);
+  if (!Number.isFinite(s)) {
+    s = 0;
+    for (const ch of String(terrain.dominantBiome || '')) s = (s * 31 + ch.charCodeAt(0)) | 0;
+  }
+  const rnd = k => hash2(Math.floor(s) | 0, k, 313);
+  const m = CLOUD_MOOD[terrain.dominantBiome] || {};
+  // Rare far landmarks (castle, tower, spires, floating isle): about a third of
+  // maps have one, a tenth have two. Each is [azimuth turns, size, type].
+  // z = type + variant (0..0.29: a variant above 0.15 mirrors the building).
+  const pool = LANDMARK_POOL[terrain.dominantBiome] || LANDMARK_POOL.default;
+  const landmarks = [new THREE.Vector3(0, 1, -1), new THREE.Vector3(0, 1, -1)];
+  const make = (i, k) => landmarks[i].set(
+    rnd(k), 0.0035 + rnd(k + 1) * 0.002,
+    pool[Math.floor(rnd(k + 2) * pool.length) % pool.length] + rnd(k + 20) * 0.29);
+  if (rnd(10) > 0.68) {
+    make(0, 11);
+    if (rnd(14) > 0.7) make(1, 15);
+  }
+  return {
+    landmarks,
+    a: rnd(1), b: rnd(2),
+    wind: rnd(7) * Math.PI * 2, speed: 0.007 + rnd(8) * 0.006, // pattern units / s
+    cu: (rnd(3) - 0.5) * 0.3 + 0.06 + (m.cu || 0),
+    ci: (rnd(4) - 0.5) * 0.3 + (m.ci || 0),
+    st: (rnd(5) - 0.5) * 0.3 + (m.st || 0),
+    cover: (rnd(6) - 0.5) * 0.14 + (m.cover || 0)
+  };
+}
+
 function buildBackdrop(terrain) {
   const [height, rough] = SKYLINE[terrain.dominantBiome] || SKYLINE.default;
+  const cs = cloudSettings(terrain);
   // Open sea has no hills behind it.
   const SEA_DIRS = [[0, -1], [0, 1], [-1, 0], [1, 0]];
   const seaDir = terrain.sea ? SEA_DIRS[terrain.sea.side] : [0, 0];
@@ -207,7 +258,13 @@ function buildBackdrop(terrain) {
       fogColor: { value: new THREE.Color() },
       skyColor: { value: new THREE.Color() },
       seaDir: { value: new THREE.Vector2(seaDir[0], seaDir[1]) },
-      height: { value: height }
+      height: { value: height },
+      time: { value: 0 },
+      cloudOff: { value: new THREE.Vector2(cs.a * 40, cs.b * 40) },
+      landmark: { value: cs.landmarks },
+      cloudWind: { value: new THREE.Vector2(Math.cos(cs.wind) * cs.speed, Math.sin(cs.wind) * cs.speed) },
+      cloudMood: { value: new THREE.Vector3(cs.cu, cs.ci, cs.st) },
+      cloudCover: { value: cs.cover }
     },
     vertexShader: `
       varying vec3 vDir;
@@ -221,13 +278,216 @@ function buildBackdrop(terrain) {
       uniform vec3 skyColor;
       uniform float height;
       uniform vec2 seaDir;
+      uniform float time;
+      uniform vec2 cloudOff;
+      uniform vec2 cloudWind;
+      uniform vec3 landmark[2];
+      uniform vec3 cloudMood;
+      uniform float cloudCover;
       varying vec3 vDir;
+      float h21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x),
+                   mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float s = 0.0, a = 0.5;
+        for (int k = 0; k < 4; k++) { s += a * vnoise(p); p = p * 2.03 + 11.7; a *= 0.5; }
+        return s;
+      }
+      // Soft-edged interval and shapes for the landmarks (local units, y up from the ridge).
+      float rng(float v, float a, float b, float aa) {
+        return smoothstep(a - aa, a + aa, v) * (1.0 - smoothstep(b - aa, b + aa, v));
+      }
+      float box(float x, float y, float x0, float x1, float y0, float y1, float aa) {
+        return rng(x, x0, x1, aa) * rng(y, y0, y1, aa);
+      }
+      float roof(float x, float y, float cx, float hw, float y0, float h, float aa) {
+        float w = hw * (1.0 - (y - y0) / h);
+        return rng(y, y0, y0 + h, aa) * (1.0 - smoothstep(w - aa, w + aa, abs(x - cx)));
+      }
+      // A bar of half length len and half width w, centred at (cx, cy), turned by angle a.
+      float bar(float x, float y, float cx, float cy, float a, float len, float w, float aa) {
+        float c = cos(a), s = sin(a);
+        float dx = x - cx, dy = y - cy;
+        return box(dx * c + dy * s, -dx * s + dy * c, -len, len, -w, w, aa);
+      }
+      // A tapering tower: half width hb at the foot, ht at height h.
+      float taper(float x, float y, float cx, float hb, float ht, float h, float aa) {
+        float hw = mix(hb, ht, clamp(y / h, 0.0, 1.0));
+        return rng(y, 0.0, h, aa) * (1.0 - smoothstep(hw - aa, hw + aa, abs(x - cx)));
+      }
+      float landmarkShape(float x, float y, float type, float aa) {
+        float m = 0.0;
+        if (type > 3.5) {
+          if (type < 4.5) {
+            // Windmill: tapering body, cap, two crossed sails.
+            m = max(m, taper(x, y, 0.0, 0.95, 0.55, 3.4, aa));
+            m = max(m, roof(x, y, 0.0, 0.75, 3.4, 1.0, aa));
+            m = max(m, bar(x, y, 0.0, 3.6, 0.5, 2.9, 0.16, aa));
+            m = max(m, bar(x, y, 0.0, 3.6, 2.07, 2.9, 0.16, aa));
+            m = max(m, box(x, y, -1.5, -0.95, 0.0, 0.8, aa) + roof(x, y, -1.22, 0.45, 0.8, 0.5, aa));
+          } else if (type < 5.5) {
+            // Pagoda: five stacked tiers, each with a wide upturned eave, and a spire.
+            m = max(m, box(x, y, -1.7, 1.7, 0.0, 0.4, aa));
+            for (int i = 0; i < 5; i++) {
+              float fi = float(i);
+              float y0 = 0.4 + fi * 1.45;
+              float hw = 1.45 - fi * 0.24;
+              m = max(m, box(x, y, -hw * 0.62, hw * 0.62, y0, y0 + 0.95, aa));
+              m = max(m, roof(x, y, 0.0, hw * 1.25, y0 + 0.95, 0.5, aa));
+            }
+            m = max(m, box(x, y, -0.07, 0.07, 8.6, 10.6, aa));
+          } else if (type < 6.5) {
+            // Village: a huddle of small roofed houses around a church spire.
+            m = max(m, box(x, y, -2.5, -1.7, 0.0, 0.8, aa) + roof(x, y, -2.1, 0.55, 0.8, 0.6, aa));
+            m = max(m, box(x, y, -1.5, -0.6, 0.0, 1.1, aa) + roof(x, y, -1.05, 0.65, 1.1, 0.8, aa));
+            m = max(m, box(x, y, -0.35, 0.35, 0.0, 2.3, aa) + roof(x, y, 0.0, 0.5, 2.3, 2.2, aa));
+            m = max(m, box(x, y, 0.65, 1.4, 0.0, 0.9, aa) + roof(x, y, 1.02, 0.55, 0.9, 0.6, aa));
+            m = max(m, box(x, y, 1.65, 2.5, 0.0, 0.7, aa) + roof(x, y, 2.07, 0.55, 0.7, 0.5, aa));
+            m = min(m, 1.0);
+          } else if (type < 7.5) {
+            // Stepped pyramid with a little shrine on top.
+            for (int i = 0; i < 4; i++) {
+              float fi = float(i);
+              m = max(m, box(x, y, -(2.6 - fi * 0.6), 2.6 - fi * 0.6, fi * 0.95, fi * 0.95 + 0.95, aa));
+            }
+            m = max(m, box(x, y, -0.4, 0.4, 3.8, 4.5, aa));
+            m = max(m, roof(x, y, 0.0, 0.5, 4.5, 0.5, aa));
+          } else if (type < 8.5) {
+            // Lighthouse: tall taper, gallery, lamp room, cap, and a keeper's cottage.
+            m = max(m, taper(x, y, 0.0, 0.7, 0.42, 6.0, aa));
+            m = max(m, box(x, y, -0.62, 0.62, 6.0, 6.25, aa));
+            m = max(m, box(x, y, -0.32, 0.32, 6.25, 7.1, aa));
+            m = max(m, roof(x, y, 0.0, 0.46, 7.1, 0.9, aa));
+            m = max(m, box(x, y, 0.95, 2.1, 0.0, 0.9, aa) + roof(x, y, 1.52, 0.7, 0.9, 0.55, aa));
+            m = min(m, 1.0);
+          } else if (type < 9.5) {
+            // Colonnade ruin: broken columns of uneven height, a half-fallen lintel.
+            m = max(m, box(x, y, -2.8, 2.8, 0.0, 0.3, aa));
+            for (int i = 0; i < 7; i++) {
+              float fi = float(i);
+              float cx = -2.4 + fi * 0.8;
+              float h = 3.6 - 2.6 * fract(sin(fi * 12.9898 + 1.7) * 43758.5);
+              m = max(m, box(x, y, cx - 0.17, cx + 0.17, 0.0, h, aa));
+            }
+            m = max(m, box(x, y, -1.9, 0.5, 3.6, 4.0, aa));
+          } else {
+            // Cathedral: long nave under a steep roof, twin towers, a slim spire between.
+            m = max(m, box(x, y, -2.7, 2.7, 0.0, 2.2, aa));
+            m = max(m, roof(x, y, 0.0, 2.2, 2.2, 1.1, aa));
+            for (int s = 0; s < 2; s++) {
+              float cx = s == 0 ? -1.7 : 1.7;
+              m = max(m, box(x, y, cx - 0.6, cx + 0.6, 0.0, 5.0, aa));
+              m = max(m, roof(x, y, cx, 0.8, 5.0, 2.4, aa));
+            }
+            m = max(m, box(x, y, -0.1, 0.1, 3.2, 4.4, aa) + roof(x, y, 0.0, 0.3, 4.4, 1.8, aa));
+            m = min(m, 1.0);
+          }
+          return clamp(m, 0.0, 1.0);
+        }
+        if (type < 0.5) {
+          // Castle: keep with battlements, two roofed corner towers, curtain walls, a spire.
+          float cren = step(fract(x * 2.2 + 0.1), 0.55);
+          m = max(m, box(x, y, -1.0, 1.0, 0.0, 3.0, aa));
+          m = max(m, box(x, y, -1.0, 1.0, 3.0, 3.45, aa) * cren);
+          m = max(m, box(x, y, -1.8, 1.8, 0.0, 1.7, aa));
+          for (int s = 0; s < 2; s++) {
+            float cx = s == 0 ? -2.2 : 2.2;
+            m = max(m, box(x, y, cx - 0.55, cx + 0.55, 0.0, 4.2, aa));
+            m = max(m, roof(x, y, cx, 0.8, 4.2, 1.7, aa));
+          }
+          m = max(m, box(x, y, -0.3, 0.3, 3.0, 5.0, aa));
+          m = max(m, roof(x, y, 0.0, 0.45, 5.0, 1.5, aa));
+        } else if (type < 1.5) {
+          // Wizard's tower: a tall shaft, a fat top room, a pointed hat.
+          m = max(m, box(x, y, -0.45, 0.45, 0.0, 6.4, aa));
+          m = max(m, box(x, y, -0.85, 0.85, 6.0, 7.3, aa));
+          m = max(m, roof(x, y, 0.0, 1.05, 7.3, 2.4, aa));
+        } else if (type < 2.5) {
+          // Spires: a low hall with three needle towers.
+          m = max(m, box(x, y, -1.9, 1.9, 0.0, 1.3, aa));
+          m = max(m, box(x, y, -1.2, -0.6, 0.0, 4.5, aa) + roof(x, y, -0.9, 0.5, 4.5, 3.2, aa));
+          m = max(m, box(x, y, -0.3, 0.3, 0.0, 6.0, aa) + roof(x, y, 0.0, 0.5, 6.0, 3.4, aa));
+          m = max(m, box(x, y, 0.7, 1.3, 0.0, 4.0, aa) + roof(x, y, 1.0, 0.5, 4.0, 2.6, aa));
+          m = min(m, 1.0);
+        } else {
+          // Floating island with a tower on top.
+          float t = clamp((y - 4.0) / 1.9, 0.0, 1.0);
+          m = max(m, rng(y, 4.0, 5.9, aa) * (1.0 - smoothstep(1.9 * t - aa, 1.9 * t + aa, abs(x))));
+          m = max(m, box(x, y, -0.35, 0.35, 5.8, 7.8, aa));
+          m = max(m, roof(x, y, 0.0, 0.7, 7.8, 1.8, aa));
+        }
+        return clamp(m, 0.0, 1.0);
+      }
       void main() {
         vec3 d = normalize(vDir);
         float e = d.y;
         float u = atan(d.x, d.z) / 6.2831853 + 0.5;
         vec2 r = texture2D(ridges, vec2(u, 0.5)).rg;
         vec3 sky = mix(fogColor * 1.45 + 0.035, skyColor * 0.8, smoothstep(0.0, 0.55, e));
+        // Clouds: fbm noise on a flat layer high above, drifting with the wind.
+        if (e > 0.0) {
+          vec2 base = d.xz / (e + 0.12) * 1.6 + cloudOff;
+          // One steady wind; higher layers (cirrus) run faster, low stratus slower.
+          vec2 cp = base + cloudWind * time;
+          // Clouds also slowly grow and thin out as they travel (domain warp over time).
+          vec2 warp = vec2(fbm(cp * 0.7 + time * 0.006), fbm(cp * 0.7 + 9.0 - time * 0.005)) - 0.5;
+          vec2 cpc = cp + warp * 0.9;
+          // Which kind of cloud sits where: a slow patchwork, tilted by the map's mood.
+          float m = fbm(cp * 0.22 + 31.0);
+          float wCu = smoothstep(0.30, 0.55, m + cloudMood.x);
+          float wCi = smoothstep(0.55, 0.30, m + cloudMood.y) * (1.0 - wCu * 0.6);
+          float wSt = smoothstep(0.55, 0.75, m + cloudMood.z);
+          float lum = clamp(dot(sky, vec3(0.333)) * 2.0, 0.25, 1.0);
+          vec3 white = sky * 0.5 + vec3(0.55) * lum;
+          vec3 grey = sky * 0.55 + vec3(0.22) * lum;
+          float horizon = smoothstep(0.0, 0.22, e);
+          // Cumulus: puffy heaps with clear gaps and greyer bellies.
+          float nCu = fbm(cpc) * 0.65 + fbm(cpc * 2.3 + 7.0) * 0.35;
+          float cCu = smoothstep(0.44 - cloudCover, 0.66 - cloudCover, nCu);
+          vec3 colCu = mix(white, grey, 0.45 * smoothstep(0.6, 0.9, nCu));
+          // Cirrus: thin streaks stretched along the wind.
+          vec2 cpHi = base + cloudWind * time * 1.7;
+          vec2 sp = vec2(cpHi.x * 0.35 + cpHi.y * 0.1, cpHi.y * 2.6);
+          float nCi = fbm(sp + 3.0) * 0.7 + fbm(sp * 2.1 + 17.0) * 0.3;
+          float cCi = smoothstep(0.50 - cloudCover * 0.5, 0.80, nCi) * 0.55;
+          // Stratus: a wide, flat, grey blanket with soft holes.
+          float nSt = fbm((base + cloudWind * time * 0.6 + warp * 0.5) * 0.55 + 55.0);
+          float cSt = smoothstep(0.38 - cloudCover, 0.68 - cloudCover, nSt) * 0.8;
+          sky = mix(sky, white, cCi * wCi * horizon);
+          sky = mix(sky, colCu, cCu * wCu * 0.88 * horizon);
+          sky = mix(sky, grey * 1.04, cSt * wSt * horizon);
+        }
+        // Landmarks: a castle, tower or fantasy spire far off, standing on the far ridge.
+        // Drawn before the ridges so the ridge hides their feet; hazy, like the ridge.
+        for (int k = 0; k < 2; k++) {
+          vec3 lm = landmark[k]; // x: azimuth (turns), y: size (radians per unit), z: type (-1 none)
+          if (lm.z < -0.5) continue;
+          float dx = u - lm.x; dx -= floor(dx + 0.5);
+          if (abs(dx) > 0.02) continue;
+          float ang = (lm.x - 0.5) * 6.2831853;
+          float lopen = smoothstep(0.15, 0.6, dot(vec2(sin(ang), cos(ang)), seaDir));
+          if (lopen > 0.5) continue;
+          vec2 lr = texture2D(ridges, vec2(lm.x, 0.5)).rg;
+          float base = height * (0.35 + lr.r) * (1.0 - lopen) - 0.002;
+          float x = dx * 6.2831853 / lm.y;
+          if (fract(lm.z) > 0.15) x = -x; // mirrored variant
+          float y = (e - base) / lm.y;
+          float aa = max(fwidth(e) / lm.y, 0.02);
+          float m = landmarkShape(x, y, floor(lm.z), aa);
+          vec3 farCol = mix(fogColor * 0.86, sky, 0.22);
+          // Atmospheric perspective: further than the far ridge, so no darker than it
+          // and hazed back towards the sky. Only a whisper of contrast is left.
+          vec3 lmCol = mix(farCol * 0.95, sky, 0.3);
+          sky = mix(sky, lmCol, m * 0.85);
+        }
         float open = smoothstep(0.15, 0.6, dot(normalize(d.xz + 1e-5), seaDir));
         float farTop = height * (0.35 + r.r) * (1.0 - open) - open * 0.02;
         float nearTop = height * 0.62 * (0.2 + r.g) * (1.0 - open) - open * 0.02;
@@ -253,6 +513,9 @@ export class HorizonView {
     this.apron = mesh;
     this.sea = sea.length ? buildSea(terrain, sea) : null;
     this.backdrop = buildBackdrop(terrain);
+    this.birds = new BirdSky(scene, terrain);
+    this.far = new FarCreatures(scene, terrain);
+    this._birdT = performance.now();
     scene.add(this.apron, this.backdrop);
     if (this.sea) scene.add(this.sea);
   }
@@ -263,12 +526,22 @@ export class HorizonView {
     d.position.copy(camera.position);
     d.scale.setScalar(camera.far * 0.9);
     const u = d.material.uniforms;
+    u.time.value = performance.now() * 0.001;
     const bg = this.scene.background;
     if (bg && bg.isColor) u.skyColor.value.copy(bg);
     if (this.scene.fog) u.fogColor.value.copy(this.scene.fog.color);
+    const t = performance.now();
+    // Clamped so a stalled or hidden tab does not teleport the flocks.
+    const dt = Math.min(0.1, (t - this._birdT) / 1000);
+    this._birdT = t;
+    const fogColor = this.scene.fog && this.scene.fog.color;
+    this.birds.update(dt, t * 0.001, fogColor);
+    this.far.update(dt, t * 0.001, camera, fogColor);
   }
 
   dispose() {
+    this.birds.dispose();
+    this.far.dispose();
     for (const m of [this.apron, this.backdrop, this.sea]) {
       if (!m) continue;
       this.scene.remove(m);

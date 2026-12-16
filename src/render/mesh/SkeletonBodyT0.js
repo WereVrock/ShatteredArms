@@ -33,6 +33,20 @@ const SKULL_RINGS = [
   [-0.070, 0.78, 0.010]
 ];
 
+// The same neutral skull in local space, reused by goblin trophy poles.
+export function addSkeletonSkullT0(add, x, y, z, scale, bone, dark) {
+  const part = (geo, color, px, py, pz, rz = 0) => {
+    geo.scale(scale, scale, scale);
+    add(geo, color, [x + px * scale, y + py * scale, z + pz * scale, 0, 0, rz]);
+  };
+  part(loftGeometry(SKULL_RINGS, SKULL), bone, 0, 0, 0);
+  part(new THREE.BoxGeometry(0.1, 0.05, 0.095), bone, 0, -0.106, 0.036);
+  for (let i = -2; i <= 2; i++) part(new THREE.BoxGeometry(0.014, 0.02, 0.012), bone, i * 0.0165, -0.082, 0.106);
+  for (const side of [-1, 1]) part(new THREE.BoxGeometry(0.05, 0.05, 0.03), dark, side * 0.05, 0.016, 0.117, side * 0.18);
+  part(new THREE.BoxGeometry(0.03, 0.04, 0.02), dark, 0, -0.036, 0.116, Math.PI / 4);
+  part(new THREE.BoxGeometry(0.085, 0.006, 0.014), dark, 0, -0.094, 0.109);
+}
+
 function ribLoop(y, rx, rz, tilt, skip = null) {
   // Open ring in the XZ plane, gap at the front (+Z) for the breastbone.
   const entries = [];
@@ -248,29 +262,21 @@ function buildShin() {
 // opposite flank. Short straight boxes along an ellipse just outside the ribs
 // (ribs: x up to ~0.14, z ~0.088 about SPINE_Z * 0.5).
 function buildSash() {
-  const N = 18;
+  // Smooth ring (32 sides, smooth normals), not boxes: boxes read as faceted blocks.
   const RX = 0.164;
   const RZ = 0.112;
   const CY = LEG_HIP_Y + 0.43;
   const SLOPE = 0.11;       // half the rise across the chest
-  const pt = (i) => {
-    const a = (i / N) * Math.PI * 2;
-    return [Math.sin(a) * RX, CY - Math.sin(a) * SLOPE, Math.cos(a) * RZ + SPINE_Z * 0.5];
-  };
-  const entries = [];
-  for (let i = 0; i < N; i++) {
-    const p = pt(i);
-    const q = pt(i + 1);
-    const dx = q[0] - p[0];
-    const dz = q[2] - p[2];
-    const len = Math.hypot(dx, dz);
-    entries.push({
-      geometry: new THREE.BoxGeometry(0.016, 0.075, len * 1.18),
-      matrix: partMatrix((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2,
-        0, Math.atan2(dx, dz), 0)
-    });
+  const WIDTH = 0.075;
+  const ring = new THREE.CylinderGeometry(1, 1, WIDTH, 32, 1, true);
+  const pos = ring.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i) * RX;
+    const z = pos.getZ(i) * RZ + SPINE_Z * 0.5;
+    pos.setXYZ(i, x, CY - (x / RX) * SLOPE + pos.getY(i), z);
   }
-  return mergeGeometries(entries);
+  ring.computeVertexNormals();
+  return ring;
 }
 
 // seed: soldier id (see SkeletonLook.js). Omit for a random look.
@@ -308,9 +314,9 @@ export function createSkeletonBodyT0(color, teamColor, seed) {
 
   // Team-coloured sash: a slanted strap that wraps the ribcage (the standard
   // skeleton's solid slab would cut straight through the ribs).
-  const sashGeo = cachedGeometry('skeleton.t0.sashGeo', buildSash);
-  const sashMat = cachedMaterial(`skeleton.sashMat.${teamColor}`, () =>
-    new THREE.MeshLambertMaterial({ color: teamColor }));
+  const sashGeo = cachedGeometry('skeleton.t0.sashGeo.v2', buildSash);
+  const sashMat = cachedMaterial(`skeleton.sashMat.v2.${teamColor}`, () =>
+    new THREE.MeshLambertMaterial({ color: teamColor, side: THREE.DoubleSide }));
   const sash = new THREE.Mesh(sashGeo, sashMat);
   if (look.hunch) {
     const lean = new THREE.Group();

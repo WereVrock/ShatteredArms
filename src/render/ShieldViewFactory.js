@@ -18,11 +18,15 @@ export class ShieldViewFactory {
   // officerCrestSeed (goblin / goblinElite only): a stable per-officer-role
   // string (see SoldierModelComposer) that gives a shielded goblin
   // commander's shield a painted emblem instead of the plain disc.
-static createForBodyVariant(bodyVariant, teamColorHex, officerCrestSeed) {
+static createForBodyVariant(bodyVariant, teamColorHex, officerCrestSeed, smallRound = false) {
     // The goblin family (goblin / goblinElite) shares the small round
     // crude shield — elite is the same body frame at a higher rank.
     if (bodyVariant === 'goblin' || bodyVariant === 'goblinElite') {
       return SoldierMeshFactory.createGoblinShield(officerCrestSeed);
+    }
+    // Long spearmen's small round buckler (goblins keep their own disc).
+    if (smallRound && bodyVariant !== 'hobgoblin' && bodyVariant !== 'goblinWarlord') {
+      return SoldierMeshFactory.createBuckler();
     }
     if (bodyVariant === 'hobgoblin') return SoldierMeshFactory.createHobgoblinShield();
     if (bodyVariant === 'goblinWarlord') {

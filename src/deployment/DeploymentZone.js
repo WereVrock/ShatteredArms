@@ -64,6 +64,39 @@ export class DeploymentZone {
     return this.toWorld(cl, cd);
   }
 
+  // contains() only judges one point (the unit's anchor), so a wide or deep
+  // unit dropped near the border still hangs soldiers outside it. This
+  // slides the whole unit back until every soldier is inside (a unit bigger
+  // than the zone is centred instead). Call it after a deployment move.
+  // Returns true when the unit had to be moved.
+  fitUnit(unit) {
+    const soldiers = unit.getAliveSoldiers();
+    if (soldiers.length === 0) return false;
+    let minL = Infinity, maxL = -Infinity, minD = Infinity, maxD = -Infinity;
+    for (const s of soldiers) {
+      const { lateral, depth } = this.toLocal(s.pos.x, s.pos.z);
+      if (lateral < minL) minL = lateral;
+      if (lateral > maxL) maxL = lateral;
+      if (depth < minD) minD = depth;
+      if (depth > maxD) maxD = depth;
+    }
+    const shiftFor = (lo, hi, min, max) => {
+      if (hi - lo > max - min) return (min + max) / 2 - (lo + hi) / 2;
+      if (lo < min) return min - lo;
+      if (hi > max) return max - hi;
+      return 0;
+    };
+    const dl = shiftFor(minL, maxL, -this.halfLateral, this.halfLateral);
+    const dd = shiftFor(minD, maxD, -this.backDepth, this.frontDepth);
+    if (Math.abs(dl) < 1e-6 && Math.abs(dd) < 1e-6) return false;
+    const o = unit.formationMarchOrigin;
+    unit.issueInstantMoveOrder(
+      o.x + this.rightX * dl + this.forwardX * dd,
+      o.z + this.rightZ * dl + this.forwardZ * dd,
+      unit.formationFacing);
+    return true;
+  }
+
   // World-space corners, ordered back-left, back-right, front-right,
   // front-left. Consumed by DeploymentZoneView to build the ground quad.
   getCornersWorld() {

@@ -13,8 +13,8 @@ export function unitLabel(entry) {
   const def = UnitTypes[entry.typeId];
   if (!def) return entry.typeId;
   const race = raceOf(def);
-  const raceName = race && race.id !== 'human' ? `${race.displayName} ` : '';
-  return `${entry.isUndead ? 'Skeleton ' : ''}${raceName}${def.displayName}`;
+  const raceName = race && race.id !== 'human' && !def.displayName.startsWith(race.displayName) ? `${race.displayName} ` : '';
+  return `${raceName}${def.displayName}`;
 }
 
 export function entrySize(typeId) {
@@ -28,7 +28,7 @@ export const inSecondArmy = e => !CampaignArmy.isFielded(e);
 // Adds a recruit; into the Second Army when the warband is full.
 export function addRecruit(state, spec) {
   if (!UnitTypes[spec.typeId]) return null;
-  const e = CampaignRoster.addUnit(state.roster, spec.typeId, !!spec.isUndead);
+  const e = CampaignRoster.addUnit(state.roster, spec.typeId);
   if (spec.n) {
     e.aliveCount = Math.min(spec.n, e.maxCount);
   }
@@ -83,7 +83,7 @@ export function draftFromFolk(state, max) {
   let left = Math.min(max, state.folk);
   let taken = 0;
   const units = state.roster
-    .filter(e => !e.hasChampion && !e.isUndead && e.aliveCount < e.maxCount && /goblin/i.test(e.typeId))
+    .filter(e => !e.hasChampion && e.aliveCount < e.maxCount && /goblin/i.test(e.typeId))
     .sort((a, b) => a.aliveCount / a.maxCount - b.aliveCount / b.maxCount);
   for (const e of units) {
     if (left <= 0) break;

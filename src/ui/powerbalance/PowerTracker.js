@@ -56,7 +56,6 @@ export class PowerTracker {
       const preview = buildPreviewUnit({
         id: `power-${unit.id}`,
         typeDef,
-        isUndead: unit.isUndead,
         aliveCount: fighters,
         maxCount: fighters,
         teamId: unit.teamId

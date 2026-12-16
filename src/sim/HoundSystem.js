@@ -45,7 +45,7 @@ export class HoundSystem {
     this._tick++;
     for (let i = 0; i < units.length; i++) {
       const unit = units[i];
-      if (unit.companions.length === 0 || unit.companionKind === 'chargob') continue;
+      if (unit.companions.length === 0 || unit.companionKind === 'chargob' || unit.companionKind === 'horse') continue;
       this._updateUnit(unit, unitsById, soldiersById);
     }
   }

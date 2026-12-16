@@ -18,7 +18,7 @@
 //
 // Two entry points:
 //
-//   computeUnitPrice({ typeDef, isUndead, aliveCount, championCostMultipliers })
+//   computeUnitPrice({ typeDef, aliveCount, championCostMultipliers })
 //     Scalar. Campaign gold price for the unit:
 //       floor( UnitPower.compute(preview).total / POWER_PER_GOLD )
 //     Used for recruiting a new unit and (at full-strength aliveCount)
@@ -35,7 +35,7 @@
 //     UNDEAD_RECRUITMENT_COST_MULT. When absent, the default undead
 //     premium applies.
 //
-//   buildPreviewUnit({ id, typeDef, isUndead, aliveCount, maxCount, teamId })
+//   buildPreviewUnit({ id, typeDef, aliveCount, maxCount, teamId })
 //     Returns a minimal object matching the exact shape UnitInfoPanel
 //     reads, PLUS a getPower(options) method that delegates to
 //     UnitPower.compute. Callers read preview.getPower().total.
@@ -44,7 +44,7 @@
 
 import { CombatConfig } from '../config/CombatConfig.js';
 import { MoraleConfig } from '../config/MoraleConfig.js';
-import { raceOf } from '../config/RaceConfig.js';
+import { raceOf, isUndeadType } from '../config/RaceConfig.js';
 import { UnitPower } from '../sim/UnitPower.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { ChargobPack } from '../sim/ChargobPack.js';
@@ -107,14 +107,15 @@ function maxMoraleForSoldier(race) {
 // value stacked on top of UNDEAD_RECRUITMENT_COST_MULT. When absent, the
 // default undead premium applies.
 export function computeUnitPrice({
-  typeDef, isUndead, aliveCount, championCostMultipliers
+  typeDef, aliveCount, championCostMultipliers
 }) {
-  const basePower = previewPower(typeDef, isUndead, aliveCount);
+  const isUndead = isUndeadType(typeDef);
+  const basePower = previewPower(typeDef, aliveCount);
   let price = Math.floor(basePower / POWER_PER_GOLD);
 
   if (championCostMultipliers) {
-    // Undead branch first: a skeleton's race is still 'human', but the
-    // undead flag is the more specific categorisation and should win.
+    // Undead branch first: the champion's `undead` key prices the whole
+    // skeleton faction.
     let mult = 1.0;
     if (isUndead) {
       mult = championCostMultipliers.undead ?? 1.0;
@@ -130,15 +131,14 @@ export function computeUnitPrice({
 }
 
 // Power of a fresh full-strength unit of `aliveCount` soldiers. The one
-// place that turns a (type, undead, count) triple into a power number:
+// place that turns a (type, count) pair into a power number:
 // the campaign price, the Custom Battle rows and team totals, and the
 // multiplayer lobby's budget gate all call this, so they cannot disagree.
 // `options` is forwarded to UnitPower.compute (includeRanged, ...).
-export function previewPower(typeDef, isUndead, aliveCount, options = {}) {
+export function previewPower(typeDef, aliveCount, options = {}) {
   const preview = buildPreviewUnit({
     id: 'power-preview',
     typeDef,
-    isUndead,
     aliveCount,
     maxCount: aliveCount,
     teamId: 'blue'
@@ -164,6 +164,13 @@ function buildChargobBeasts(typeDef, aliveHandlers) {
 // hound unit include its pack (see HoundPack).
 function buildPreviewCompanions(typeDef, aliveHandlers) {
   if (typeDef.chargob) return buildChargobBeasts(typeDef, aliveHandlers);
+  if (typeDef.horseHerd) {
+    const def = UnitTypes.freeFolkHorse;
+    const hp = maxHpForSoldier(def, false, raceOf(def));
+    return Array.from({ length: aliveHandlers * 4 }, () => ({
+      unitTypeDef: def, hp, maxHp: hp, state: 'idle', isAlive: () => true
+    }));
+  }
   const cfg = typeDef.hounds;
   const houndDef = cfg ? UnitTypes[cfg.typeId] : null;
   if (!houndDef) return [];
@@ -177,14 +184,11 @@ function buildPreviewCompanions(typeDef, aliveHandlers) {
 }
 
 export function buildPreviewUnit({
-  id, typeDef, isUndead, aliveCount, maxCount, teamId
+  id, typeDef, aliveCount, maxCount, teamId
 }) {
-  // Undead is a race-level capability. Mirror Soldier's resolution here so
-  // a preview of a goblin never shows as a skeleton even if the caller
-  // passed isUndead: true — the panel and the roster must agree.
+  // Undead-ness is the type's race (skeleton faction), same as Soldier.
   const race = raceOf(typeDef);
-  const raceAllowsUndead = race.supportsUndead !== false;
-  const effectiveUndead = raceAllowsUndead && !!isUndead;
+  const effectiveUndead = isUndeadType(typeDef);
 
   const hp = maxHpForSoldier(typeDef, effectiveUndead, race);
   const morale = maxMoraleForSoldier(race);

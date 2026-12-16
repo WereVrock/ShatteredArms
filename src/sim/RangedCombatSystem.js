@@ -134,6 +134,9 @@ export class RangedCombatSystem {
         continue;
       }
 
+      // Leap starts after targeting this tick; recheck before releasing an arrow.
+      if (defender.leaping || defender.leapUntargetableTicks > 0) continue;
+
       const dist = this._distance(attacker, defender);
       // Per-unit max range: a goblin archer's effective range is shorter
       // than a human archer's. See getRangedRange.

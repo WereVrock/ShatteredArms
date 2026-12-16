@@ -33,15 +33,14 @@ function unit(id, teamId, typeKey, x, z, facing, opts = {}) {
     facing,
     rows: opts.rows ?? 3,
     cols: opts.cols ?? 5,
-    spacing: opts.spacing ?? 0.7,
-    isUndead: !!opts.isUndead
+    spacing: opts.spacing ?? 0.7
   });
 }
 
 // Convenience: standard archer footprint (2 rows of 6) so every scenario
 // that fields archers uses the same shape and unit-creation config.
-function archer(id, teamId, x, z, facing, opts = {}) {
-  return unit(id, teamId, 'archer', x, z, facing, {
+function archer(id, teamId, x, z, facing, opts = {}, typeKey = 'archer') {
+  return unit(id, teamId, typeKey, x, z, facing, {
     rows: 2, cols: 6, spacing: 0.7, ...opts
   });
 }
@@ -62,18 +61,18 @@ function buildMixedBattle() {
 
   // Left-to-right front-line composition, matching the pre-menu main.js.
   const FRONT_LINE_DEFS = [
-    { key: 'spear-1',         type: 'spearman',          isUndead: true  },
-    { key: 'spearNoShield-1', type: 'spearmanNoShield',  isUndead: false },
-    { key: 'sword-1',         type: 'swordsman',         isUndead: false },
-    { key: 'swordNoShield-1', type: 'swordsmanNoShield', isUndead: false },
-    { key: 'spear-2',         type: 'spearman',          isUndead: false },
-    { key: 'spear-3',         type: 'spearman',          isUndead: false }
+    { key: 'spear-1',         type: 'skeletonSpearman'  },
+    { key: 'spearNoShield-1', type: 'spearmanNoShield' },
+    { key: 'sword-1',         type: 'swordsman' },
+    { key: 'swordNoShield-1', type: 'swordsmanNoShield' },
+    { key: 'spear-2',         type: 'spearman' },
+    { key: 'spear-3',         type: 'spearman' }
   ];
   const FRONT_LINE_X = [-9, -5.4, -1.8, 1.8, 5.4, 9];
 
   const ARCHER_DEFS = [
-    { key: 'archer-1', isUndead: true,  x: -3.5 },
-    { key: 'archer-2', isUndead: false, x:  3.5 }
+    { key: 'archer-1', type: 'skeletonArcher', x: -3.5 },
+    { key: 'archer-2', type: 'archer', x:  3.5 }
   ];
   const CAVALRY_DEFS = [
     { key: 'cavalry-1',         type: 'horsemen',         x: -4 },
@@ -90,7 +89,7 @@ function buildMixedBattle() {
       units.push(unit(
         `${teamId}-${def.key}`, teamId, def.type,
         FRONT_LINE_X[i], baseZ, facing,
-        { rows: 3, cols: 5, spacing: 0.7, isUndead: def.isUndead }
+        { rows: 3, cols: 5, spacing: 0.7 }
       ));
     }
 
@@ -100,7 +99,7 @@ function buildMixedBattle() {
       units.push(archer(
         `${teamId}-${def.key}`, teamId,
         def.x, baseZ + dir * ARCHER_DEPTH, facing,
-        { isUndead: def.isUndead }
+        {}, def.type
       ));
     }
 
@@ -121,7 +120,7 @@ function buildMixedBattle() {
 // Three-unit line per side: blue has a shielded sword, a shielded spear, and
 // an unshielded sword; red has a shielded skeleton spear, a mid skeleton
 // spear, and an unshielded skeleton spear. Both spear additions use the same
-// 'spearman' unit type — the only difference is isUndead, set at the unit
+// 'spearman' unit type — the only difference is the skeleton type id
 // level — so the living spear on the player's own side can be compared
 // directly against its undead counterpart.
 
@@ -131,9 +130,9 @@ function buildSwordVsSpear() {
     unit('blue-spear-1',           'blue', 'spearman',             0,  -10, FACE_SOUTH),
     unit('blue-sword-noshield-1',  'blue', 'swordsmanNoShield',   3.5, -10, FACE_SOUTH),
 
-    unit('red-skeleton-shield-1',   'red', 'spearman',           -3.5,  10, FACE_NORTH, { isUndead: true }),
-    unit('red-skeleton-spear-mid-1','red', 'spearman',             0,  10, FACE_NORTH, { isUndead: true }),
-    unit('red-skeleton-noshield-1', 'red', 'spearmanNoShield',     3.5, 10, FACE_NORTH, { isUndead: true })
+    unit('red-skeleton-shield-1',   'red', 'skeletonSpearman',           -3.5,  10, FACE_NORTH),
+    unit('red-skeleton-spear-mid-1','red', 'skeletonSpearman',             0,  10, FACE_NORTH),
+    unit('red-skeleton-noshield-1', 'red', 'skeletonSpearmanNoShield',     3.5, 10, FACE_NORTH)
   ];
 }
 
@@ -157,14 +156,14 @@ function buildSkeletonTide() {
     archer('blue-archer-1', 'blue', 0, -14, FACE_SOUTH),
 
     // Red — skeleton horde: two ranks of spears, plus a screen.
-    unit('red-skel-1', 'red', 'spearman',         -9.0,  8, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-2', 'red', 'spearman',         -4.5,  8, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-3', 'red', 'spearman',          0.0,  8, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-4', 'red', 'spearman',          4.5,  8, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-5', 'red', 'spearman',          9.0,  8, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-ns-1', 'red', 'spearmanNoShield', -6, 12, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-ns-2', 'red', 'spearmanNoShield',  0, 12, FACE_NORTH, { isUndead: true }),
-    unit('red-skel-ns-3', 'red', 'spearmanNoShield',  6, 12, FACE_NORTH, { isUndead: true })
+    unit('red-skel-1', 'red', 'skeletonSpearman',         -9.0,  8, FACE_NORTH),
+    unit('red-skel-2', 'red', 'skeletonSpearman',         -4.5,  8, FACE_NORTH),
+    unit('red-skel-3', 'red', 'skeletonSpearman',          0.0,  8, FACE_NORTH),
+    unit('red-skel-4', 'red', 'skeletonSpearman',          4.5,  8, FACE_NORTH),
+    unit('red-skel-5', 'red', 'skeletonSpearman',          9.0,  8, FACE_NORTH),
+    unit('red-skel-ns-1', 'red', 'skeletonSpearmanNoShield', -6, 12, FACE_NORTH),
+    unit('red-skel-ns-2', 'red', 'skeletonSpearmanNoShield',  0, 12, FACE_NORTH),
+    unit('red-skel-ns-3', 'red', 'skeletonSpearmanNoShield',  6, 12, FACE_NORTH)
   ];
 }
 

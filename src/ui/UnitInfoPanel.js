@@ -188,6 +188,10 @@ const WEAPON_TOOLTIPS = {
 // authoritative contract, and the consumer system for the actual numbers.
 
 const PROPERTY_INFO = {
+  [Property.CLEAVE]: {
+    label: 'Cleave',
+    description: 'On a kill or miss, the attack continues to another adjacent enemy in reach.'
+  },
   [Property.UNDEAD]: {
     label: 'Undead',
     description: 'Does not rout or tire. Gains no experience and has no officers.'
@@ -900,7 +904,7 @@ export class UnitInfoPanel {
       `<span class="dot ${unit.teamId}"></span>${teamLabel} army`;
 
     if (typeDef) {
-      this._portraitEl.innerHTML = unitIconSvg(typeDef, unit.isUndead);
+      this._portraitEl.innerHTML = unitIconSvg(typeDef);
     } else {
       this._portraitEl.innerHTML = '';
     }
@@ -1146,7 +1150,7 @@ export class UnitInfoPanel {
     const live = unit.officers;
     const defs = live
       ? live.map(s => s.officer)
-      : Officers.plan(typeDef, unit.soldiers.length, false);
+      : Officers.plan(typeDef, unit.soldiers.length);
     if (defs.length === 0) return '';
     const rows = defs.map((def, i) => {
       const fallen = live && Officers.hasFallen(live[i]);
@@ -1314,7 +1318,6 @@ export class UnitInfoPanel {
     if (unit.customName) return unit.customName;
 
     const baseName = (typeDef && typeDef.displayName) || 'Unit';
-    if (unit.isUndead) return `Undead ${baseName}`;
 
     // Read the resolved race's displayName rather than testing hardcoded
     // species ids. The previous `typeDef.race === 'goblin'` check would
@@ -1331,9 +1334,8 @@ export class UnitInfoPanel {
   }
 
   // Ordered list of Property ids to display. Race properties first (in
-  // their declared order), then UNDEAD appended if the unit carries it —
-  // undead is not a race property and is resolved from the unit's
-  // isUndead flag instead, but it belongs in the same displayed list.
+  // their declared order; the skeleton race carries UNDEAD), then the
+  // per-type additions and abilities.
   _collectTraits(unit, typeDef) {
     const list = [];
     if (typeDef) {
@@ -1376,8 +1378,7 @@ export class UnitInfoPanel {
         }
       }
     }
-    if (unit.isUndead) list.push(Property.UNDEAD);
-    if (UncannyApproach.appliesTo(typeDef, !!unit.isUndead)) list.push(Property.UNCANNY_APPROACH);
+    if (UncannyApproach.appliesTo(typeDef)) list.push(Property.UNCANNY_APPROACH);
     return list;
   }
 }

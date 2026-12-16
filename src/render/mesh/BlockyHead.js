@@ -219,7 +219,8 @@ export function buildHumanHairGeometry(style, brows = true) {
   ys.push(bottom);
   const rings = ys.map(humanRingAt);
   const entries = [{
-    geometry: loftGeometry(rings, { ...HUMAN, scale: 1.05, from: 2, to: 5 })
+    // Corners 1..6: back plus both side faces, so the hair reaches the ears.
+    geometry: loftGeometry(rings, { ...HUMAN, scale: 1.05, from: 1, to: 6 })
   }];
   if (brows) {
     for (const side of [-1, 1]) {
@@ -230,6 +231,14 @@ export function buildHumanHairGeometry(style, brows = true) {
     }
   }
   return mergeGeometries(entries);
+}
+
+// Brows alone, for heads whose hair is a separate model (herder hair).
+export function buildHumanBrowsGeometry() {
+  return mergeGeometries([-1, 1].map((side) => ({
+    geometry: new THREE.BoxGeometry(0.046, 0.011, 0.012),
+    matrix: partMatrix(side * 0.044, 0.038, 0.139, 0, 0, side * 0.12)
+  })));
 }
 
 // Two dark eyes (own material, not tinted).

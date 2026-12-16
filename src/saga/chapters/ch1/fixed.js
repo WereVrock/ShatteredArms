@@ -1,3 +1,5 @@
+import { legacySkeletonTypeId } from '../../../config/SkeletonMigration.js';
+
 // ===== ch1/fixed.js =====
 // Chapter 1, the handcrafted chokepoint nodes. Randomised beats live in
 // slots (see ch1/index.js `slots`) and resolve through "slot:<name>".
@@ -5,8 +7,9 @@
 //
 // Undead enemies are human skeletons (goblins cannot rise yet, see the story
 // doc). n = soldiers in the unit.
-const U = (typeId, n) => ({ typeId, isUndead: true, n });
-const L = (typeId, n) => ({ typeId, isUndead: false, n });
+// U = a skeleton of that human line (faction types `skeleton*`), L = a living one.
+const U = (typeId, n) => ({ typeId: legacySkeletonTypeId(typeId) || typeId, n });
+const L = (typeId, n) => ({ typeId, n });
 
 const MAIN_QUEST = { quest: { id: 'salt', title: 'Reach the salt',
   text: 'Lead the tribe past Ashwater Chapel, where the dead cannot follow. The cart with the Cords went the same way.' } };

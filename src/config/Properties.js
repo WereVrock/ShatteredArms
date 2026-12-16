@@ -122,13 +122,9 @@
 //     Trolls: heals race.regeneration.fraction of max HP every
 //     race.regeneration.seconds.
 export const Property = {
-  // Special case: UNDEAD is a per-SOLDIER trait rather than a per-RACE
-  // one. A race record has no UNDEAD flag — being undead is a property
-  // of the specific unit that was built with isUndead = true, not of the
-  // race it was built from (a Human race fields both living and skeleton
-  // units). Declared here so it can appear in the unified trait list a
-  // UI reads alongside race properties, and so a future consumer that
-  // wants to branch on "is this soldier undead" has a canonical id.
+  // UNDEAD is a trait of the skeleton race (RaceConfig.skeleton lists it in
+  // its properties; `isUndeadType(typeDef)` is the test). Declared here so
+  // it appears in the unified trait list a UI reads alongside the others.
   //
   // Consumer today: UnitInfoPanel — renders it as a trait chip. The
   // mechanical effect it describes is already enforced in
@@ -138,6 +134,7 @@ export const Property = {
   UNDEAD: 'undead',
 
   DIRTY_FIGHTING: 'dirtyFighting',
+  CLEAVE: 'cleave',
   EXPENDABLE: 'expendable',
   // Stronger sibling of EXPENDABLE. An expendable rout half-panics other
   // expendables; a worthless rout panics no one. Both properties on the

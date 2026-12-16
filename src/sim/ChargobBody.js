@@ -54,14 +54,20 @@ export const ChargobBody = {
     return s.unitTypeDef.chargobBeast === true;
   },
 
+  // A beast, or a dead Orc Chargob Rider (its corpse is the beast's size).
+  isBody(s) {
+    return s.unitTypeDef.chargobBeast === true ||
+      (s.state === 'dead' && s.unitTypeDef.id === 'orcBeastRider');
+  },
+
   // Number of collision circles of a soldier (1 for everybody but a beast).
   count(s) {
-    return s.unitTypeDef.chargobBeast === true ? N : 1;
+    return ChargobBody.isBody(s) ? N : 1;
   },
 
   // Writes circle `i` of soldier `s` (world x, z and radius) into `out`.
   circle(s, i, defaultRadius, out, grow = 1) {
-    if (s.unitTypeDef.chargobBeast === true) {
+    if (ChargobBody.isBody(s)) {
       const c = CIRCLES[i];
       const off = c[0] * SCALE;
       out.x = s.pos.x + Math.sin(s.facing) * off;

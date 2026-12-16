@@ -19,15 +19,15 @@
 // multiplayer want. The offer rollers default to the 'player' side; the AI
 // roster generator passes 'ai' explicitly.
 //
-// `isUndead` is a UNIT-level trait, not a type variant. Rolls therefore
-// produce { typeId, isUndead } offers rather than bare type ids. The
-// skeleton roll is per card. RaceConfig.supportsUndead decides whether a
-// given type can carry the flag, so a goblin offer never comes out undead
-// even if the caller asked for one.
+// Skeletons are a faction of their own (race 'skeleton', ids in
+// SKELETON_TYPE_IDS). They never sit in the living pool: the offer rollers
+// draw a living type first and, per card, a skeleton roll may swap a card of
+// the human line (the types in FAMILIES) for its skeleton counterpart. Only
+// the 'skeleton' army race (Custom Battle) draws from the skeleton types
+// directly. An offer is just { typeId }.
 //
 // Pure data + pure functions, no state.
 
-import { raceSupportsUndead } from '../config/RaceConfig.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 
@@ -38,6 +38,38 @@ const FAMILIES = {
   archer:   { shielded: 'archer',     unshielded: 'archer' },
   horsemen: { shielded: 'horsemen',   unshielded: 'horsemenNoShield' }
 };
+
+// The skeleton faction, laid out like FAMILIES so a human card can be swapped
+// for its skeleton counterpart (skeletonCounterpart below).
+const SKELETON_FAMILIES = {
+  spear:    { shielded: 'skeletonSpearman',      unshielded: 'skeletonSpearmanNoShield' },
+  shortSpear: { shielded: 'skeletonShortSpearman', unshielded: 'skeletonShortSpearmanNoShield' },
+  sword:    { shielded: 'skeletonSwordsman',     unshielded: 'skeletonSwordsmanNoShield' },
+  archer:   { shielded: 'skeletonArcher',        unshielded: 'skeletonArcher' },
+  horsemen: { shielded: 'skeletonHorsemen',      unshielded: 'skeletonHorsemenNoShield' }
+};
+
+const SKELETON_TYPE_IDS = [...new Set(Object.values(SKELETON_FAMILIES).flatMap(f => [f.shielded, f.unshielded]))];
+
+// The Animated faction (experimental, see Animators.js and AnimatorConfig.js).
+// Same layout as SKELETON_FAMILIES. Archers have no animated form (null).
+// Only the Mercenaries campaign draws these, in place of skeletons, and only
+// while the experimental-features setting is on (animatedEnabled).
+const ANIMATED_FAMILIES = {
+  spear:    { shielded: 'animatedSpearman',   unshielded: 'animatedSpearmanNoShield' },
+  shortSpear: { shielded: 'animatedShortSpearman', unshielded: 'animatedShortSpearmanNoShield' },
+  sword:    { shielded: 'animatedSwordsman',  unshielded: 'animatedSwordsmanNoShield' },
+  archer:   null,
+  horsemen: { shielded: 'animatedHorsemen',   unshielded: 'animatedHorsemenNoShield' }
+};
+
+const ANIMATED_TYPE_IDS = [...new Set(Object.values(ANIMATED_FAMILIES).filter(Boolean).flatMap(f => [f.shielded, f.unshielded]))];
+
+// Experimental-features gate (Settings › Gameplay). Off: nothing animated is
+// ever offered, so the game plays exactly as before.
+export function animatedEnabled() {
+  return SettingsStore.get().enableTestFeatures === true;
+}
 
 const TYPE_TO_FAMILY = {};
 for (const family of Object.keys(FAMILIES)) {
@@ -89,7 +121,6 @@ const HOBGOBLIN_TYPE_IDS = [
 // side; with no side (Custom Battle, multiplayer) they are in the pool.
 const ELF_TYPE_IDS = [
   'elfSwordsman',
-  'elfSwordsmanNoShield',
   'elfSpearman',
   'elfSpearmanNoShield',
   'elfArcher',
@@ -99,6 +130,7 @@ const ELF_TYPE_IDS = [
 const DWARF_TYPE_IDS = [
   'dwarfWarrior',
   'dwarfWarriorNoShield',
+  'dwarfTwinShield',
   'dwarfSpearman',
   'dwarfSpearmanNoShield',
   'dwarfShortSpearman',
@@ -144,10 +176,12 @@ const TROLL_TYPE_IDS = [
   'goblinSlave',
   'goblinSlaveShortSpearman'
 ];
+const FREE_FOLK_TYPE_IDS = ['freeFolkSpearman', 'freeFolkCrossbowman', 'freeFolkHorsemen', 'freeFolkHorseHerder'];
 
 // Army race selection (campaign start and Custom Battle palette). Limits what
 // the player recruits; campaign enemies always draw from the full pool.
 export const ARMY_RACES = [
+  { id: 'freeFolk', name: 'Free Folk', description: 'Stubborn militia, crossbowmen and horse herders.' },
   {
     id: 'free',
     name: 'Free selection',
@@ -164,10 +198,10 @@ export const ARMY_RACES = [
     description: 'Humans, goblins and skeletons for hire. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
   },
   {
-    // Custom Battle only: every unit that can rise undead, as skeletons.
+    // Custom Battle only: the skeleton faction.
     id: 'skeleton',
     name: 'Skeletons',
-    description: 'Undead army: skeleton versions of every unit that can rise.'
+    description: 'Undead army: the whole skeleton faction.'
   },
   // The four below are Custom Battle / multiplayer armies of their own.
   {
@@ -202,10 +236,16 @@ export function armyRaceId(id) {
 // experimental AI tier; see ChampionConfig.areChampionsEnabled for the
 // established pattern). 'free' still includes every race once picked —
 // only the DEDICATED single-race entries are gated.
-const EXPERIMENTAL_ARMY_RACE_IDS = new Set(['elf', 'dwarf', 'orc', 'troll']);
+const EXPERIMENTAL_ARMY_RACE_IDS = new Set(['elf', 'dwarf', 'orc', 'troll', 'freeFolk']);
 
 export function visibleArmyRaces() {
-  if (SettingsStore.get().enableTestFeatures === true) return ARMY_RACES;
+  if (SettingsStore.get().enableTestFeatures === true) {
+    // Animated replaces skeletons in the Mercenaries army (see randomOffer).
+    return ARMY_RACES.map(r => r.id !== 'mercenaries' ? r : {
+      ...r,
+      description: 'Humans, goblins and animated skeletons for hire. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
+    });
+  }
   return ARMY_RACES.filter(r => !EXPERIMENTAL_ARMY_RACE_IDS.has(r.id));
 }
 
@@ -225,6 +265,12 @@ export const GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS = [
 ];
 
 function filterForArmy(typeIds, armyRace) {
+  // Skeleton types are only ever in the pool of the skeleton army; every other
+  // army meets them through the offer rollers' skeleton roll.
+  if (armyRace === 'skeleton') return typeIds.filter(id => SKELETON_TYPE_IDS.includes(id));
+  typeIds = typeIds.filter(id => !SKELETON_TYPE_IDS.includes(id));
+  if (SettingsStore.get().enableTestFeatures !== true) typeIds = typeIds.filter(id => !FREE_FOLK_TYPE_IDS.includes(id));
+  if (armyRace === 'freeFolk') return typeIds.filter(id => FREE_FOLK_TYPE_IDS.includes(id));
   if (armyRace === 'goblin') {
     return typeIds.filter(id => GOBLIN_TYPE_IDS.includes(id) || HOBGOBLIN_TYPE_IDS.includes(id));
   }
@@ -232,12 +278,10 @@ function filterForArmy(typeIds, armyRace) {
   if (armyRace === 'dwarf') return typeIds.filter(id => DWARF_TYPE_IDS.includes(id));
   if (armyRace === 'orc') return typeIds.filter(id => ORC_TYPE_IDS.includes(id));
   if (armyRace === 'troll') return typeIds.filter(id => TROLL_TYPE_IDS.includes(id));
-  if (armyRace === 'skeleton') {
-    return typeIds.filter(id => UnitTypes[id] && raceSupportsUndead(UnitTypes[id]));
-  }
   if (armyRace === 'mercenaries') {
     // Locked whitelist (see MERCENARY_TYPE_IDS) — skeletons still come from
-    // the undead flag on these, but no new unit type enters automatically.
+    // the offer rollers' skeleton roll on these, but no new unit type enters
+    // automatically.
     return typeIds.filter(id => MERCENARY_TYPE_IDS.includes(id));
   }
   return typeIds;
@@ -264,14 +308,6 @@ function isAvailableForSide(typeId, side) {
 
 function filterForSide(typeIds, side) {
   return typeIds.filter(id => isAvailableForSide(id, side));
-}
-
-// Resolves the isUndead flag against the type's race. A goblin (or any
-// other race with supportsUndead === false) always comes back living.
-function resolveUndead(typeId, wantUndead) {
-  if (!wantUndead) return false;
-  const typeDef = UnitTypes[typeId];
-  return !!typeDef && raceSupportsUndead(typeDef);
 }
 
 export const UnitFamilies = {
@@ -311,11 +347,14 @@ export const UnitFamilies = {
   // rollers pass one.
   campaignPoolTypeIds(side = null, armyRace = 'free', excludeTypeIds = null) {
     // Set: goblinSlave is listed in both the goblin and the troll ids.
+    // Animated types are Custom Battle only (no side), and only with the
+    // experimental gate on; the campaign meets them through the skeleton roll.
+    const animatedIds = side === null && (armyRace === 'free' || armyRace === 'mercenaries') && animatedEnabled() ? ANIMATED_TYPE_IDS : [];
     const pool = filterForArmy(filterForSide(
-      [...new Set([...Object.keys(TYPE_TO_FAMILY), ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
-        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS])],
+      [...new Set([...Object.keys(TYPE_TO_FAMILY), ...SKELETON_TYPE_IDS, ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
+        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS, ...FREE_FOLK_TYPE_IDS])],
       side
-    ), armyRace);
+    ), armyRace).concat(animatedIds);
     if (!excludeTypeIds || excludeTypeIds.length === 0) return pool;
     return pool.filter(id => !excludeTypeIds.includes(id));
   },
@@ -342,30 +381,59 @@ export const UnitFamilies = {
     return wantShield ? entry.shielded : entry.unshielded;
   },
 
+  // The skeleton counterpart of a type of the human line (same family, same
+  // shield state), or null for any other type. Used by the skeleton roll.
+  skeletonCounterpart(typeId) {
+    const family = TYPE_TO_FAMILY[typeId];
+    if (!family) return null;
+    const wantShield = FAMILIES[family].shielded === typeId;
+    return SKELETON_FAMILIES[family][wantShield ? 'shielded' : 'unshielded'];
+  },
+
+  // The animated counterpart of a type of the human line (same family, same
+  // shield state), or null: archers have none, and any other type is not
+  // human. Used by the Mercenaries skeleton roll (see randomOffer).
+  animatedCounterpart(typeId) {
+    const family = TYPE_TO_FAMILY[typeId];
+    if (!family) return null;
+    const entry = ANIMATED_FAMILIES[family];
+    if (!entry) return null;
+    const wantShield = FAMILIES[family].shielded === typeId;
+    return entry[wantShield ? 'shielded' : 'unshielded'];
+  },
+
+  // True for the types of the skeleton faction.
+  isSkeletonTypeId(typeId) {
+    return SKELETON_TYPE_IDS.includes(typeId);
+  },
+
   // Random unit offer from the campaign pool for `side` (default
   // 'player'). No pairing rules, no family exclusion, duplicates allowed.
-  // The isUndead flag is resolved against the type's race (see
-  // resolveUndead): a goblin type always comes back living.
+  // Per card, a skeleton roll (`skeletonChance`) swaps a card of the human
+  // line for its skeleton counterpart; every other type stays living.
+  // Mercenaries (experimental gate on): the roll raises Animated instead of
+  // skeletons, and a card with no animated form (archers) stays living. No
+  // skeletons ever come up in that army then.
   randomOffer({ skeletonChance = 0, side = 'player', armyRace = 'free', excludeTypeIds = null } = {}) {
     const pool = this.campaignPoolTypeIds(side, armyRace, excludeTypeIds);
-    const typeId = pool[Math.floor(Math.random() * pool.length)];
-    return {
-      typeId,
-      isUndead: resolveUndead(typeId, Math.random() < skeletonChance)
-    };
+    let typeId = pool[Math.floor(Math.random() * pool.length)];
+    if (Math.random() < skeletonChance) {
+      const undead = armyRace === 'mercenaries' && animatedEnabled()
+        ? this.animatedCounterpart(typeId)
+        : this.skeletonCounterpart(typeId);
+      if (undead && isAvailableForSide(undead, side)) typeId = undead;
+    }
+    return { typeId };
   },
 
   // Random goblin-only offer for `side` (default 'player'). Used by the
-  // reward roller's guaranteed-goblin slot.
-  randomGoblinOffer({ skeletonChance = 0, side = 'player', armyRace = 'free', excludeTypeIds = null } = {}) {
+  // reward roller's guaranteed-goblin slot. Goblins never come up skeleton.
+  randomGoblinOffer({ side = 'player', armyRace = 'free', excludeTypeIds = null } = {}) {
     let pool = filterForArmy(this.goblinTypeIds(side), armyRace);
     if (excludeTypeIds && excludeTypeIds.length > 0) {
       pool = pool.filter(id => !excludeTypeIds.includes(id));
     }
     const typeId = pool[Math.floor(Math.random() * pool.length)];
-    return {
-      typeId,
-      isUndead: resolveUndead(typeId, Math.random() < skeletonChance)
-    };
+    return { typeId };
   }
 };

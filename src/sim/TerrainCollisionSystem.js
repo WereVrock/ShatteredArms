@@ -1,8 +1,9 @@
 import { ObstacleKind, TerrainConfig } from '../config/TerrainConfig.js';
 import { closestOnSegment } from './TerrainGeometry.js';
+import { dryFootprint, drySegment, nearestDry } from './TerrainBarrier.js';
 
 // Hard terrain constraints: pushes soldiers out of trees/rocks/walls and
-// keeps them out of blocked cells (deep water). Runs after CollisionSystem
+// keeps them out of blocked cells (all water and ridges). Runs after CollisionSystem
 // (so soldier-vs-soldier shoves cannot push anyone into a rock) and again
 // right before BoundsSystem.
 //
@@ -78,18 +79,23 @@ export class TerrainCollisionSystem {
     return true;
   }
 
-  // Blocked terrain cells (deep water): revert to the last safe position,
+  // Blocked terrain cells: revert to the last safe position,
   // sliding along one axis when possible.
   _resolveBlocked(s, t) {
     const x = s.pos.x, z = s.pos.z;
-    if (!t.isBlocked(x, z)) {
-      s.terrainSafeX = x;
-      s.terrainSafeZ = z;
-      return;
+    const r = s.unitTypeDef.collisionRadius ?? TerrainConfig.defaultSoldierRadius;
+    let px = s.terrainSafeX, pz = s.terrainSafeZ;
+    if (!dryFootprint(t, px, pz, r)) {
+      const spot = dryFootprint(t, x, z, r) ? { x, z } : nearestDry(t, x, z, r);
+      if (!spot) return; // A wholly blocked synthetic map has no valid destination.
+      px = spot.x; pz = spot.z;
+      s.pos.x = px; s.pos.z = pz;
+    } else if (!drySegment(t, px, pz, x, z, r)) {
+      if (drySegment(t, px, pz, px, z, r)) s.pos.x = px;
+      else if (drySegment(t, px, pz, x, pz, r)) s.pos.z = pz;
+      else { s.pos.x = px; s.pos.z = pz; }
     }
-    const px = s.terrainSafeX, pz = s.terrainSafeZ;
-    if (!t.isBlocked(px, z)) s.pos.x = px;
-    else if (!t.isBlocked(x, pz)) s.pos.z = pz;
-    else { s.pos.x = px; s.pos.z = pz; }
+    s.terrainSafeX = s.pos.x;
+    s.terrainSafeZ = s.pos.z;
   }
 }

@@ -44,8 +44,7 @@ export const HoundPack = {
           unitTypeDef: houndDef,
           x: handler.pos.x,
           z: handler.pos.z,
-          facing: unit.formationFacing,
-          isUndead: false
+          facing: unit.formationFacing
         });
         hound.houndOwnerId = handler.id;
         hound.houndIndex = k;

@@ -213,5 +213,7 @@ export const TERRAIN_TYPE_KEY = [
   'rocky',        // 6 ROCKY
   'deepWater',    // 7 DEEP_WATER
   'roadStone',    // 8 ROAD_STONE
-  'volcano'       // 9 VOLCANO
+  'volcano',      // 9 VOLCANO
+  'bridgeWood',   // 10 BRIDGE_WOOD
+  'rocky'         // 11 CLIFF (looks like rocky ground)
 ];

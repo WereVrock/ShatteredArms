@@ -16,7 +16,8 @@ import * as THREE from 'three';
 
 export const KNEEL_STAGE_CROUCH = 0;
 export const KNEEL_STAGE_KNEEL = 1;
-export const KNEEL_POSE_COUNT = 2;
+export const LEAP_TUCK_FIRST_STAGE = 2;
+export const KNEEL_POSE_COUNT = 5;
 
 // Rear (kneeling) thigh angle at full kneel. SoldierView derives the body
 // drop from it: drop = hipY - thighLength * cos(KNEEL_REAR_HIP_RAD).
@@ -26,7 +27,11 @@ const STAGES = [
   // Crouch: transition pose while the carrier is going down.
   { frontHip: -0.9, frontKnee: 0.9, rearHip: 0.5, rearKnee: 0.8 },
   // Kneel: front thigh horizontal / shin vertical, rear knee on the ground.
-  { frontHip: -1.5, frontKnee: 1.5, rearHip: KNEEL_REAR_HIP_RAD, rearKnee: 1.10 }
+  { frontHip: -1.5, frontKnee: 1.5, rearHip: KNEEL_REAR_HIP_RAD, rearKnee: 1.10 },
+  // Both knees draw towards the chest in three steps during a somersault.
+  { frontHip: -0.5, frontKnee: 0.8, rearHip: -0.5, rearKnee: 0.8 },
+  { frontHip: -1.0, frontKnee: 1.5, rearHip: -1.0, rearKnee: 1.5 },
+  { frontHip: -1.5, frontKnee: 2.1, rearHip: -1.5, rearKnee: 2.1 }
 ];
 
 function bakeSide(parts, side, hipRot, kneeRot) {

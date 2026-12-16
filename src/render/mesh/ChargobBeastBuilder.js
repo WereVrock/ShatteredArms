@@ -1052,8 +1052,7 @@ function addLegs(group, d, v, variant, bodyMat) {
 
       const leg = new THREE.Mesh(legGeo, bodyMat);
       leg.position.y = (LEG_TOP_Y - LEG_LENGTH / 2) - LEG_PIVOT_Y;
-      leg.userData.noShadow = true;
-      pivot.add(leg);
+      pivot.add(leg);   // legs cast a shadow so the hooves are not left floating
       group.add(pivot);
 
       // End-first keying ('fl','fr','bl','br'): the shared trot cycle reads

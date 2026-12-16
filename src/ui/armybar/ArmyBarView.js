@@ -81,7 +81,7 @@ const BAR_STYLE_TEXT = `
   .army-card-image {
     /* Positioning context for the overlay bars. The image element
        already occupies the card's central icon area; making it relative
-       lets .army-card-bars anchor to its bottom edge without affecting
+       lets .army-card-bars anchor to its top edge without affecting
        any sibling layout. */
     position: relative;
   }
@@ -112,7 +112,7 @@ const BAR_STYLE_TEXT = `
     position: absolute;
     left: 4px;
     right: 4px;
-    bottom: 2px;
+    top: calc(-8px * var(--army-scale, 1));
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -207,7 +207,7 @@ export class ArmyBarView {
       groups: this.groups,
       selectionController,
       getUnits: () => Array.from(this.unitById.values())
-        .filter((u) => u.teamId === this.playerTeamId),
+        .filter((u) => u.teamId === this.playerTeamId && !u.animatedFreed),
       onUnitFocus: (u) => { if (this.onUnitFocus) this.onUnitFocus(u); },
       onMakeSquad: () => this._createSquadFromSelection()
     });
@@ -272,7 +272,8 @@ update(units) {
     this.unitById.clear();
     for (const u of units) this.unitById.set(u.id, u);
 
-    const playerUnits = units.filter((u) => u.teamId === this.playerTeamId);
+    // No card for the skeletons an abandon split off (Animators.js).
+    const playerUnits = units.filter((u) => u.teamId === this.playerTeamId && !u.animatedFreed);
     // Player order with every squad made contiguous.
     const arranged = this.order.arrange(
       playerUnits,
@@ -481,7 +482,7 @@ _createCard(unit) {
     // MedievalTheme.js) replaces the native `title` attribute, whose
     // appearance the browser controls and which cannot be styled. The
     // text itself is written into `dataset.tooltipName` by _writeCard, so
-    // it tracks customName / isUndead changes without rebuilding the
+    // it tracks customName changes without rebuilding the
     // listeners.
     el.addEventListener('mouseenter', () => {
       // Suppress while dragging: the drop-target highlight is the only
@@ -517,7 +518,7 @@ _createCard(unit) {
   _installIcon(imageEl, unit) {
     const lead = unit.soldiers && unit.soldiers[0];
     if (!lead) return;
-    imageEl.innerHTML = unitIconSvg(lead.unitTypeDef, unit.isUndead);
+    imageEl.innerHTML = unitIconSvg(lead.unitTypeDef);
     // Rank badge for campaign-veteran units. Reads unit.unitLevel, which
     // is stamped on the unit at battle-build time by
     // CampaignBattleBuilder.annotateUnitProgression. No-op for level 1
@@ -609,7 +610,7 @@ _writeCard(card, unit) {
     const baseName = unit.customName
       || (lead && lead.unitTypeDef && lead.unitTypeDef.displayName)
       || 'Unit';
-    const typeName = unit.isUndead ? `Skeleton ${baseName}` : baseName;
+    const typeName = baseName;
     // Consumed by the mouseenter listener installed in _createCard.
     // The native `title` attribute is deliberately NOT set — the browser
     // would render its own unstylable tooltip alongside the custom one.
@@ -633,16 +634,16 @@ _writeCard(card, unit) {
   // ArmyBarOrder; the next update() frame re-sorts the DOM from it.
   _sortByType() {
     const units = Array.from(this.unitById.values())
-      .filter((u) => u.teamId === this.playerTeamId);
+      .filter((u) => u.teamId === this.playerTeamId && !u.animatedFreed);
     this.order.sortByKey(units, (u) => this._typeKey(u));
   }
 
-  // Sort key for a unit: its type's display name, skeletons grouped
-  // together under "Skeleton ...". Same lookup as _installIcon.
+  // Sort key for a unit: its type's display name (skeleton types
+  // already read "Skeleton ...", so they sort together). Same lookup as _installIcon.
   _typeKey(unit) {
     const lead = unit.soldiers && unit.soldiers[0];
     const name = (lead && lead.unitTypeDef && lead.unitTypeDef.displayName) || '';
-    return (unit.isUndead ? 'Skeleton ' : '') + name;
+    return name;
   }
 
 // Card click. The second click of a double-click is left to the dblclick

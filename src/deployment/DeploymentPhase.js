@@ -21,6 +21,8 @@
 import { DeploymentPlanner } from './DeploymentPlanner.js';
 import { StandardDeployment } from './templates/StandardDeployment.js';
 import { AIDeploymentDirector } from '../ai/AIDeploymentDirector.js';
+import { fitPlacementsToTerrain } from './DeploymentTerrainFit.js';
+import { snapshotUnits, restoreUnits, separateGroup, separateAll } from './DeploymentSeparation.js';
 
 export class DeploymentPhase {
   // opts:
@@ -42,6 +44,7 @@ export class DeploymentPhase {
     this._planner.register(StandardDeployment);
 
     this._zones = new Map();          // teamId -> DeploymentZone
+    this._placements = new Map();     // teamId -> template placements
     this._templateIdByTeam = opts.templateIdByTeam || {};
     this._playerTeamIds = new Set(opts.playerTeamIds || []);
     this._aiDirector = opts.aiDirector || new AIDeploymentDirector();
@@ -70,10 +73,31 @@ export class DeploymentPhase {
   deployTeam(teamId, teamUnits, enemyUnits, templateId) {
     const { zone, placements } = this._planner.plan(teamUnits, enemyUnits, templateId);
     if (zone) this._zones.set(teamId, zone);
+    this._placements.set(teamId, placements);
     for (const p of placements) {
       p.unit.issueInstantMoveOrder(p.x, p.z, p.facing);
     }
+    // Lakes, trees and rocks: slots on bad ground slide along the line.
+    fitPlacementsToTerrain(placements, this.simulation.units, zone);
+    // Tight zones can squeeze rows into each other: slide overlaps apart.
+    separateAll(placements.map(p => p.unit), teamUnits, () => zone);
     return { zone, placements };
+  }
+
+  // The terrain is built AFTER the first deployment (its lakes depend on where
+  // the armies stand), so the lines were laid out on flat ground. Lays every
+  // team's template out again, now with the terrain known: slots on water or
+  // rock slide along the line instead of men being pushed off one by one.
+  refitToTerrain() {
+    if (!this._active) return;
+    for (const [teamId, placements] of this._placements) {
+      const zone = this._zones.get(teamId);
+      if (!zone) continue;
+      for (const p of placements) p.unit.issueInstantMoveOrder(p.x, p.z, p.facing);
+      const teamUnits = placements.map(p => p.unit);
+      fitPlacementsToTerrain(placements, this.simulation.units, zone);
+      separateAll(teamUnits, this.simulation.units, () => zone);
+    }
   }
 
   // Player-initiated repositioning of a single unit. Rejects the move if
@@ -85,9 +109,16 @@ export class DeploymentPhase {
     const zone = this._zones.get(unit.teamId);
     if (!zone) return false;
     if (!zone.contains(x, z)) return false;
+    if (!this._canStandAt(unit, x, z)) return false;
 
     const f = facing !== undefined ? facing : unit.formationFacing;
+    const snaps = snapshotUnits([unit]);
     unit.issueInstantMoveOrder(x, z, f);
+    zone.fitUnit(unit);
+    if (!separateGroup([unit], this.simulation.units, u => this._zones.get(u.teamId))) {
+      restoreUnits(snaps);   // no free spot: put it back, never overlap
+      return false;
+    }
     return true;
   }
 
@@ -109,16 +140,33 @@ export class DeploymentPhase {
       const zone = this._zones.get(m.unit.teamId);
       if (!zone) return false;
       if (!zone.contains(m.x, m.z)) return false;
+      if (!this._canStandAt(m.unit, m.x, m.z)) return false;
     }
 
+    const snaps = snapshotUnits(moves.map(m => m.unit));
     for (const m of moves) {
       if (m.widthUnits) {
         m.unit.issueInstantFormationOrder(m.x, m.z, m.facing, m.widthUnits);
       } else {
         m.unit.issueInstantMoveOrder(m.x, m.z, m.facing);
       }
+      this._zones.get(m.unit.teamId).fitUnit(m.unit);
+    }
+    // The group travels as one body; if it cannot be set down clear of the
+    // other units, the whole drag is undone (same all-or-nothing contract).
+    if (!separateGroup(moves.map(m => m.unit), this.simulation.units, u => this._zones.get(u.teamId))) {
+      restoreUnits(snaps);
+      return false;
     }
     return true;
+  }
+
+  // A drop on a cliff face, a plateau no ramp reaches or a lake island is
+  // refused outright (settling would slide the unit to ground far from where
+  // the player pointed).
+  _canStandAt(unit, x, z) {
+    const t = unit.placementTerrain;
+    return !t || (!t.isBlocked(x, z) && t.isReachable(x, z));
   }
 
   startBattle() {

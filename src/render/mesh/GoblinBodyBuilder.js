@@ -154,13 +154,15 @@ export function createGoblinBody(color, seed, blocky = false) {
   group.add(createWaistRags(ragMat, {
     waistY: m.waistY,
     waistRadius: m.waistRadius,
-    cachePrefix
+    cachePrefix,
+    seed
   }));
 
   group.add(createLoincloth(ragMat, {
     waistY: m.waistY,
     waistRadius: m.waistRadius,
     cachePrefix,
+    seed,
     lengthScale: m.loinclothLength,
     arcRad:      m.loinclothArc,
     flare:       m.loinclothFlare
@@ -170,10 +172,10 @@ export function createGoblinBody(color, seed, blocky = false) {
   // one side of the chest (pivot-local space, follows the slouch).
   const pivot = addUpperTorsoAndHunch(group, mat, m, cachePrefix);
   const upperProfile = goblinUpperProfile(m);
-  const chest = goblinChestRag(look, upperProfile, cachePrefix);
+  const chest = goblinChestRag(look, upperProfile, cachePrefix, ragMat);
   if (chest) {
     pivot.add(chest.mesh);
-    extraTemplates.push(chest.template);
+    if (chest.template) extraTemplates.push(chest.template);
   }
 
   addGoblinLegs(group, mat, m, cachePrefix);

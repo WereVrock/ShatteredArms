@@ -64,7 +64,7 @@ import {
 } from '../config/CombatConfig.js';
 import { UncannyApproach } from './UncannyApproach.js';
 import { unitHasClass, UnitClass, getRangedRange, isCavalry } from '../config/UnitClasses.js';
-import { raceOf, raceHasProperty, soldierHasProperty } from '../config/RaceConfig.js';
+import { raceOf, raceHasProperty, soldierHasProperty, isUndeadType } from '../config/RaceConfig.js';
 import { Property } from '../config/Properties.js';
 import { CrewPairing } from './CrewPairing.js';
 import { SpearWallConfig } from '../config/SpearWallConfig.js';
@@ -257,7 +257,7 @@ export class UnitPower {
     const perSoldierOffense = isRangedUnit
       ? this.rangedPerSoldierOffense(typeDef)
       : this.meleePerSoldierOffense(typeDef);
-    const incomingMult = this.incomingWeaponMult(typeDef, unit.isUndead === true);
+    const incomingMult = this.incomingWeaponMult(typeDef);
 
     const maxFatigue = CombatConfig.fatigue.max ?? 100;
 
@@ -309,7 +309,8 @@ export class UnitPower {
         // A chargob beast that has hit something while charging is WORTHLESS:
         // spent, it counts for half (WORTHLESS_POWER_MULT). Scoring only.
         const w = soldierHasProperty(h, Property.WORTHLESS) ? WORTHLESS_POWER_MULT : 1.0;
-        meleeOffense += this.meleePerSoldierOffense(h.unitTypeDef) * w;
+        // Herd horses only contribute a momentum hit, not sustained melee.
+        meleeOffense += this.meleePerSoldierOffense(h.unitTypeDef) * w * (h.unitTypeDef.horseHerdAnimal ? 0.3 : 1);
         if (includeDurability) durability += h.maxHp * w / this.incomingWeaponMult(h.unitTypeDef, false);
       }
     }
@@ -327,12 +328,9 @@ export class UnitPower {
     const fatigueFactor = MIN_FATIGUE_FACTOR +
       (1 - MIN_FATIGUE_FACTOR) * this._clamp01(avgFatigue);
 
-    // Undead swing on the SCORE, not on the underlying terms. Gated on
-    // the race's own supportsUndead flag as defence-in-depth so a
-    // misfired isUndead flag on a goblin cannot leak in a bonus the
-    // race cannot carry. `unit.isUndead` is race-resolved on the live
-    // Unit path (soldiers resolve in Soldier's constructor) and on the
-    // preview path (see buildPreviewUnit), so the two agree.
+    // Undead swing on the SCORE, not on the underlying terms. Read from the
+    // unit type's race (the skeleton faction), the same source the live
+    // Soldier and the preview unit use, so all three agree.
     //
     // CAVALRY EXEMPT: undead CAVALRY skip this bonus entirely — see the
     // note on UNDEAD_POWER_MULT above for the full rationale. Gated on
@@ -340,9 +338,7 @@ export class UnitPower {
     // matching the exclusion pattern used by
     // CombatConfig.skeleton.moveSpeedMultiplier.
     const undeadMult =
-      (unit.isUndead === true
-       && raceOf(typeDef).supportsUndead !== false
-       && !isCavalry(typeDef))
+      (isUndeadType(typeDef) && !isCavalry(typeDef))
         ? UNDEAD_POWER_MULT
         : 1.0;
 
@@ -369,8 +365,8 @@ export class UnitPower {
     const total = raw * moraleFactor * healthFactor * fatigueFactor
                 * undeadMult * staminaDurabilityMult * worthlessMult
                 * disciplineMult * moraleCoeff
-                * (UncannyApproach.appliesTo(typeDef, unit.isUndead === true) ? UNCANNY_POWER_MULT : 1.0)
-                * this._abilityPowerMultiplier(typeDef, unit.isUndead === true);
+                * (UncannyApproach.appliesTo(typeDef) ? UNCANNY_POWER_MULT : 1.0)
+                * this._abilityPowerMultiplier(typeDef);
 
     return {
       total,
@@ -397,7 +393,7 @@ export class UnitPower {
     const speedMult = typeDef.attackSpeedMultiplier ?? 1;
     const cooldown = Math.max(
       1,
-      Math.round(CombatConfig.baseMeleeCooldownTicks / speedMult)
+      Math.round(CombatConfig.baseMeleeCooldownTicks / (speedMult * (typeDef.dualSwords ? 2 : 1)))
     );
     const attacksPerSecond = CombatConfig.tickRateHz / cooldown;
 
@@ -471,7 +467,8 @@ export class UnitPower {
   }
 
   // Average damage multiplier the reference enemy's weapons get against a type.
-  static incomingWeaponMult(typeDef, isUndead) {
+  static incomingWeaponMult(typeDef) {
+    const isUndead = isUndeadType(typeDef);
     let sum = 0;
     let weight = 0;
     for (const weaponType in FOE_WEAPON_MIX) {
@@ -484,12 +481,12 @@ export class UnitPower {
 
   // Damage multiplier of one unit type's weapon against another (the sim's
   // race, skeleton and cavalry tables). Public for AI matchup reads.
-  static matchupMult(attackerTypeDef, defenderTypeDef, defenderUndead = false) {
+  static matchupMult(attackerTypeDef, defenderTypeDef) {
     if (!attackerTypeDef || !defenderTypeDef) return 1;
     const weaponType = unitHasClass(attackerTypeDef, UnitClass.RANGED)
       ? (attackerTypeDef.rangedWeaponType ?? attackerTypeDef.weaponType)
       : attackerTypeDef.weaponType;
-    const undead = defenderUndead &&
+    const undead = isUndeadType(defenderTypeDef) &&
       !(weaponType === 'sword' && attackerTypeDef.noSwordSpecialistBonuses === true);
     let mult = this._incomingMult(weaponType, defenderTypeDef, undead);
     // Keyed on the Cavalry trait (UnitTypes.cavalry), same as the sim —
@@ -545,12 +542,21 @@ export class UnitPower {
   // Public so Unit.getRangedPower can call rangedPerSoldierOffense (which
   // uses this internally) and no caller needs to duplicate the maths.
   // Last Stand never fires for the risen dead (sim/LastStand.js).
-  static _abilityPowerMultiplier(typeDef, isUndead) {
+  static _abilityPowerMultiplier(typeDef) {
     if (!typeDef) return 1;
+    const isUndead = isUndeadType(typeDef);
     // powerScale: measured corrections on a race or a type.
     let mult = (raceOf(typeDef).powerScale ?? 1) * (typeDef.powerScale ?? 1);
     if (!isUndead && raceHasProperty(typeDef, Property.LAST_STAND)) mult *= LAST_STAND_POWER_MULT;
-    if (typeDef.leapAttack) mult *= LEAP_POWER_MULT;
+    if (typeDef.leapAttack) {
+      mult *= LEAP_POWER_MULT;
+      // Small landing-blast allowance against light bodies (reference goblin
+      // mass 0.5). No benefit against equal/heavier foes; limited area/cooldown.
+      const mass = typeDef.mass * (isUndead ? CombatConfig.skeleton.massMult : 1);
+      mult *= 1 + Math.max(0, mass / 0.5 - 1) * 0.05;
+    }
+    if (typeDef.stubborn) mult *= 1.1;
+    if (raceHasProperty(typeDef, Property.CLEAVE)) mult *= 1.2;
     if (raceHasProperty(typeDef, Property.REGENERATION)) mult *= REGENERATION_POWER_MULT;
     return mult;
   }
@@ -641,10 +647,8 @@ static _moraleCoefficient(typeDef, unit) {
     if (!typeDef) return 1.0;
     const race = raceOf(typeDef);
     // Undead are pinned at max morale every tick by MoraleSystem, so no
-    // morale-based penalty applies. Gated on the race's own supportsUndead
-    // flag so a mis-set isUndead on a non-undead race cannot leak the
-    // exemption in.
-    if (unit && unit.isUndead === true && race.supportsUndead !== false) {
+    // morale-based penalty applies.
+    if (isUndeadType(typeDef)) {
       return 1.0;
     }
     // Morale ceiling scales sustained value by the ceiling itself only.

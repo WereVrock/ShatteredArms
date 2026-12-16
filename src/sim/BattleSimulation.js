@@ -19,9 +19,13 @@ import { BloodThrallSystem } from './BloodThrallSystem.js';
 import { OrphanedMountSystem } from './OrphanedMountSystem.js';
 import { SpearWallSystem } from './SpearWallSystem.js';
 import { RootSystem } from './RootSystem.js';
+import { updateTwinGuard } from './TwinGuard.js';
+import { updateShieldStance } from './ShieldStance.js';
 import { LeapSystem } from './LeapSystem.js';
 import { HoundSystem } from './HoundSystem.js';
 import { ChargobSystem } from './ChargobSystem.js';
+import { HorseHerd } from './HorseHerd.js';
+import { Animators } from './Animators.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 
@@ -236,6 +240,10 @@ getAllSoldiers() {
     // died this tick and was replaced at rank 0 roots immediately, and a
     // broken shield drops him out just as fast.
     this.rootSystem.update(this.units);
+    // Twin-shield dwarves choose how to hold their two shields (after root,
+    // which forces both to the front).
+    updateTwinGuard(this.units, this._tick);
+    updateShieldStance(this.units, this._tick);
 
     this.spatialGrid.rebuild(allSoldiers);
     // Same positions as the grid: lets targeting skip scans that cannot hit.
@@ -245,10 +253,11 @@ getAllSoldiers() {
     for (const s of allSoldiers) soldiersById.set(s.id, s);
     if (prof) prof.mark('grid');
     this.houndSystem.update(this.units, this.unitsById, soldiersById);
+    HorseHerd.update(this.units, soldiersById);
     this.chargobSystem.update(this.units, this.unitsById, soldiersById, this.combatResolutionSystem);
     this.targetingSystem.update(allSoldiers, this.unitsById);
     // Before movement, which integrates the jump this same tick.
-    this.leapSystem.update(allSoldiers, this.unitsById, this.terrain, this.deltaSeconds);
+    this.leapSystem.update(allSoldiers, this.unitsById, this.terrain, this.deltaSeconds, this.combatResolutionSystem);
     if (prof) prof.mark('targeting');
     this.movementSystem.profile = prof;
     this.movementSystem.update(allSoldiers, this.unitsById, this.deltaSeconds);
@@ -286,6 +295,8 @@ getAllSoldiers() {
     const pendingMounts = this.combatResolutionSystem.drainPendingMounts();
     this.bloodThrallSystem.update(pendingThralls, this);
     this.orphanedMountSystem.update(pendingMounts, this);
+    // Animated units: Animators channel and revive skeletons (see Animators.js).
+    Animators.update(this.units, this.deltaSeconds, this);
     if (prof) prof.mark('champion');
 
     // Positions and routing flags have changed since the grid rebuild; the
@@ -299,7 +310,7 @@ getAllSoldiers() {
     if (prof) prof.mark('morale');
     // Late pass: melee shoves and knockback may have moved soldiers into terrain.
     this.terrainCollisionSystem.update(allSoldiers);
-    this.boundsSystem.update(allSoldiers);
+    this.boundsSystem.update(allSoldiers, this.terrain);
     if (prof) prof.mark('bounds');
     this.extractionSystem.update(allSoldiers, this.unitsById);
     if (prof) prof.mark('extraction');

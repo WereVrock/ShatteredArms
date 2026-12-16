@@ -127,6 +127,15 @@ export class TerrainMap {
     return i >= 0 && this.heatMask[i] === 1;
   }
 
+  // False on ground cut off from the armies by water or cliffs (a plateau no
+  // ramp reaches, a lake island). Deployment refuses such ground. Maps without
+  // reach data (hand-built test terrain) count everything as reachable.
+  isReachable(x, z) {
+    if (!this.reach) return true;
+    const i = this.cellIndexAt(x, z);
+    return i >= 0 && this.reach.ok.has(this.reach.labels[i]);
+  }
+
   isBlocked(x, z) {
     const i = this.cellIndexAt(x, z);
     return i >= 0 && this._blockedType[this.types[i]] === 1;
@@ -177,12 +186,13 @@ export class TerrainMap {
     return this._addObstacle({ kind: ObstacleKind.ROCK, x, z, r, scale: 1, rot });
   }
 
-  addWall(x1, z1, x2, z2, height = TerrainConfig.wall.height) {
+  addWall(x1, z1, x2, z2, height = TerrainConfig.wall.height, extra = null) {
     return this._addObstacle({
+      ...(extra || {}),
       kind: ObstacleKind.WALL, x1, z1, x2, z2,
       x: (x1 + x2) / 2, z: (z1 + z2) / 2,
       r: Math.hypot(x2 - x1, z2 - z1) / 2,
-      thickness: TerrainConfig.wall.thickness, height
+      thickness: (extra && extra.thickness) || TerrainConfig.wall.thickness, height
     });
   }
 

@@ -93,7 +93,7 @@ export class UnitThumbnailCapture {
         result.set(unitTypeDef, inner);
       }
 
-      const icon = UnitIconComposer.compose(unitTypeDef, unit.isUndead);
+      const icon = UnitIconComposer.compose(unitTypeDef);
       scene.add(icon);
 
       renderer.setRenderTarget(target);

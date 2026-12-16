@@ -46,13 +46,13 @@ function merge(parts) {
   return out;
 }
 
-function blob(r, x, y, z, seed) {
-  return roughen(new THREE.IcosahedronGeometry(r, 0), 0.42, seed).translate(x, y, z);
+function blob(r, x, y, z, seed, detail = 0) {
+  return roughen(new THREE.IcosahedronGeometry(r, detail), 0.42, seed).translate(x, y, z);
 }
 
 // Leaf crown of radius ~1: a core with smaller clumps breaking the outline.
 // `lobes` side clumps sit `reach` out; `tops` extra clumps crown it.
-export function buildCrownGeometry(seed = 5, { lobes = 4, reach = 0.66, tops = 1 } = {}) {
+export function buildCrownGeometry(seed = 5, { lobes = 4, reach = 0.66, tops = 1, stretch = null } = {}) {
   const parts = [blob(0.86, 0, 0, 0, seed)];
   for (let i = 0; i < lobes; i++) {
     const a = (i / lobes) * Math.PI * 2 + hash2(i, seed, 3) * 1.2;
@@ -64,14 +64,74 @@ export function buildCrownGeometry(seed = 5, { lobes = 4, reach = 0.66, tops = 1
     const a = hash2(i, seed, 8) * Math.PI * 2;
     parts.push(blob(0.4, Math.cos(a) * 0.3, 0.95 + i * 0.12, Math.sin(a) * 0.3, seed + 20 + i));
   }
-  return shadeByHeight(merge(parts), 0.58, 1.22, 0.16, seed);
+  const geo = shadeByHeight(merge(parts), 0.58, 1.22, 0.16, seed);
+  if (stretch) geo.scale(stretch[0], stretch[1], stretch[2]);
+  return geo;
 }
 
-// Crown shapes of the standard broadleaf: round, broad, tall oval.
+// Close-up (tier 0) crown: the same silhouette as buildCrownGeometry, but every
+// mass is a finer (80-triangle) blob and a ring of small leaf clumps breaks the
+// outline, so the crown reads as foliage and not as a few chunky lumps.
+export function buildCrownGeometryT0(seed = 5, { lobes = 4, reach = 0.66, tops = 1, stretch = null } = {}) {
+  const parts = [blob(0.86, 0, 0, 0, seed, 1)];
+  for (let i = 0; i < lobes; i++) {
+    const a = (i / lobes) * Math.PI * 2 + hash2(i, seed, 3) * 1.2;
+    parts.push(blob(0.42 + hash2(i, seed, 4) * 0.16, Math.cos(a) * reach,
+      -0.28 + hash2(i, seed, 5) * 0.72, Math.sin(a) * reach, seed + i + 1, 1));
+  }
+  parts.push(blob(0.46, 0.12, 0.7, -0.08, seed + 9, 1));
+  for (let i = 1; i < tops; i++) {
+    const a = hash2(i, seed, 8) * Math.PI * 2;
+    parts.push(blob(0.4, Math.cos(a) * 0.3, 0.95 + i * 0.12, Math.sin(a) * 0.3, seed + 20 + i, 1));
+  }
+  const clumps = 12 + lobes * 2;
+  for (let i = 0; i < clumps; i++) {
+    const a = hash2(i, seed, 31) * Math.PI * 2;
+    const el = (hash2(i, seed, 32) - 0.35) * 1.6;
+    const R = 0.8 + reach * 0.25 + hash2(i, seed, 33) * 0.3;
+    parts.push(blob(0.17 + hash2(i, seed, 34) * 0.12,
+      Math.cos(a) * Math.cos(el) * R, Math.sin(el) * R * 0.9, Math.sin(a) * Math.cos(el) * R,
+      seed + 40 + i, 0));
+  }
+  const geo = shadeByHeight(merge(parts), 0.58, 1.22, 0.16, seed);
+  if (stretch) geo.scale(stretch[0], stretch[1], stretch[2]);
+  return geo;
+}
+
+// Close-up trunk: more sides and height rings, a flared root and bark wobble.
+// Same size and origin (base at y = 0) as the plain CylinderGeometry it replaces.
+export function buildTrunkGeometryT0(rTop, rBot, h, radial = 10, seed = 7) {
+  const g = new THREE.CylinderGeometry(rTop, rBot, h, radial, 4);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const f = (pos.getY(i) + h / 2) / h;
+    const flare = 1 + Math.pow(1 - f, 4) * 1.1;
+    pos.setXYZ(i, pos.getX(i) * flare, pos.getY(i), pos.getZ(i) * flare);
+  }
+  roughen(g, 0.16, seed);
+  g.translate(0, h / 2, 0);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Far-LOD stand-in for buildCrownGeometry: ONE roughened 20-triangle blob of the
+// same overall size, shade and stretch (the full crown is 140-240 triangles).
+export function buildCrownFarGeometry(seed = 5, { reach = 0.66, stretch = null } = {}) {
+  const r = 0.9 + reach * 0.3;
+  const geo = shadeByHeight(merge([blob(r, 0, 0.08, 0, seed)]), 0.58, 1.22, 0.16, seed);
+  if (stretch) geo.scale(stretch[0], stretch[1], stretch[2]);
+  return geo;
+}
+
+// Crown shapes of the standard broadleaf: round, broad, tall oval, then a flat
+// umbrella, a narrow column and a ragged lumpy one.
 export const STANDARD_CROWNS = [
   { seed: 5 },
   { seed: 41, lobes: 5, reach: 0.78 },
-  { seed: 73, lobes: 3, reach: 0.55, tops: 3 }
+  { seed: 73, lobes: 3, reach: 0.55, tops: 3 },
+  { seed: 97, lobes: 6, reach: 0.9, stretch: [1.15, 0.62, 1.15] },
+  { seed: 109, lobes: 3, reach: 0.4, tops: 4, stretch: [0.72, 1.35, 0.72] },
+  { seed: 131, lobes: 7, reach: 0.82, tops: 2, stretch: [1.0, 0.85, 1.0] }
 ];
 
 export const BUSH_VARIANTS = 3;
@@ -141,8 +201,8 @@ export function buildBoulderGeometry(variant) {
 }
 
 // One skirt of a pine from y=0 to `height`: a notched, drooping rim.
-export function buildPineTierGeometry(radius, height, seed) {
-  const SIDES = 11;
+export function buildPineTierGeometry(radius, height, seed, sides = 11) {
+  const SIDES = sides;
   const pos = [];
   const col = [];
   const rim = [];
@@ -275,14 +335,28 @@ export const DEAD_TREE_STYLES = [
 ];
 
 // Recursive dead tree (the campaign screen's skeleton), base at y = 0.
-export function buildDeadTreeGeometry(variant) {
+// `hi` (tier 0): round 8-sided limbs and two small twigs on every limb tip,
+// drawn from their own rng so the main skeleton stays exactly the same.
+export function buildDeadTreeGeometry(variant, hi = false) {
   const style = DEAD_TREE_STYLES[variant % DEAD_TREE_STYLES.length];
   const mm = new MergedMesh();
   const rng = seededRng((0xD00D + variant * 7919) >>> 0);
+  const rngTwig = seededRng((0xBEEF + variant * 104729) >>> 0);
   const limb = (from, dir, len, r, depth) => {
     const to = [from[0] + dir[0] * len, from[1] + dir[1] * len, from[2] + dir[2] * len];
     // Each limb ends a bit inside its children, so joints never show a gap.
-    mm.strut(from, to, r, 0x2e2822, 5, r * 0.6);
+    mm.strut(from, to, r, 0x2e2822, hi ? 8 : 5, r * 0.6);
+    if (hi && depth <= 1) {
+      for (let t = 0; t < 2; t++) {
+        const f = 0.4 + 0.25 * t;
+        const p = [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f, from[2] + (to[2] - from[2]) * f];
+        const d = [dir[0] + (rngTwig() - 0.5) * 1.8, dir[1] * 0.6 + 0.35, dir[2] + (rngTwig() - 0.5) * 1.8];
+        const dl = Math.hypot(d[0], d[1], d[2]) || 1;
+        const tl = len * 0.5;
+        mm.strut(p, [p[0] + d[0] / dl * tl, p[1] + d[1] / dl * tl, p[2] + d[2] / dl * tl],
+          r * 0.5, 0x2e2822, 5, r * 0.12);
+      }
+    }
     if (depth <= 0) return;
     const n = depth > 1 ? 2 : (rng() < 0.5 ? 1 : 2);
     for (let i = 0; i < n; i++) {

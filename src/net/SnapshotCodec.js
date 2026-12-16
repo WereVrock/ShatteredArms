@@ -3,7 +3,7 @@
 //
 // Not sent (both sides derive it deterministically from the shared
 // scenario): maxHp, maxMorale, unitTypeDef, formationOffset, formationRank,
-// teamId, isUndead, config values.
+// teamId, config values.
 //
 // Sent: everything mutable that the renderer, the input layer, the HUD,
 // or BattleFlowController read.
@@ -71,7 +71,9 @@ export class SnapshotCodec {
           bd: s.bowDrawMaxTicks || undefined,
           pn: s.panic > 0 ? r3(s.panic) : undefined,
           cd: s.chargeActive ? 1 : undefined,
-          ra: s.rootActive ? 1 : undefined
+          ra: s.rootActive ? 1 : undefined,
+          tf: s.twinFront ? 1 : undefined,
+          sf: s.shieldFront ? 1 : undefined
         }))
       }))
     });
@@ -155,6 +157,8 @@ static decode(json, unitsById) {
         soldier.panic = sd.pn ?? 0;
         soldier.chargeActive = sd.cd === 1;
         soldier.rootActive = sd.ra === 1;
+        soldier.twinFront = sd.tf === 1;
+        soldier.shieldFront = sd.sf === 1;
         soldier.beastDetached = sd.cd === 1;
       }
     }

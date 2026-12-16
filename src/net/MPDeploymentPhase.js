@@ -23,6 +23,8 @@
 // DeploymentZoneView in main.js, same as SP. This class only owns state
 // and the countdown timer UI.
 
+import { snapshotUnits, restoreUnits, separateGroup } from '../deployment/DeploymentSeparation.js';
+
 export class MPDeploymentPhase {
   // @param simulation       the live BattleSimulation
   // @param opts.myTeamId    the team this peer controls
@@ -108,6 +110,7 @@ export class MPDeploymentPhase {
       if (this.myZone && !this.myZone.contains(m.x, m.z)) return;
     }
 
+    const snaps = snapshotUnits(moves.map(m => m.unit));
     for (const m of moves) {
       const u = m.unit;
       if (m.widthUnits) {
@@ -115,6 +118,11 @@ export class MPDeploymentPhase {
       } else {
         u.issueInstantMoveOrder(m.x, m.z, m.facing ?? u.formationFacing);
       }
+      if (this.myZone) this.myZone.fitUnit(u);
+    }
+    // Never leave units standing inside each other: undo the drag if no free spot.
+    if (!separateGroup(moves.map(m => m.unit), this.simulation.units, () => this.myZone)) {
+      restoreUnits(snaps);
     }
   }
 

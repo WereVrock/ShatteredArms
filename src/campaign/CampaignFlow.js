@@ -9,6 +9,7 @@ import { generateAIRoster, processAISurvivors } from './CampaignBattleBuilder.js
 import { aliveRankAndFile, countAfterOfficerLosses, escapedRankAndFile, officerXpShare } from './OfficerOutcome.js';
 import { CampaignConfig } from './CampaignConfig.js';
 import { UnitTypes } from '../config/UnitTypes.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 import { UnitFamilies, armyRaceId, GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS } from './UnitFamilies.js';
 import { isGauntletEligible, fillRatesClose, fillRateOf, runGauntlet, eliteTypeIdFor } from './CampaignGauntlet.js';
 import { unitIconSvg } from '../ui/UnitIcon.js';
@@ -36,6 +37,7 @@ import {
 } from './CampaignScore.js';
 import { HighscoreApi } from '../net/HighscoreApi.js';
 import { SnapshotCodec } from '../net/SnapshotCodec.js';
+import { fastBattleBonus } from './FastBattleBonus.js';
 import { CampaignSession } from './CampaignSession.js';
 import { CampaignCampView } from '../render/CampaignCampView.js';
 import { CampaignFaction } from './CampaignFaction.js';
@@ -537,17 +539,11 @@ if (this.campToggle) this.campToggle.hide();
   // unavailable — in that case resuming falls back to start-of-battle,
   // identical to non-easy behavior.
   //
-  // TODO: wire src/net/SnapshotCodec.js (the MP serializer) once its
-  // interface is confirmed. Until then this stays a no-op so the safe
-  // "save the campaign slot" behavior ships without inventing a second
-  // serializer.
   _captureBattleSnapshot(state, simulation) {
     if (!simulation || !simulation.units) return null;
     try {
-      // SnapshotCodec.encode takes (units, tick). simulation.tick is the
-      // current tick counter if present; we fall back to 0 which is fine
-      // — resume does not need the exact tick, only soldier state.
-      const tick = typeof simulation.tick === 'number' ? simulation.tick : 0;
+      // Preserve elapsed battle time as well as soldier state.
+      const tick = simulation._tick || 0;
       return SnapshotCodec.encode(simulation.units, tick);
     } catch (e) {
       console.warn('[campaign] failed to capture battle snapshot', e);
@@ -715,9 +711,7 @@ _showChampionPicker(state) {
     state.mercenaryCaptain = true;
     if (def.startingUnit) {
       const su = def.startingUnit;
-      const entry = CampaignRoster.addUnit(
-        state.roster, su.typeId, !!su.isUndead
-      );
+      const entry = CampaignRoster.addUnit(state.roster, su.typeId);
       if (entry && su.level) entry.level = su.level;
     }
     state.phase = 'pick-difficulty';
@@ -751,6 +745,7 @@ _showChampionPicker(state) {
 
   // Called from main.js's battle-end callback.
   handleBattleEnded(state, simulation) {
+    state.gold += fastBattleBonus(simulation._tick);
     // No mid-battle state can survive past this point — the battle has
     // ended and the player is in a picker or game-over screen.
     state.battleSnapshot = null;
@@ -1164,7 +1159,7 @@ _showDifficultyPicker(state) {
         const price = this._priceOfOffer(chosenOffer, state.champion?.costMultipliers || null);
         if (price > state.gold) return; // safety: disabled cards shouldn't fire anyway
         state.gold -= price;
-        CampaignRoster.addUnit(state.roster, chosenOffer.typeId, chosenOffer.isUndead);
+        CampaignRoster.addUnit(state.roster, chosenOffer.typeId);
         pickState.picksRemaining -= 1;
         pickState.currentOffer = pickState.picksRemaining > 0
           ? this._rollInitialOffer(state)
@@ -1382,7 +1377,7 @@ _showDifficultyPicker(state) {
         const price = this._priceOfOffer(offer, state.champion?.costMultipliers || null);
         if (price > state.gold) return;
         state.gold -= price;
-        const bought = CampaignRoster.addUnit(state.roster, offer.typeId, offer.isUndead);
+        const bought = CampaignRoster.addUnit(state.roster, offer.typeId);
         CampaignArmy.placeNew(state.roster, bought, CampaignArmy.capFor(state.champion));
         state.rewardOptions.splice(idx, 1);
         CampaignState.save(state);
@@ -1442,10 +1437,9 @@ _showDifficultyPicker(state) {
       name: typeDef.displayName,
       description: `${entry.aliveCount} soldiers, ${rate}% strength → `
         + `winner becomes ${eliteDef ? eliteDef.displayName : 'an elite'}`,
-      imageHtml: unitIconSvg(typeDef, false),
-      ...this._optionalPower(typeDef, false, entry.aliveCount),
+      imageHtml: unitIconSvg(typeDef),
+      ...this._optionalPower(typeDef, entry.aliveCount),
       typeId: entry.typeId,
-      isUndead: false,
       aliveCount: entry.aliveCount,
       maxCount: entry.maxCount,
       teamId: 'blue'
@@ -1508,7 +1502,6 @@ _showReinforcePicker(state) {
     // most one base unit's worth of soldiers (see UnitSize).
     const priceOf = (entry) => computeUnitPrice({
       typeDef: UnitTypes[entry.typeId],
-      isUndead: entry.isUndead,
       aliveCount: baseSizeOf(entry),
       championCostMultipliers: costModifiers
     });
@@ -1518,18 +1511,17 @@ _showReinforcePicker(state) {
       const price = priceOf(entry);
       const gain = reinforceAmount(entry);
       const baseName = entry.customName
-        || (entry.isUndead ? `Skeleton ${typeDef.displayName}` : typeDef.displayName);
+        || typeDef.displayName;
       const name = CampaignArmy.isFielded(entry) ? baseName : `${baseName} (reserve)`;
 
       return {
         id: entry.id,
         name,
         description: `${entry.aliveCount} / ${entry.maxCount} (+${gain}) \u2014 ${price} gold`,
-        imageHtml: unitIconSvg(typeDef, entry.isUndead),
+        imageHtml: unitIconSvg(typeDef),
         disabled: price > state.gold,
-        ...this._optionalPower(typeDef, entry.isUndead, entry.aliveCount),
+        ...this._optionalPower(typeDef, entry.aliveCount),
         typeId: entry.typeId,
-        isUndead: entry.isUndead,
         aliveCount: entry.aliveCount,
         maxCount: entry.maxCount,
         teamId: 'blue'
@@ -1576,7 +1568,6 @@ _showReinforcePicker(state) {
     const costModifiers = state.champion?.costMultipliers || null;
     const priceOf = (entry) => computeUnitPrice({
       typeDef: UnitTypes[entry.typeId],
-      isUndead: entry.isUndead,
       aliveCount: previewUpgrade(entry).added,
       championCostMultipliers: costModifiers
     });
@@ -1590,17 +1581,16 @@ _showReinforcePicker(state) {
       const typeDef = UnitTypes[entry.typeId];
       const plan = previewUpgrade(entry);
       const price = priceOf(entry);
-      const baseName = entry.isUndead ? `Skeleton ${typeDef.displayName}` : typeDef.displayName;
+      const baseName = typeDef.displayName;
       const name = CampaignArmy.isFielded(entry) ? baseName : `${baseName} (reserve)`;
       return {
         id: entry.id,
         name,
         description: `${entry.maxCount} \u2192 ${plan.maxCount} soldiers \u2014 ${price} gold`,
-        imageHtml: unitIconSvg(typeDef, entry.isUndead),
+        imageHtml: unitIconSvg(typeDef),
         disabled: price > state.gold,
-        ...this._optionalPower(typeDef, entry.isUndead, entry.aliveCount),
+        ...this._optionalPower(typeDef, entry.aliveCount),
         typeId: entry.typeId,
-        isUndead: entry.isUndead,
         aliveCount: entry.aliveCount,
         maxCount: entry.maxCount,
         level: earnsUnitXp(entry) ? entry.level : undefined,
@@ -1684,11 +1674,10 @@ _showGameOver(state, opts = {}) {
     const size = CampaignConfig.defaultSizes[offer.typeId];
     const price = computeUnitPrice({
       typeDef,
-      isUndead: offer.isUndead,
       aliveCount: size,
       championCostMultipliers: costModifiers
     });
-    const name = offer.isUndead ? `Skeleton ${baseName}` : baseName;
+    const name = baseName;
     const statLine = `${size} soldiers — ${price} gold`;
     const description = prefix ? `${prefix} ${statLine}` : statLine;
 
@@ -1696,10 +1685,9 @@ _showGameOver(state, opts = {}) {
       id,
       name,
       description,
-      imageHtml: unitIconSvg(typeDef, offer.isUndead),
-      ...this._optionalPower(typeDef, offer.isUndead, size),
+      imageHtml: unitIconSvg(typeDef),
+      ...this._optionalPower(typeDef, size),
       typeId: offer.typeId,
-      isUndead: offer.isUndead,
       aliveCount: size,
       maxCount: size,
       teamId: 'blue'
@@ -1711,7 +1699,6 @@ _priceOfOffer(offer, costModifiers = null) {
     const size = CampaignConfig.defaultSizes[offer.typeId];
     return computeUnitPrice({
       typeDef,
-      isUndead: offer.isUndead,
       aliveCount: size,
       championCostMultipliers: costModifiers
     });
@@ -1807,7 +1794,7 @@ _buildInfoElement(state) {
     // customName wins when present: the champion's retinue entry reads as
     // the champion's name rather than the unit type's default label.
     const baseName = entry.customName || typeDef.displayName;
-    const name = entry.isUndead ? `Skeleton ${baseName}` : baseName;
+    const name = baseName;
     const depleted = entry.aliveCount < entry.maxCount;
 
     const card = document.createElement('div');
@@ -1825,7 +1812,7 @@ _buildInfoElement(state) {
 
     const icon = document.createElement('div');
     icon.className = 'campaign-info-card-icon';
-    icon.innerHTML = unitIconSvg(typeDef, entry.isUndead);
+    icon.innerHTML = unitIconSvg(typeDef);
     attachRankBadge(icon, earnsUnitXp(entry) ? entry.level : 1);
     card.appendChild(icon);
 
@@ -1849,12 +1836,11 @@ _buildInfoElement(state) {
   // it is off. The campaign shows prices in the description text, so this
   // is off by default; the hook is kept so a future "show both" toggle is
   // trivial.
-  _optionalPower(typeDef, isUndead, aliveCount) {
+  _optionalPower(typeDef, aliveCount) {
     if (!this.showPower) return {};
     const preview = buildPreviewUnit({
       id: 'card-preview',
       typeDef,
-      isUndead,
       aliveCount,
       maxCount: aliveCount,
       teamId: 'blue'
@@ -1878,7 +1864,6 @@ _buildInfoElement(state) {
     const preview = buildPreviewUnit({
       id: cardDef.id,
       typeDef,
-      isUndead: cardDef.isUndead,
       aliveCount: cardDef.aliveCount,
       maxCount: cardDef.maxCount,
       teamId: cardDef.teamId || 'blue'
@@ -1886,7 +1871,7 @@ _buildInfoElement(state) {
     // Roster entries carry a name and veterancy; shop offers do not. Copy
     // them onto the preview so UnitInfoPanel shows the Veterancy section.
     if (cardDef.customName) preview.customName = cardDef.customName;
-    if (!cardDef.isUndead
+    if (!isUndeadType(typeDef)
         && (typeof cardDef.level === 'number' || typeof cardDef.xp === 'number')) {
       const level = Math.max(1, Math.floor(cardDef.level || 1));
       const levelFloor = UNIT_LEVEL_THRESHOLDS[

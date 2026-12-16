@@ -172,7 +172,7 @@ export function buildSurfaceMaskTexture(terrain, ix0, iz0, w, h) {
         : type === TerrainType.SAND ? 1
           : type === TerrainType.ROCKY ? 2
             : type === TerrainType.ROAD_STONE ? 3
-              : type === TerrainType.VOLCANO ? 2 : -1;
+              : (type === TerrainType.VOLCANO || type === TerrainType.CLIFF) ? 2 : -1;
       if (channel >= 0) data[(z * w + x) * 4 + channel] = 255;
     }
   }
@@ -180,6 +180,28 @@ export function buildSurfaceMaskTexture(terrain, ix0, iz0, w, h) {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Where nobody can go: blocked cells (water, cliff) and ground cut off from the
+// armies (a plateau no ramp reaches, a lake island). Red channel, same cell
+// window as the surface mask; the contour lines read it (TerrainSurfaceView).
+export function buildReachMaskTexture(terrain, ix0, iz0, w, h) {
+  const data = new Uint8Array(w * h * 4);
+  for (let z = 0; z < h; z++) {
+    for (let x = 0; x < w; x++) {
+      const cx = ix0 + x, cz = iz0 + z;
+      const type = terrain.types[cz * terrain.cols + cx];
+      const cut = terrain._blockedType[type] === 1 ||
+        !terrain.isReachable(terrain.cellCenterX(cx), terrain.cellCenterZ(cz));
+      if (cut) data[(z * w + x) * 4] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
   tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;

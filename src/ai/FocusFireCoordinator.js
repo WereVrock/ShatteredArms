@@ -12,7 +12,7 @@
 // chosen enemy unit, per the existing focus-target branch in
 // TargetingSystem.update(). Re-picking a team-wide focus target this way
 // concentrates fire without adding a second competing targeting system.
-import { isCrewUnit } from './SpecialUnitTactics.js';
+import { isCrewUnit, isLiveHerd } from './SpecialUnitTactics.js';
 import { AIConfig } from '../config/AIConfig.js';
 import { CombatConfig, WeaponMatchup } from '../config/CombatConfig.js';
 import { getRangedRange } from '../config/UnitClasses.js';
@@ -235,6 +235,12 @@ export class FocusFireCoordinator {
     // in the pool — no target is better than a wasted one.
     const worthwhile = pool.filter(e => !this._regenOutpacesFire(archerUnits, e));
     if (worthwhile.length > 0) pool = worthwhile;
+
+    // A chargob herd: shoot the handlers (an archer's focus has no part, so
+    // it means the handlers). They stand behind their beasts, which the
+    // swords and spears are busy with; once they die the beasts break loose.
+    const herds = pool.filter(isLiveHerd);
+    if (herds.length > 0) return this._nearestToArcherCentroid(herds, archerUnits);
 
     // Tier handicap: some tiers prefer the simplest possible target
     // picker — nearest by archer centroid, no wounded/unshielded

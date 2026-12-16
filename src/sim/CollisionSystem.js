@@ -1,5 +1,6 @@
 import { CombatConfig } from '../config/CombatConfig.js';
 import { ChargobBody } from './ChargobBody.js';
+import { CorpseRules } from './CorpseRules.js';
 import { CavalryRideThrough } from './CavalryRideThrough.js';
 
 // Physical collision between soldiers. Runs after MovementSystem so that any
@@ -181,9 +182,11 @@ export class CollisionSystem {
   _blockByCorpses(allSoldiers, defaultRadius) {
     const corpses = this._corpses;
     corpses.length = 0;
+    // Corpses fade away within a second unless "Permanent corpses" is on.
+    if (!CorpseRules.permanent) return;
     for (let i = 0; i < allSoldiers.length; i++) {
       const s = allSoldiers[i];
-      if (s.unitTypeDef.chargobBeast === true && !s.isAlive()) corpses.push(s);
+      if (!s.isAlive() && ChargobBody.isBody(s)) corpses.push(s);
     }
     if (corpses.length === 0) return;
 

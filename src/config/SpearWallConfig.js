@@ -110,8 +110,8 @@ export const SpearWallConfig = {
   // still. This is deliberate: a soldier actively swinging is not
   // planting, and the terrain penalty should not vanish mid-fight.
   //
-  // 30 ticks = 2 s at 15 Hz.
-  stationaryPlantTicks: 30,
+  // 60 ticks = 4 s at 15 Hz.
+  stationaryPlantTicks: 60,
   // Only rank 0 (frontline) can benefit. Back ranks stay as their terrain
   // dictates — they are depth, not contact, and the wall is the front.
   stationaryPlantMaxRank: 0,

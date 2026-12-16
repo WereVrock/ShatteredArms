@@ -186,6 +186,7 @@ _updateSpearHandling(soldier) {
     // A friendly in front of the shaft forces the spear up, whether or not
     // the soldier is turning, and now also while fighting.
     const touching = SpearFriendlyContact.isTouchingFriendly(soldier, nearby);
+    if (touching && isSpear) this._sidestepFromShield(soldier, nearby);
 
     // Stationary plant override. A FRONTLINE spearman who has stood still
     // for stationaryPlantTicks has found footing for his shaft even on
@@ -201,7 +202,10 @@ _updateSpearHandling(soldier) {
 
     // mustHold: touching always raises. Terrain raise is overridden by the
     // stationary plant.
-    const mustHold = touching || (terrainRaise && !plantedOverride);
+    // Long spearmen with the stance shield carry the spear up while running.
+    const runningRaise = isSpear && !inMelee && soldier.gaitRunning === true &&
+      soldier.unitTypeDef.shieldStance === true;
+    const mustHold = touching || runningRaise || (terrainRaise && !plantedOverride);
 
     switch (soldier.spearRaiseState) {
       case 'lowered': {
@@ -268,6 +272,23 @@ _updateSpearHandling(soldier) {
   // nothing nearby to sweep through.
 _wouldClipFriendly(soldier, diff, nearby) {
     return SpearFriendlyContact.wouldSweepThroughFriendly(soldier, diff, nearby);
+  }
+
+  // A long spear touching a friend's shield tries to find a better spot: a
+  // small step sideways, away from that shield, never far from his slot.
+  _sidestepFromShield(soldier, nearby) {
+    if (soldier.unitTypeDef.shieldStance !== true || soldier.state === 'engaged') return;
+    const rel = SpearFriendlyContact.shieldTouchRel(soldier, nearby);
+    if (rel === null) return;
+    const cfg = CombatConfig.shieldStance;
+    const slot = soldier.formationSlot;
+    // Right of the facing is (cos f, -sin f); the shield is on that side when rel > 0.
+    const side = (Math.abs(rel) < 0.02 ? ((soldier.id & 1) ? 1 : -1) : -Math.sign(rel));
+    const nx = soldier.pos.x + Math.cos(soldier.facing) * side * cfg.sidestepStep;
+    const nz = soldier.pos.z - Math.sin(soldier.facing) * side * cfg.sidestepStep;
+    if (slot && Math.hypot(nx - slot.x, nz - slot.z) > cfg.sidestepMax) return;
+    soldier.pos.x = nx;
+    soldier.pos.z = nz;
   }
 
   _normalizeAngle(a) {

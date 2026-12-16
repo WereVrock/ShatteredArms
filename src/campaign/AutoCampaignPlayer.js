@@ -26,7 +26,7 @@ function commitMercenaryCaptains(state) {
   state.mercenaryCaptain = true;
   if (def && def.startingUnit) {
     const su = def.startingUnit;
-    const entry = CampaignRoster.addUnit(state.roster, su.typeId, !!su.isUndead);
+    const entry = CampaignRoster.addUnit(state.roster, su.typeId);
     if (entry && su.level) entry.level = su.level;
   }
 }

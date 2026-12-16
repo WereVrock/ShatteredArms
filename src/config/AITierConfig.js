@@ -289,3 +289,19 @@ AITierConfig.experimental = {
   cavFlankGuard: true,          // FlankerBehavior: a cav stands guard where enemy cav is off our line end; charges it when it engages or is weaker
   // Tried, no measurable gain (kept off): reserveTiming, runUnderFire, cavRearCharge, cavCounterCharge.
 };
+
+// ===== Feral tier =====
+// No line, no tactics: every unit walks at its nearest enemy (src/ai/FeralAI.js).
+// BattleAI builds a FeralAI instead of a TeamAI for it. Custom Battle and
+// scenarios only: BattleAI never takes it from the global preference, so
+// campaign and saga battles cannot get it.
+//   feral                 -> BattleAI: use FeralAI for this tier.
+//   feralAlertRangeMult   -> run range multiplier while any own unit is under attack.
+//   feralHysteresisSeconds-> how long the multiplier lasts after the last loss.
+AITierConfig.feral = {
+  ...AITierConfig.best_possible,
+  feral: true,
+  decisionIntervalTicks: 15,
+  feralAlertRangeMult: 2,
+  feralHysteresisSeconds: 15
+};

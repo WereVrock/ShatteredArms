@@ -13,6 +13,7 @@
 //   hand  — gripped in the hand that is not holding the sword, tilted
 //           outward away from the body (used when that hand is free).
 import * as THREE from 'three';
+import { addSkeletonSkullT0 } from './SkeletonBodyT0.js';
 
 const WOOD = 0x7a5530;
 const WOOD_DARK = 0x573a20;
@@ -57,20 +58,20 @@ export function backPoleAxis(captain) {
 }
 
 // add(geometry, colour, [x, y, z, rx, ry, rz]).
-export function addSkullPole(add, captain, heldInHand) {
-  if (heldInHand) return addHandSkullPole(add, captain);
+export function addSkullPole(add, captain, heldInHand, t0 = false) {
+  if (heldInHand) return addHandSkullPole(add, captain, t0);
   const { along, length } = backPoleAxis(captain);
 
   const [, py, pz] = along(length / 2);
   add(new THREE.CylinderGeometry(0.016, POLE_R, length, 6), WOOD, [0, py, pz, -LEAN, 0, 0]);
 
   const [, ty, tz] = along(length);
-  addPoleHead(add, captain, 0, ty, tz, 0);
+  addPoleHead(add, captain, 0, ty, tz, 0, t0);
 }
 
 // Gripped in the free hand, leaning away from the body as it rises so it
 // clears the hip and shoulder instead of crossing through them.
-function addHandSkullPole(add, captain) {
+function addHandSkullPole(add, captain, t0) {
   const length = captain ? 0.72 : 0.70;
   const along = (d) => [
     HAND_X - d * Math.sin(HAND_OUT_LEAN),
@@ -85,15 +86,15 @@ function addHandSkullPole(add, captain) {
   add(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 6), CORD, [HAND_X, HAND_Y, HAND_Z, 0, 0, HAND_OUT_LEAN]);
 
   const [tx, ty, tz] = along(length);
-  addPoleHead(add, captain, tx, ty, tz, HAND_OUT_LEAN);
+  addPoleHead(add, captain, tx, ty, tz, HAND_OUT_LEAN, t0);
 }
 
 // The pole's top: a single skull for a lieutenant, a T-crossbar of three for
 // a captain. `tilt` is the pole's own lean (rz) so the crossbar stays
 // perpendicular to the shaft in both carrying modes.
-function addPoleHead(add, captain, x, y, z, tilt) {
+function addPoleHead(add, captain, x, y, z, tilt, t0) {
   if (!captain) {
-    addSkull(add, x, y + SKULL_R * 0.75, z, 1.12);
+    addSkull(add, x, y + SKULL_R * 0.75, z, 1.12, t0);
     return;
   }
   const half = 0.19;
@@ -101,12 +102,13 @@ function addPoleHead(add, captain, x, y, z, tilt) {
     [x, y, z, 0, 0, Math.PI / 2 + tilt]);
   add(new THREE.BoxGeometry(0.048, 0.048, 0.048), CORD, [x, y, z]);
   for (const d of [-half, 0, half]) {
-    addSkull(add, x + d * Math.cos(tilt), y + SKULL_R * 0.85 + d * Math.sin(tilt), z, d === 0 ? 1.12 : 0.95);
+    addSkull(add, x + d * Math.cos(tilt), y + SKULL_R * 0.85 + d * Math.sin(tilt), z, d === 0 ? 1.12 : 0.95, t0);
   }
 }
 
 // A skull facing +Z, centred on (x, y, z).
-function addSkull(add, x, y, z, scale) {
+function addSkull(add, x, y, z, scale, t0) {
+  if (t0) return addSkeletonSkullT0(add, x, y, z, scale * 0.5, BONE, SOCKET);
   const r = SKULL_R * scale;
   const cranium = new THREE.SphereGeometry(r, 9, 7);
   cranium.scale(1, 0.95, 1.05);

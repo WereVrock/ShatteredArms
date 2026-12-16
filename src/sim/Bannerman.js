@@ -67,8 +67,9 @@ export const Bannerman = {
   // True when `unitTypeDef` should get the extra banner-carrier seat.
   // Crew-served weapons pair every soldier into a shooter/carrier cell
   // with no room for a third role, so they're excluded outright.
-  eligible(unitTypeDef, isUndead, size) {
-    if (isUndead || !unitTypeDef || unitTypeDef.crew) return false;
+  // Skeletons are not the banner race, so they never qualify.
+  eligible(unitTypeDef, size) {
+    if (!unitTypeDef || unitTypeDef.crew || unitTypeDef.noBanner) return false;
     if (size < BannerConfig.minUnitSize) return false;
     return raceOf(unitTypeDef).id === BannerConfig.race;
   },

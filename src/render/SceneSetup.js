@@ -5,6 +5,7 @@ import { watchContextLoss } from './ContextRecovery.js';
 import { HorizonView } from './HorizonView.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { viewRangeFor, clampZoom, zoomStepScale } from './ViewRange.js';
+import { tacticalBlendFor, tacticalRect, tacticalFitDistance, tacticalZoomFor, tacticalCenter } from './TacticalFraming.js';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { BiomeVisuals } from '../config/BiomeVisuals.js';
 import { BiomeTint, DEFAULT_TREE_TINT } from '../config/BiomeTint.js';
@@ -212,6 +213,9 @@ export class SceneSetup {
     this.cameraTarget = { x: target.x, z: target.z };
     this.cameraDistance = options.cameraDistance ?? 14;
     this.cameraYaw = options.cameraYaw ?? 0;
+    // 0 normal camera .. 1 tactical (map) camera; set by _updateCameraTransform.
+    this.tacticalBlend = 0;
+    this.panDistance = this.cameraDistance;
     this.cameraPitch = options.cameraPitch ?? 0.9; // radians above horizontal; ~51deg gives a real 3D read
 
     // Multiplier applied to fog.far when a biome fog density is active.
@@ -414,6 +418,7 @@ applySettings(settings) {
     const hemi = new THREE.HemisphereLight(0xbcd4ee, 0x4a5a30, 0.9);
     hemi.position.set(0, 20, 0);
     this.scene.add(hemi);
+    this.hemi = hemi;
 
     // The sun: warm-tinted directional light with shadows. Its offset from
     // the camera target comes from SUN_OFFSET.
@@ -806,6 +811,27 @@ applySettings(settings) {
     this.applyBiomeVisuals(terrain ? terrain.dominantBiome : null);
   }
 
+  // Rain: 0 = dry, 1 = downpour. Greys and darkens sky + fog, shortens the
+  // fog range a little and dims the sun. Cheap no-op unless the value moved.
+  setWetness(f) {
+    this._wetWanted = f;
+    const q = Math.round(f * 100) / 100;
+    if (q === this._wet || !this._baseSky) return;
+    this._wet = q;
+    const grade = (base, out) => {
+      const l = (base.r + base.g + base.b) / 3;
+      out.setRGB(
+        (base.r + (l - base.r) * 0.6 * q) * (1 - 0.35 * q),
+        (base.g + (l - base.g) * 0.6 * q) * (1 - 0.35 * q),
+        (base.b + (l - base.b) * 0.6 * q) * (1 - 0.3 * q));
+    };
+    if (this.scene.background && this.scene.background.isColor) grade(this._baseSky, this.scene.background);
+    if (this.scene.fog) grade(this._baseFog, this.scene.fog.color);
+    this._wetFogMul = 1 - 0.3 * q;
+    if (this.sun) this.sun.intensity = 1.15 * (1 - 0.55 * q);
+    if (this.hemi) this.hemi.intensity = 0.9 * (1 - 0.15 * q);
+  }
+
   // Per-biome fog + sky. Null resets both to the defaults used before any
   // terrain exists. Called from applyTerrain, so a Restart or a new
   // battle automatically picks up the new biome's ambience.
@@ -836,6 +862,11 @@ applySettings(settings) {
     } else {
       this._biomeFogScale = 1.0;
     }
+
+    this._baseSky = new THREE.Color(skyColor);
+    this._baseFog = new THREE.Color(this.scene.fog ? this.scene.fog.color : skyColor);
+    this._wet = -1;
+    this.setWetness(this._wetWanted || 0);
 
     // Base plane (B) — tint to the biome's grass colour, or fall back to
     // the texture setting when this biome has no override (grassland).
@@ -1178,7 +1209,34 @@ _updateCameraTransform() {
     const floor = ActiveTerrain.heightAt(this.camera.position.x, this.camera.position.z) + 4;
     if (this.camera.position.y < floor) this.camera.position.y = floor;
 
-    this.camera.lookAt(tx, gy, tz);
+    // Zoomed far out the camera glides to the tactical pose: straight above
+    // the middle of the battlefield, high enough to frame all of it, with
+    // screen-up following the yaw. The overlay in TacticalView takes over at
+    // blend 1, so the edge of the world is never on screen.
+    const blend = tacticalBlendFor(this.cameraDistance);
+    this.tacticalBlend = blend;
+    this.panDistance = this.cameraDistance;
+    if (blend > 0) {
+      const rect = tacticalRect(ActiveTerrain.get());
+      const fit = tacticalFitDistance(rect, this.cameraYaw, this.camera.aspect, this.camera.fov) /
+        tacticalZoomFor(this.cameraDistance);
+      // The view may zoom in and pan, but never past the edge of the field.
+      const mid = tacticalCenter(rect, { x: tx, z: tz }, fit, this.cameraYaw, this.camera.aspect, this.camera.fov);
+      const cam = this.camera.position;
+      cam.x += (mid.x - cam.x) * blend;
+      cam.y += (fit - cam.y) * blend;
+      cam.z += (mid.z - cam.z) * blend;
+      const lx = tx + (mid.x - tx) * blend;
+      const ly = gy * (1 - blend);
+      const lz = tz + (mid.z - tz) * blend;
+      this.panDistance = this.cameraDistance + (fit - this.cameraDistance) * blend;
+      // Screen-up blends from world up to the camera's forward direction.
+      this.camera.up.set(-Math.sin(this.cameraYaw) * blend, 1 - blend, -Math.cos(this.cameraYaw) * blend).normalize();
+      this.camera.lookAt(lx, ly, lz);
+    } else {
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(tx, gy, tz);
+    }
 
     // Keep the sun's shadow frustum centered on the camera target so a
     // scrolling battlefield stays lit and shadowed. Both the sun and its
@@ -1191,6 +1249,19 @@ _updateCameraTransform() {
       );
       this.sun.target.position.set(tx, gy, tz);
       this.sun.target.updateMatrixWorld();
+
+      // Zoomed out, the visible ground is far wider than the default 45-unit
+      // half-extent, so shadows got cut off at the frustum edge. Grow the
+      // frustum with the camera distance (capped: past that the texels get
+      // too coarse to be worth it), and push `far` out with it.
+      const extent = Math.min(260, Math.max(45, this.cameraDistance * 0.9));
+      const sc = this.sun.shadow.camera;
+      if (Math.abs(sc.right - extent) > 0.5) {
+        sc.left = -extent; sc.right = extent;
+        sc.top = extent; sc.bottom = -extent;
+        sc.far = 160 + extent * 1.5;
+        sc.updateProjectionMatrix();
+      }
     }
 
     this._updateViewRange();
@@ -1252,7 +1323,7 @@ zoomCamera(amount) {
 
     const fog = this.scene.fog;
     if (fog && fog.far < FOG_FAR_OFF * 0.5) {
-      const s = this._biomeFogScale || 1.0;
+      const s = (this._biomeFogScale || 1.0) * (this._wetFogMul || 1);
 
       // (C) Aggressive OUTER fog. Compute the distance from the camera to
       // the far corner of the playable map, then place the fog wall just

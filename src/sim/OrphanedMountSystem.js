@@ -63,8 +63,7 @@ export class OrphanedMountSystem {
       unitTypeDef: spec.sourceTypeDef,
       x: spec.pos.x,
       z: spec.pos.z,
-      facing: spec.facing || 0,
-      isUndead: false,
+      facing: spec.facing || 0
     });
 
     // Flip the body variant — the composer will skip the rider body,

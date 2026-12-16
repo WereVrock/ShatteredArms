@@ -3,8 +3,11 @@
 // `c` = { fill, stroke, cut, trim }: body, outline, holes (eye, nostril),
 // and secondary detail (mane, collar, tusks).
 
-export function beastKind(unitTypeDef, isUndead) {
+import { isUndeadType } from '../config/RaceConfig.js';
+
+export function beastKind(unitTypeDef) {
   if (!unitTypeDef) return null;
+  const isUndead = isUndeadType(unitTypeDef);
   if (unitTypeDef.chargob || unitTypeDef.mountType === 'chargob') return 'chargob';
   if (unitTypeDef.hounds || unitTypeDef.mountType === 'hound') return 'hound';
   if (!isUndead && (unitTypeDef.unitClasses || []).includes('cavalry')) return 'horse';

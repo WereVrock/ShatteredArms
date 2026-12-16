@@ -1,5 +1,6 @@
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { lancePennonSlot } from './mesh/LancePennon.js';
+import { createSkullStaff } from './mesh/SkullStaffBuilder.js';
 
 // Picks the correct procedural weapon mesh for a unit's weaponType.
 //
@@ -18,6 +19,8 @@ export class WeaponViewFactory {
 static createForWeaponType(weaponType, bodyVariant, useClub = false, teamColor = undefined, weaponModel = undefined) {
     // A unit type's own look (UnitTypes `weaponModel`) on a shared combat type.
     if (weaponModel === 'battleAxe') return SoldierMeshFactory.createBattleAxe();
+    // Animator's staff (Animated race, see Animators.js).
+    if (weaponModel === 'skullStaff') return createSkullStaff();
     // The goblin family (goblin / goblinElite) shares the small-kit
     // weapon meshes. Elite is a cosmetic rank-up on the same frame, so
     // the same goblin spear / shortbow / crude sword apply.

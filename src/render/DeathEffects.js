@@ -15,6 +15,8 @@ import { BloodPoolField } from './BloodEffects.js';
 import { GoreCuts } from './gore/GoreCuts.js';
 import { bipedFallYaw } from './CorpseGroundFit.js';
 import { raceOfSoldier } from '../config/RaceConfig.js';
+import { BoneBurst } from './BoneBurst.js';
+import { SkeletonCollapse } from './SkeletonCollapse.js';
 
 const HORSE_FLEE_CHANCE = 0.15;
 const GREEN_BLOOD_RACE_IDS = new Set(['goblin', 'hobgoblin']);
@@ -22,9 +24,11 @@ const GREEN_BLOOD_RACE_IDS = new Set(['goblin', 'hobgoblin']);
 // Chance per weapon type that it sticks in the ground. Others never do.
 const STICK_CHANCE = { spear: 0.40, shortSpear: 0.40, lance: 0.40, sword: 0.25 };
 const MAX_PLANTED = 400;          // oldest disappear beyond this
+const MAX_BONE_BURSTS = 160;      // piles of bones left on the field
 const DROP_SECONDS = 0.38;
 const QUIVER_SECONDS = 0.45;
 const BURY_DEPTH = 0.20;
+const BURY_DEPTH_SWORD = 0.08;    // a sword only bites in a hand's width
 const MAX_LEAN_RAD = 0.50;        // from vertical
 const GOBLIN_WEAPON_SCALE = 0.7;  // as in SoldierModelComposer
 
@@ -49,6 +53,7 @@ class PlantedWeapon {
     weapon.rotation.set(0, 0, 0);
     // Weapons are built along +Z, tip forward: length from hand to tip.
     this.tipLength = _box.setFromObject(weapon).max.z;
+    this.buryDepth = type.weaponType === 'sword' ? BURY_DEPTH_SWORD : BURY_DEPTH;
     this.weapon = weapon;
     this.soldierId = soldier.id;
 
@@ -65,7 +70,7 @@ class PlantedWeapon {
     // rotation.x = PI/2 points the tip straight down.
     this.endPitch = Math.PI / 2 - (Math.random() - 0.5) * 2 * MAX_LEAN_RAD;
     this.ground = ActiveTerrain.heightAt(this.x, this.z);
-    this.endY = this.ground + this.tipLength * Math.sin(this.endPitch) - BURY_DEPTH;
+    this.endY = this.ground + this.tipLength * Math.sin(this.endPitch) - this.buryDepth;
     this.age = 0;
     this.done = false;
     this._dirty = true;
@@ -200,6 +205,7 @@ export class DeathEffects {
     this.instancer = instancer;
     this.props = new Set();
     this._planted = [];
+    this._bones = [];
     this._cuts = new GoreCuts((p) => this._add(p), (p) => this._remove(p));
     this._bloodPool = new BloodPoolField(scene);
   }
@@ -230,7 +236,7 @@ export class DeathEffects {
     }
 
     const type = s.unitTypeDef;
-    const livingHorse = !!view.horseBase
+    const livingHorse =!!view.horseBase
       && (!type.mountType || type.mountType === 'beast')
       && s.bodyVariant !== 'skeleton' && !s.isThrall && !s.hideMount;
     if (livingHorse && Math.random() < HORSE_FLEE_CHANCE) {
@@ -249,8 +255,20 @@ export class DeathEffects {
       if (this._planted.length > MAX_PLANTED) this._remove(this._planted.shift());
     }
 
+    // A skeleton on foot bursts into flying bones (after the weapon roll: a planted weapon stays planted).
+    if (s.bodyVariant === 'skeleton' && !view.horseBase && !this._inWater(s)) {
+      // Its own bones when the model can be taken apart, else loose bones.
+      const fall = SkeletonCollapse.tryCreate(view);
+      if (fall) view.shattered = true;
+      const burst = fall || new BoneBurst(s);
+      this._add(burst);
+      this._bones.push(burst);
+      if (this._bones.length > MAX_BONE_BURSTS) this._remove(this._bones.shift());
+    }
+
     // Last: a weapon already planted in the ground can't leave with a hand.
-    this._cuts.add(view);
+    // (A shattered skeleton is already in pieces.)
+    if (!view.shattered) this._cuts.add(view);
   }
 
   update(dt, cameraPos) {
@@ -272,6 +290,7 @@ export class DeathEffects {
       if (prop.soldierId === soldierId) this._remove(prop);
     }
     this._planted = this._planted.filter((p) => p.soldierId !== soldierId);
+    this._bones = this._bones.filter((p) => p.soldierId !== soldierId);
   }
 
   _add(prop) {

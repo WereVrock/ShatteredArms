@@ -1,5 +1,5 @@
 // Full-screen overlay shown while the blocking scene + terrain build runs.
-// Purely visual: no logic, no progress tracking (terrain generation is a
+// No progress tracking (terrain generation is a
 // single synchronous pass, so there is nothing meaningful to sample). The
 // bar is a decorative sweep.
 //
@@ -69,6 +69,13 @@ function _injectStyle() {
       color: #6c7c92;
       text-transform: uppercase;
     }
+    #loadingScreen[data-failed] .ls-title { color: #ffb4a8; }
+    #loadingScreen[data-failed] .ls-bar,
+    #loadingScreen[data-failed] .ls-subtitle { display: none; }
+    #loadingScreen .ls-error {
+      max-width: min(36rem, 85vw); margin: 0; text-align: center;
+      overflow-wrap: anywhere; user-select: text;
+    }
   `;
   document.head.appendChild(style);
 }
@@ -106,8 +113,39 @@ function _ensure() {
   sub.textContent = 'Building terrain · placing obstacles';
   _el.appendChild(sub);
 
+  const error = document.createElement('p');
+  error.className = 'ls-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  const reload = document.createElement('button');
+  reload.type = 'button';
+  reload.textContent = 'Reload page';
+  reload.hidden = true;
+  reload.addEventListener('click', () => window.location.reload());
+  _el.append(error, reload);
+
   document.body.appendChild(_el);
   return _el;
+}
+
+function stopWatching() {
+  window.removeEventListener('error', onError);
+}
+
+function showFailure(error) {
+  console.error('Battle loading failed', error);
+  if ('failed' in _el.dataset) return;
+  stopWatching();
+  _el.dataset.failed = '';
+  _el.querySelector('.ls-title').textContent = 'Battle could not load';
+  const detail = _el.querySelector('.ls-error');
+  detail.hidden = false;
+  detail.textContent = error?.message || String(error ?? 'An unexpected error occurred.');
+  _el.querySelector('button').hidden = false;
+}
+
+function onError(event) {
+  showFailure(event.error ?? event.message);
 }
 
 export const LoadingScreen = {
@@ -115,14 +153,16 @@ export const LoadingScreen = {
   // caller can say "Loading multiplayer battle" or similar.
   show(message) {
     const el = _ensure();
-    if (typeof message === 'string' && message.length > 0) {
-      const title = el.querySelector('.ls-title');
-      if (title) title.textContent = message;
-    }
+    if ('failed' in el.dataset) return;
+    el.querySelector('.ls-title').textContent = message || 'Generating battlefield';
     el.style.display = 'flex';
+    window.addEventListener('error', onError);
   },
 
+  fail: showFailure,
+
   hide() {
-    if (_el) _el.style.display = 'none';
+    stopWatching();
+    if (_el && !('failed' in _el.dataset)) _el.style.display = 'none';
   }
 };

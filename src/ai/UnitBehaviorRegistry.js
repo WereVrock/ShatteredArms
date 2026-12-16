@@ -4,7 +4,7 @@ import { LineBehavior } from './behaviors/LineBehavior.js';
 import { SkirmisherBehavior } from './behaviors/SkirmisherBehavior.js';
 import { FlankerBehavior } from './behaviors/FlankerBehavior.js';
 import { unitTypeOf } from './behaviorUtils.js';
-import { isCavalry, isRanged } from '../config/UnitClasses.js';
+import { usesCavalryTactics as isCavalry, isRanged } from '../config/UnitClasses.js';
 
 const lineBehavior = new LineBehavior();
 const skirmisherBehavior = new SkirmisherBehavior();

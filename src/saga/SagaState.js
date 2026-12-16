@@ -14,6 +14,7 @@
 //   battle: { ... } | null,
 //   journal: [string], score
 // }
+import { migrateLegacyUndead } from '../config/SkeletonMigration.js';
 import { SagaConfig } from './SagaConfig.js';
 import { Champion } from '../campaign/Champion.js';
 import { CampaignRoster } from '../campaign/CampaignRoster.js';
@@ -32,6 +33,7 @@ export const SagaState = {
       if (!raw) return null;
       const s = JSON.parse(raw);
       if (!s || s.v !== 3) return null;
+      migrateLegacyUndead(s);
       if (s.champion) s.champion = Champion.fromJSON(s.champion);
       if (s.champion) CampaignRoster.syncChampionRetinue(s.roster, s.champion);
       return s;

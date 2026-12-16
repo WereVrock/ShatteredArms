@@ -21,7 +21,7 @@ import { SpecialUnitTactics } from '../SpecialUnitTactics.js';
 import { AIConfig } from '../../config/AIConfig.js';
 import { CombatConfig } from '../../config/CombatConfig.js';
 import { toSimSpeed } from '../../config/SpeedScale.js';
-import { isCavalry, isRanged, getRangedRange } from '../../config/UnitClasses.js';
+import { usesCavalryTactics as isCavalry, isRanged, getRangedRange } from '../../config/UnitClasses.js';
 import { centerTowardUnit, unitTypeOf } from '../behaviorUtils.js';
 import { ChargeReadiness } from '../ChargeReadiness.js';
 import { AIDebugLog } from '../AIDebugLog.js';

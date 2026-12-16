@@ -1,44 +1,79 @@
 import { TerrainType, ObstacleKind } from '../config/TerrainConfig.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { raiseBridgeCells, addBridgeParapets } from './TerrainGenerator.js';
+import { BridgeTiers, isDeckType } from './BridgeTiers.js';
 
 // Water is impassable, so after all water is painted:
-//   1. every river gets two bridges near the battle,
+//   1. every river gets at most one extra bridge near the battle (a tier
+//      below the main road's bridge; see BridgeTiers.js),
 //   2. if the two armies still cannot reach each other on foot, a causeway
 //      is laid across the narrowest water on the way,
 //   3. plants and rocks left standing in water are removed.
 
-const BRIDGE_HALF_WIDTH = 4.5;
+const CAUSEWAY_HALF_WIDTH = 3;
 const BRIDGE_OFFSETS = [-52, 62];
 
 function isWaterType(t) {
   return t === TerrainType.SHALLOW_WATER || t === TerrainType.DEEP_WATER;
 }
 
-function paintDeck(terrain, x1, z1, x2, z2, halfWidth) {
+function paintDeck(terrain, x1, z1, x2, z2, halfWidth, type) {
   const len = Math.hypot(x2 - x1, z2 - z1);
   const n = Math.max(1, Math.ceil(len));
   for (let i = 0; i <= n; i++) {
     const f = i / n;
     const x = x1 + (x2 - x1) * f, z = z1 + (z2 - z1) * f;
-    terrain.fillCircle(x, z, halfWidth, TerrainType.ROAD_STONE);
+    terrain.fillCircle(x, z, halfWidth, type);
   }
 }
 
+// Distance from (x,z) to the nearest point of any bridge in `list`.
+function nearestBridgeDist(list, x, z) {
+  let best = Infinity;
+  for (const b of list) {
+    const pts = b.pts && b.pts.length ? b.pts : [{ x: b.x1, z: b.z1 }, { x: b.x2, z: b.z2 }];
+    for (let i = 0; i < pts.length; i++) {
+      best = Math.min(best, Math.hypot(pts[i].x - x, pts[i].z - z));
+      if (i) {
+        const mx = (pts[i].x + pts[i - 1].x) / 2, mz = (pts[i].z + pts[i - 1].z) / 2;
+        best = Math.min(best, Math.hypot(mx - x, mz - z));
+      }
+    }
+  }
+  return best;
+}
+
+// Bridges closer than this to another one are not built.
+const MIN_BRIDGE_GAP = 40;
+
+// One extra bridge per river, never more. The main road's bridge (if the road
+// crosses this river) counts as the first; the extra is a tier lower, so a
+// river with no road bridge gets a plain wooden one.
 function riverBridges(terrain) {
   const bridges = [];
+  const taken = [...(terrain.roadBridges || [])];
+  const mb = CombatConfig.mapBounds;
   const focus = terrain.armyFocus;
   const mid = focus
     ? { x: (focus.a.x + focus.b.x) / 2, z: (focus.a.z + focus.b.z) / 2 }
     : { x: 0, z: 0 };
   const paths = terrain._riverPaths || [];
-  // The last path of a tributary layout joins the main river; it is short
-  // enough to walk round, but gets its crossings too where it passes by.
-  for (const path of paths) {
-    if (path.length < 10) continue;
+  paths.forEach((path, pi) => {
+    if (path.length < 10) return;
+    // Which road bridge (if any) crosses this very river?
+    let roadTier = 0;
+    for (const rb of terrain.roadBridges || []) {
+      const m = rb.pts[Math.floor(rb.pts.length / 2)];
+      const near = path.some(q => Math.hypot(q.x - m.x, q.z - m.z) < q.bankWidth + 8);
+      if (near) roadTier = Math.max(roadTier, rb.tier);
+    }
+    const tier = roadTier ? roadTier - 1 : 1;
+    if (tier < 1) return;
     const alongX = Math.abs(path[path.length - 1].x - path[0].x) >=
                    Math.abs(path[path.length - 1].z - path[0].z);
-    for (const off of BRIDGE_OFFSETS) {
+    // Try the near-army spots in turn and keep the first that fits.
+    for (let k = 0; k < BRIDGE_OFFSETS.length; k++) {
+      const off = BRIDGE_OFFSETS[(pi + k) % BRIDGE_OFFSETS.length];
       const want = (alongX ? mid.x : mid.z) + off;
       let idx = -1, best = 3;
       for (let i = 0; i < path.length; i++) {
@@ -47,16 +82,22 @@ function riverBridges(terrain) {
       }
       if (idx < 0) continue;
       const p = path[idx];
+      if (p.x < mb.minX || p.x > mb.maxX || p.z < mb.minZ || p.z > mb.maxZ) continue;
+      if (nearestBridgeDist(taken, p.x, p.z) < MIN_BRIDGE_GAP) continue;
       const a = path[Math.max(0, idx - 3)], b = path[Math.min(path.length - 1, idx + 3)];
       const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
       const nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len;
       const reach = p.bankWidth + 3.5;
-      bridges.push({
+      const cand = {
+        tier,
         x1: p.x - nx * reach, z1: p.z - nz * reach,
         x2: p.x + nx * reach, z2: p.z + nz * reach
-      });
+      };
+      bridges.push(cand);
+      taken.push(cand);
+      break;
     }
-  }
+  });
   return bridges;
 }
 
@@ -114,14 +155,17 @@ export const TerrainCrossingPass = {
     if (!hasWater) return;
 
     const bridges = riverBridges(terrain);
-    for (const b of bridges) paintDeck(terrain, b.x1, b.z1, b.x2, b.z2, BRIDGE_HALF_WIDTH);
+    for (const b of bridges) {
+      const spec = BridgeTiers[b.tier];
+      paintDeck(terrain, b.x1, b.z1, b.x2, b.z2, spec.halfWidth, spec.type);
+    }
 
     const f = terrain.armyFocus || { a: { x: 0, z: -55 }, b: { x: 0, z: 55 } };
     const water = waterOnRoute(terrain, f.a, f.b);
     for (const idx of water) {
       terrain.fillCircle(
         terrain.cellCenterX(idx % terrain.cols), terrain.cellCenterZ((idx / terrain.cols) | 0),
-        BRIDGE_HALF_WIDTH, TerrainType.ROAD_STONE);
+        CAUSEWAY_HALF_WIDTH, TerrainType.BRIDGE_WOOD);
     }
 
     if (bridges.length || water.length) {
@@ -131,8 +175,8 @@ export const TerrainCrossingPass = {
       }
       // Anything solid on a new deck would block it.
       terrain.removeObstaclesWhere(o => o.kind !== ObstacleKind.WALL &&
-        terrain.typeAt(o.x, o.z) === TerrainType.ROAD_STONE);
-      for (const b of bridges) addBridgeParapets(terrain, b, BRIDGE_HALF_WIDTH);
+        isDeckType(terrain.typeAt(o.x, o.z)));
+      for (const b of bridges) addBridgeParapets(terrain, b, 0);
     }
 
     terrain.removeObstaclesWhere(o => o.kind !== ObstacleKind.WALL &&

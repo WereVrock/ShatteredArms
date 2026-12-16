@@ -26,8 +26,9 @@
 
 import { AIConfig } from '../config/AIConfig.js';
 import { DeploymentConfig } from '../config/DeploymentConfig.js';
-import { isCavalry, isRanged } from '../config/UnitClasses.js';
+import { usesCavalryTactics as isCavalry, isRanged } from '../config/UnitClasses.js';
 import { unitTypeOf } from './behaviorUtils.js';
+import { isChargobUnit, orderLineWithChargob } from './ChargobLineOrder.js';
 
 export class BattleLineFormation {
   // Optional per-team switches, set once by TeamAI from its tier (all off for
@@ -205,17 +206,28 @@ _classify(teamUnits, rightX, rightZ) {
     // an id sort but would now be the leftmost after a lateral sort — a
     // visible asymmetry the reserve role wasn't designed for).
     // Experimental obliqueOrder: no idle reserve, every foot unit is in line.
-    const reserveCount = this._oblique ? 0 : Math.floor(frontEligible.length * AIConfig.reserveFraction);
+    // A chargob unit never goes to the reserve: it belongs in the middle of the line.
+    const herds = frontEligible.filter(isChargobUnit);
+    const foot = herds.length ? frontEligible.filter(u => !isChargobUnit(u)) : frontEligible;
+    const reserveCount = this._oblique ? 0 : Math.floor(foot.length * AIConfig.reserveFraction);
     const reserve = [];
-    const front = [];
+    let front = [];
     if (reserveCount > 0) {
-      const start = Math.floor((frontEligible.length - reserveCount) / 2);
-      for (let i = 0; i < frontEligible.length; i++) {
-        if (i >= start && i < start + reserveCount) reserve.push(frontEligible[i]);
-        else front.push(frontEligible[i]);
+      const start = Math.floor((foot.length - reserveCount) / 2);
+      for (let i = 0; i < foot.length; i++) {
+        if (i >= start && i < start + reserveCount) reserve.push(foot[i]);
+        else front.push(foot[i]);
       }
     } else {
-      front.push(...frontEligible);
+      front.push(...foot);
+    }
+    if (herds.length) {
+      front.push(...herds);
+      front.sort(byLateral);
+      front = orderLineWithChargob(front, u => {
+        const c = u.getCenter();
+        return c.x * rightX + c.z * rightZ;
+      });
     }
 
     return { front, reserve, support, flank };

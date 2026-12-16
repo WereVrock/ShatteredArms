@@ -15,12 +15,13 @@
 // Human is the default when the field is absent, but every entry below
 // declares it explicitly so the pattern is obvious for the next race.
 //
-// isUndead marks a unit as skeleton-bodied at the UNIT level (whole formation),
-// not per-soldier — set by FormationFactory, not randomly per soldier.
+// Skeletons are a faction of their own: race 'skeleton', own unit types
+// (skeletonOf below). There is no isUndead flag to pass in anywhere; Soldier
+// and Unit read it from the race (RaceConfig.isUndeadType).
 //
 // bodyVariant is an optional override for the visual body model. When
-// absent, bodyVariant is derived from race (skeleton for undead, goblin
-// for race 'goblin', blob otherwise). Set it when a unit type should
+// absent, bodyVariant is derived from race (skeleton for race 'skeleton',
+// goblin for race 'goblin', blob otherwise). Set it when a unit type should
 // render with a body model that does not match its race — e.g. a
 // hobgoblin, which shares the goblin RaceConfig entry's physical
 // modifiers (race: 'goblin') but renders with the armored hobgoblin
@@ -46,6 +47,7 @@ import { Property } from './Properties.js';
 import { CombatConfig } from './CombatConfig.js';
 import { RunConfig } from './RunConfig.js';
 import { buildCustomRaceUnitTypes } from './CustomRaceUnitTypes.js';
+import { freeFolkTypes } from './FreeFolkUnitTypes.js';
 
 // breakoffRange: world-units distance from the block's live march target
 // (destination point for a move order, enemy unit center for an attack
@@ -65,6 +67,7 @@ const spearman = {
   raisesPolearmOnTurn: true,
   hasShield: true,
   shieldSide: 'left',
+  shieldStance: true,
   spriteColor: '#c9a24b',
   discipline: 'normal',
   breakoffRange: 6.0,
@@ -177,6 +180,69 @@ function withoutShield(base, id, displayName, helmetType) {
     hasShield: false,
     shieldSide: null,
     helmetType
+  };
+}
+
+// Skeleton faction helper. Produces a copy of `base` tagged with the skeleton
+// race and named "Skeleton ...". The undead numbers (HP, speed, mass, damage
+// taken) are not repeated here: they live in CombatConfig.skeleton and
+// SkeletonDamageModifiers and apply to every soldier of an undead race.
+function skeletonOf(base, id) {
+  return {
+    ...base,
+    id,
+    displayName: `Skeleton ${base.displayName}`,
+    race: 'skeleton'
+  };
+}
+
+// Animated faction helper (experimental, gated in UnitFamilies). A raised
+// skeleton melee type of the Animated race: the same body and weapon as the
+// skeleton base, low discipline, and the Animator escort it brings behind
+// it (`animatorType`, see animatorOf). Undead numbers come from the race.
+function animatedOf(base, id, animatorType) {
+  return {
+    ...base,
+    id,
+    displayName: `Animated ${base.displayName}`,
+    race: 'animated',
+    discipline: 'low',
+    animatorType
+  };
+}
+
+// The necromancer of an animated unit ("Animator"). Stands at the back and
+// holds a skull staff, which is a reskinned club (the goblin slave's rule:
+// weaponType 'sword' drives the swing, `weaponMatchupKey: 'club'` the numbers,
+// no blade bonuses). It has no other weapon: no spear, no lance. It stays
+// behind and does not fight unless provoked, ordered or toggled (Animators.js).
+// Shieldless. Built from a shieldless base so the body (and a horse) is the
+// unit's own. `animator: true` is what Soldier reads for morale, channel and
+// the hold-back rule.
+function animatorOf(base, id) {
+  return {
+    ...base,
+    id,
+    displayName: 'Animator',
+    race: 'animated',
+    discipline: 'low',
+    hasShield: false,
+    shieldSide: null,
+    animator: true,
+    // Rides a skeleton horse whatever its escort's base (render only + terrain pace).
+    mounted: true,
+    // A living man (1.0) on a skeleton horse: the horse part of the base mass
+    // gets the skeleton weight cut (the race is not undead, so it is not applied
+    // at runtime). Same as skeleton cavalry's horse, whatever the escort's base.
+    mass: 1.0 + (horsemen.mass - 1.0) * CombatConfig.skeleton.massMult,
+    // A living man in a black robe (render/mesh/AnimatorRobe.js), not a skeleton.
+    bodyVariant: 'animator',
+    helmetType: null, // the cowl is part of the robe (AnimatorRobe.js)
+    weaponType: 'sword',
+    raisesPolearmOnTurn: false,
+    noSwordSpecialistBonuses: true,
+    weaponMatchupKey: 'club',
+    weaponModel: 'skullStaff'
   };
 }
 
@@ -810,6 +876,10 @@ const goblinChargobBeast = {
   runSpeedMult: 1.6,
   noMorale: true,
   chargobBeast: true,
+  // Flank strike: a bite into a man's flank or rear (the arcs of the flank
+  // bonus) does double damage and sweeps everyone within radius, thrown by
+  // mass (as areaStrike). Punishes going round the beasts to the handlers.
+  flankStrike: { mass: 3.5, radius: 1.6, damageMult: 2 },
   // Pierce Spearwall: not classed CAVALRY (no flanker role, no AI charge
   // readiness checks), but still interacts with SpearBrace's counter in
   // CombatResolutionSystem — at CombatConfig.brace.pierceCounterDamageMult
@@ -831,21 +901,23 @@ const goblinChargobBeast = {
 // stand behind a line of beasts (one beast per `handlersPerBeast` handlers,
 // see ChargobPack) and do not fight while a beast stands in the line.
 // baseUnitSize is the base roster size (handlers), read by RosterScaling.
-// Closed to the campaign until CampaignConfig has a size entry for it.
+// Open to the campaign (player and AI); its size comes from CampaignConfig.defaultSizes.
 const goblinChargob = goblinOf(shortSpearman, 'goblinChargob', 'Chargob Shepherds', {
   discipline: 'low',
   hasShield: false,
   shieldSide: null,
   helmetType: 'roundCap',
-  baseUnitSize: 36,
+  baseUnitSize: 27,
+  // Calibrated to roughly 4000 power at the standard size, including beasts.
+  powerScale: 3.058,
   formationSpacing: 1.1,
   preferredRows: 4,
   chargob: { beastTypeId: 'goblinChargobBeast', handlersPerBeast: 3 },
   excludesProperties: [Property.EXPENDABLE],
-  campaignPlayerAvailable: false,
-  campaignAiAvailable: false,
-  campaignAvailable: false,
-  description: 'Handlers with short spears drive savage chargob beasts, one beast to every three handlers. The beasts fight in the front line while the handlers hold back; once the last beast is gone the handlers fall back. Stress from dying handlers makes beasts bolt; a stray runs off, slows to a walk and a goblin runs to fetch it. Enemies can attack the herd, the handlers, or any single stray or charging beast. Order the handlers to goad beasts into a charge: three of them must prod a beast from behind for two seconds. A badly mauled beast may also break through on its own, and with too few handlers left the beasts break loose. Beasts are replaced in full after the battle.'
+  campaignPlayerAvailable: true,
+  campaignAiAvailable: true,
+  campaignAvailable: true,
+  description: 'Handlers with short spears drive savage chargob beasts, one beast to every three handlers. The beasts fight in the front line while the handlers hold back; once the last beast is gone the handlers fall back. Stress from dying handlers makes beasts bolt; a stray runs off, slows to a walk and a goblin runs to fetch it. Enemies can attack the herd, the handlers, or any single stray or charging beast. Order the handlers to goad beasts into a charge: three of them must prod a beast from behind for two seconds. A badly mauled beast may also break through on its own, and with too few handlers left the beasts break loose. Beasts turn on any enemy who slips past them to the handlers, and a bite into a flank or rear does double damage and hits everyone around. Beasts are replaced in full after the battle.'
 });
 
 // The beast RUNS (charge, bolting strays) at 1.2x the goblins' run, and so do
@@ -864,7 +936,7 @@ const shepherdBeast = {
 // here would be a circular module dependency.
 const {
   elfSwordsman, elfSwordsmanNoShield, elfSpearman, elfSpearmanNoShield, elfArcher, elfHorsemen,
-  dwarfWarrior, dwarfWarriorNoShield, dwarfSpearman, dwarfSpearmanNoShield,
+  dwarfWarrior, dwarfWarriorNoShield, dwarfTwinShield, dwarfSpearman, dwarfSpearmanNoShield,
   dwarfShortSpearman, dwarfShortSpearmanNoShield, dwarfCrossbowman,
   orcWarrior, orcWarriorNoShield, orcSpearman, orcSpearmanNoShield, orcArcher, orcBrute, orcBeastRider,
   trollAdult, trollJuvenile, trollYoungling
@@ -873,14 +945,27 @@ const {
   withoutShield
 });
 
+const spearmanNoShield = withoutShield(spearman, 'spearmanNoShield', 'Long Spearman (No Shield)', 'roundCap');
+const swordsmanNoShield = withoutShield(swordsman, 'swordsmanNoShield', 'Swordsman (No Shield)', 'bandedHelm');
+const horsemenNoShield = withoutShield(horsemen, 'horsemenNoShield', 'Horsemen (No Shield)', 'crestedHelm');
+
+// Animated (experimental). Animators are built from shieldless bases; the
+// animated melee types point at them through animatorType. Archers have no
+// animated form: skeleton archers do not enter the Animated army.
+const animatorSpear = animatorOf(spearmanNoShield, 'animatorSpear');
+const animatorShortSpear = animatorOf(shortSpearmanNoShield, 'animatorShortSpear');
+const animatorSword = animatorOf(swordsmanNoShield, 'animatorSword');
+const animatorHorsemen = animatorOf(horsemenNoShield, 'animatorHorsemen');
+
 export const UnitTypes = {
+  ...freeFolkTypes({ spearman, archer, horsemen }),
   spearman,
-  spearmanNoShield: withoutShield(spearman, 'spearmanNoShield', 'Long Spearman (No Shield)', 'roundCap'),
+  spearmanNoShield,
   shortSpearman,
   shortSpearmanNoShield,
 
   swordsman,
-  swordsmanNoShield: withoutShield(swordsman, 'swordsmanNoShield', 'Swordsman (No Shield)', 'bandedHelm'),
+  swordsmanNoShield,
   goblinSwordsman,
   goblinSwordsmanNoShield,
   eliteGoblinSwordsman,
@@ -915,7 +1000,33 @@ export const UnitTypes = {
   goblinChargobBeast: shepherdBeast,
 
   horsemen,
-  horsemenNoShield: withoutShield(horsemen, 'horsemenNoShield', 'Horsemen (No Shield)', 'crestedHelm'),
+  horsemenNoShield,
+
+  // Skeleton faction.
+  skeletonSpearman: skeletonOf(spearman, 'skeletonSpearman'),
+  skeletonSpearmanNoShield: skeletonOf(spearmanNoShield, 'skeletonSpearmanNoShield'),
+  skeletonShortSpearman: skeletonOf(shortSpearman, 'skeletonShortSpearman'),
+  skeletonShortSpearmanNoShield: skeletonOf(shortSpearmanNoShield, 'skeletonShortSpearmanNoShield'),
+  skeletonSwordsman: skeletonOf(swordsman, 'skeletonSwordsman'),
+  skeletonSwordsmanNoShield: skeletonOf(swordsmanNoShield, 'skeletonSwordsmanNoShield'),
+  skeletonArcher: skeletonOf(archer, 'skeletonArcher'),
+  skeletonHorsemen: skeletonOf(horsemen, 'skeletonHorsemen'),
+  skeletonHorsemenNoShield: skeletonOf(horsemenNoShield, 'skeletonHorsemenNoShield'),
+
+  // Animated faction (experimental, see AnimatorConfig.js). Campaign only,
+  // behind the experimental-features setting (UnitFamilies).
+  animatedSpearman: animatedOf(spearman, 'animatedSpearman', 'animatorSpear'),
+  animatedSpearmanNoShield: animatedOf(spearmanNoShield, 'animatedSpearmanNoShield', 'animatorSpear'),
+  animatedShortSpearman: animatedOf(shortSpearman, 'animatedShortSpearman', 'animatorShortSpear'),
+  animatedShortSpearmanNoShield: animatedOf(shortSpearmanNoShield, 'animatedShortSpearmanNoShield', 'animatorShortSpear'),
+  animatedSwordsman: animatedOf(swordsman, 'animatedSwordsman', 'animatorSword'),
+  animatedSwordsmanNoShield: animatedOf(swordsmanNoShield, 'animatedSwordsmanNoShield', 'animatorSword'),
+  animatedHorsemen: animatedOf(horsemen, 'animatedHorsemen', 'animatorHorsemen'),
+  animatedHorsemenNoShield: animatedOf(horsemenNoShield, 'animatedHorsemenNoShield', 'animatorHorsemen'),
+  animatorSpear,
+  animatorShortSpear,
+  animatorSword,
+  animatorHorsemen,
 
   // Custom Battle / multiplayer races (see the block above).
   elfSwordsman,
@@ -927,6 +1038,7 @@ export const UnitTypes = {
 
   dwarfWarrior,
   dwarfWarriorNoShield,
+  dwarfTwinShield,
   dwarfSpearman,
   dwarfSpearmanNoShield,
   dwarfShortSpearman,

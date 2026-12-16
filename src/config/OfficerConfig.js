@@ -61,6 +61,7 @@ const NAMES = {
   elfArcher: ['Legolan', 'Naivara', 'Ilmar'],
   elfHorsemen: ['Caelith', 'Vaeril', 'Anorel'],
   dwarfWarrior: ['Thorgrim', 'Brunhild', 'Dolgan'],
+  dwarfTwinShield: ['Borin', 'Ragna', 'Thrain'],
   dwarfSpearman: ['Balin', 'Hilda', 'Gimrik'],
   dwarfShortSpearman: ['Durgan', 'Helga', 'Orsik'],
   dwarfCrossbowman: ['Kharzak', 'Brynja', 'Rolf'],

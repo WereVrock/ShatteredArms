@@ -73,27 +73,55 @@ export const Races = {
     fatigueDrainMultiplier: 1.0,
     incomingDamageMultipliers: {},
 
-    // Skeleton-bodied variants of this race's units exist (see
-    // SkeletonBodyBuilder). Goblins set this false — see that entry.
-    supportsUndead: true,
-
     // Qualitative trait flags. See Properties.js. Human units carry none —
     // the empty list is declared explicitly so the field exists on every
     // race record and callers can read it without a null check.
     properties: []
   },
 
+  // Skeleton: a faction of its own (never a flagged human). Its unit types
+  // (UnitTypes.js, built by skeletonOf) carry race 'skeleton'. The record
+  // itself is neutral like the human one; the undead rules live in
+  // CombatConfig.skeleton / SkeletonDamageModifiers and are switched on by
+  // `undead: true` (Soldier reads it through isUndeadType below): forced max
+  // morale (never routs), never tires, no officers or XP, softer HP, slower
+  // on foot, light bodies, cut up by blades and arrows.
+  skeleton: {
+    id: 'skeleton',
+    displayName: 'Skeleton',
+    undead: true,
+    damageMultiplier: 1.0,
+    moveSpeedMultiplier: 1.0,
+    unitSizeMultiplier: 1.0,
+    hpMultiplier: 1.0,
+    maxMoraleMultiplier: 1.0,
+    fatigueDrainMultiplier: 1.0,
+    incomingDamageMultipliers: {},
+    properties: [Property.UNDEAD]
+  },
+
+  // Animated (experimental, see AnimatorConfig.js): raised skeletons bound to
+  // necromancer Animators. Undead for the damage tables and the body model,
+  // but NOT for morale: Animators rout like living men (the skeletons do not,
+  // they fall with their unit's rout). Sim reads `animated` for that split.
+  animated: {
+    id: 'animated',
+    displayName: 'Animated',
+    undead: true,
+    animated: true,
+    damageMultiplier: 1.0,
+    moveSpeedMultiplier: 1.0,
+    unitSizeMultiplier: 1.0,
+    hpMultiplier: 1.0,
+    maxMoraleMultiplier: 1.0,
+    fatigueDrainMultiplier: 1.0,
+    incomingDamageMultipliers: {},
+    properties: [Property.UNDEAD]
+  },
+
   goblin: {
     id: 'goblin',
     displayName: 'Goblin',
-
-    // No skeleton-bodied goblin variant exists — GoblinBodyBuilder is the
-    // only goblin body, and a "skeleton goblin" would need its own
-    // bone-mesh with goblin proportions. Until that exists, the race is
-    // declared undead-incapable: Soldier coerces isUndead to false, and
-    // CustomBattleSetup skips the skeleton toggle for goblin entries. See
-    // raceSupportsUndead at the bottom of this file.
-    supportsUndead: false,
 
     // Lower damage per soldier. A goblin unit has twice as many bodies
     // (unitSizeMultiplier 2.0), so per-UNIT output is 2 * 0.6 = 1.2x a
@@ -206,7 +234,6 @@ export const Races = {
   chargob: {
     id: 'chargob',
     displayName: 'Chargob',
-    supportsUndead: false,
     damageMultiplier: 1.8,
     moveSpeedMultiplier: 1.0,
     hpMultiplier: 1.0,
@@ -232,7 +259,6 @@ export const Races = {
   hobgoblin: {
     id: 'hobgoblin',
     displayName: 'Hobgoblin',
-    supportsUndead: false,
     damageMultiplier: 0.6,
     moveSpeedMultiplier: 1.0,
     hpMultiplier: 0.9,
@@ -258,7 +284,6 @@ export const Races = {
   elf: {
     id: 'elf',
     displayName: 'Elf',
-    supportsUndead: false,
     damageMultiplier: 1.0,
     moveSpeedMultiplier: 1.12,
     hpMultiplier: 0.7,
@@ -274,7 +299,6 @@ export const Races = {
   dwarf: {
     id: 'dwarf',
     displayName: 'Dwarf',
-    supportsUndead: false,
     damageMultiplier: 1.05,
     moveSpeedMultiplier: 0.85,
     hpMultiplier: 1.3,
@@ -305,7 +329,6 @@ export const Races = {
   orc: {
     id: 'orc',
     displayName: 'Orc',
-    supportsUndead: false,
     damageMultiplier: 1.3,
     moveSpeedMultiplier: 0.9,
     hpMultiplier: 1.65,
@@ -325,7 +348,6 @@ export const Races = {
   troll: {
     id: 'troll',
     displayName: 'Troll',
-    supportsUndead: false,
     damageMultiplier: 1.0,
     moveSpeedMultiplier: 0.95,
     hpMultiplier: 1.8,
@@ -346,7 +368,6 @@ export const Races = {
   champion: {
     id: 'champion',
     displayName: 'Champion',
-    supportsUndead: false,
     damageMultiplier: 1.0,
     moveSpeedMultiplier: 1.0,
     hpMultiplier: 1.0,
@@ -376,7 +397,6 @@ export const Races = {
   goblin_warlord_champion: {
     id: 'goblin_warlord_champion',
     displayName: 'Goblin Warlord (Champion)',
-    supportsUndead: false,
     damageMultiplier: 0.6,
     moveSpeedMultiplier: 1.0,
     hpMultiplier: 1.0,
@@ -434,14 +454,13 @@ function modifiedRace(unitTypeDef, race) {
   return derived;
 }
 
-// True when a race can field skeleton-bodied units. Races that opt out
-// (currently only goblin) still appear in the campaign and Custom Battle,
-// but never as undead — the skeleton toggle skips them, and Soldier coerces
-// any isUndead request to false. Centralized here so adding or removing a
-// race from undead support is a one-field change, not a set of scattered
-// guard conditions.
-export function raceSupportsUndead(unitTypeDef) {
-  return raceOf(unitTypeDef).supportsUndead !== false;
+// True when the unit type belongs to an undead race (today only 'skeleton').
+// The one place that answers "is this soldier a skeleton": Soldier and Unit
+// derive their `isUndead` from it, nothing passes the flag around any more.
+export function isUndeadType(unitTypeDef) {
+  // An Animator (necromancer of the Animated race) is a living man in a robe.
+  if (unitTypeDef && unitTypeDef.animator === true) return false;
+  return raceOf(unitTypeDef).undead === true;
 }
 
 // True when the race of `unitTypeDef` carries the given Property (see

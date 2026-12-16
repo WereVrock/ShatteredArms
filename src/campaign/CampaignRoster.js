@@ -10,12 +10,11 @@ import { CampaignConfig } from './CampaignConfig.js';
 //
 // All operations here are pure data manipulation. No UI, no sim.
 
-function newEntry(typeId, isUndead) {
+function newEntry(typeId) {
   const size = CampaignConfig.defaultSizes[typeId];
   return {
     id: 'camp-' + Math.random().toString(36).slice(2, 10),
     typeId,
-    isUndead: !!isUndead,
     aliveCount: size,
     maxCount: size,
     // Unit progression. XP accrues post-battle from the sum of all this
@@ -41,7 +40,6 @@ function newChampionEntry(championDef) {
   return {
     id: 'champ-' + Math.random().toString(36).slice(2, 10),
     typeId: championDef.unitTypeId,
-    isUndead: false,
     aliveCount: size,
     maxCount: size,
     hasChampion: true,
@@ -86,21 +84,21 @@ export const CampaignRoster = {
   },
 
   // Build a roster from an explicit list of unit offers, each shaped
-  // { typeId, isUndead }. Used by the sequential initial picker.
+  // { typeId }. Used by the sequential initial picker.
   fromOffers(offers) {
-    return offers.map(o => newEntry(o.typeId, o.isUndead));
+    return offers.map(o => newEntry(o.typeId));
   },
 
-  // Legacy helper: build from bare type ids (all living).
+  // Legacy helper: build from bare type ids.
   fromTypeIds(typeIds) {
-    return typeIds.map(t => newEntry(t, false));
+    return typeIds.map(t => newEntry(t));
   },
 
   // Adds a fresh unit to the roster and returns the new entry, so callers
   // that need to post-process the entry (set a starting level, tag it)
   // can do so without a second lookup.
-  addUnit(roster, typeId, isUndead) {
-    const entry = newEntry(typeId, isUndead);
+  addUnit(roster, typeId) {
+    const entry = newEntry(typeId);
     roster.push(entry);
     return entry;
   },

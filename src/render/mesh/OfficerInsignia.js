@@ -21,10 +21,12 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { mergeColoredGeometries, paint, partMatrix } from './MeshMerge.js';
-import { addSash } from './OfficerSash.js';
+import { addSash, addOrcSash } from './OfficerSash.js';
 import { addSkullPole } from './OfficerSkullPole.js';
 import { addPoleHarness } from './OfficerPoleHarness.js';
 import { clothGeometry, clothMaterial, steps } from './ClothSheet.js';
+import { orcOfficerHelmParts } from './OrcHelm.js';
+import { orcMuscle, bruteMuscle } from './OrcMuscle.js';
 
 const STEEL = 0xa4a6b2;
 const STEEL_DARK = 0x7c7e8a;
@@ -96,12 +98,27 @@ function raceFit(torso, head, depth = 1) {
 }
 FITS.elf = raceFit(0.74, 0.9);
 FITS.dwarf = raceFit(1.55, 1.16, 0.83);
-// Orc officers stay half-naked like their men: crest, cloak or sash, no plate.
+// Orc officers stay half-naked like their men: an iron orc helm, cloak or
+// hide sash, no plate.
 FITS.orc = {
   ...raceFit(1, 1.06),
   chest: [[0.17, 0.47], [0.205, 0.60], [0.268, 0.74], [0.28, 0.83], [0.2, 0.92]],
   shoulderX: 0.31, shoulderY: 0.86, backZ: -0.23, frontZ: 0.21, depth: 0.82,
-  bare: true
+  bare: true, orc: true, helmHead: 'orc', sashMuscle: orcMuscle, sashTop: 0.86
+};
+// The Orc Brute officer: the same bare-chested orc kit, re-cut to the brute's
+// wider, hunched body (OrcBodyBuilder.js ORC_LOOKS.orcBrute). The head sits
+// lower and thrust forward, so the helm and crest ride with it.
+FITS.orcBrute = {
+  ...FITS.orc,
+  k: 1.22, domeR: 0.168,
+  headY: 1.0, headZ: 0.135,
+  chest: [[0.185, 0.30], [0.192, 0.46], [0.235, 0.60], [0.30, 0.72], [0.35, 0.82], [0.315, 0.89], [0.235, 0.95], [0.175, 1.00]],
+  shoulderX: 0.37, shoulderY: 0.845, pauldronR: 0.12,
+  collarY: 0.90, collarR: 0.20,
+  tilt: 0.10, waistY: 0.46, backZ: -0.26, frontZ: 0.24, depth: 0.80,
+  bare: true, orc: true, helmHead: 'orcBrute', sashMuscle: bruteMuscle, sashTop: 0.88,
+  sashBodyFit: true
 };
 
 // The dwarf officer's plate, for the beard that has to lie on it (DwarfBeard.js).
@@ -149,6 +166,7 @@ function goblinFit(build) {
 function fitFor(bodyVariant, build) {
   if (bodyVariant === 'goblin' || bodyVariant === 'goblinSlave') return goblinFit(build);
   if (bodyVariant === 'elf' || bodyVariant === 'dwarf' || bodyVariant === 'orc') return FITS[bodyVariant];
+  if (bodyVariant === 'orcBrute') return FITS.orcBrute;
   if (bodyVariant === 'hobgoblin') return FITS.hobgoblin;
   if (bodyVariant === 'goblinElite') return FITS.elite;
   return FITS.human;
@@ -165,7 +183,7 @@ function buildKit(rank, f, heldInHand, t0) {
   };
 
   if (f.skullPole) {
-    addSkullPole(add, captain, heldInHand);
+    addSkullPole(add, captain, heldInHand, t0);
     // Without a shield the pole is carried in the hand; strapped to the back
     // it needs something to be strapped TO, so that officer wears a harness
     // vest whose board the pole is lashed against (OfficerPoleHarness.js).
@@ -181,7 +199,13 @@ function buildKit(rank, f, heldInHand, t0) {
     if (captain) addPlate(add, f, captain);
     return mergeColoredGeometries(entries);
   }
-  addHelm(add, f, captain);
+  if (f.orc) {
+    // Orc officers wear the crude iron orc cap with a rank crest on it
+    // (mesh/OrcHelm.js), not the shiny human knight helm.
+    for (const helm of orcOfficerHelmParts(f.helmHead, captain)) add(helm.geometry, helm.hex);
+  } else {
+    addHelm(add, f, captain);
+  }
 
   // ---- breastplate and shoulders (not for an addon kit) -------------------
   if (!f.addon && !f.bare) addPlate(add, f, captain);
@@ -193,12 +217,20 @@ function buildKit(rank, f, heldInHand, t0) {
       add(new THREE.TorusGeometry(f.collarR, 0.026 * f.k + 0.008, 6, 14), GOLD,
         [0, f.collarY, 0, Math.PI / 2, 0, 0], true);
     }
-    for (const side of [-1, 1]) {   // gold clasps where the cloak is pinned at the shoulders
-      add(new THREE.SphereGeometry(0.022 * f.k + 0.008, 8, 6), GOLD,
-        [side * (f.shoulderX + 0.02), f.shoulderY + 0.02, 0], true);
+    // Gold clasps pin the cloak's hoist edge to the shoulders. They sit on
+    // the cape's own top corners (cloakPoint at v=0, u=+-1), so a bare-chested
+    // orc never has two gold balls floating over his shoulders.
+    const capeR = f.shoulderX + 0.035;
+    const pinX = capeR * Math.sin(1.45);
+    const pinY = f.shoulderY + 0.03;
+    const pinZ = -capeR * Math.cos(1.45);
+    for (const side of [-1, 1]) {
+      add(new THREE.SphereGeometry(0.024 * f.k + 0.008, 8, 6), GOLD,
+        [side * pinX, pinY, pinZ], true);
     }
   } else {
-    addSash(add, f);   // ivory, right shoulder to left hip, over the plate
+    // Ivory cloth for the civilised races, cracked hide and bone for orcs.
+    if (f.orc) addOrcSash(add, f); else addSash(add, f);
   }
 
   return mergeColoredGeometries(entries);
@@ -457,19 +489,23 @@ function addPlate(add, f, captain) {
 // `tier` is the model LOD; only the skull helmet reads it (the tier-0 head is
 // a different shape). Tier 0 is falsy, so compare it, never test truthiness.
 // `clothSlot` picks the captain's cape's phase in the wind (ClothSheet.js).
-export function createOfficerInsignia(rank, bodyVariant, hasShield = false, tier = 1, clothSlot = 0, build = null) {
+// `coat` ({key, radius(y)}, SurcoatLook.surcoatFit) lifts the sash clear of a
+// surcoat worn over the armour (LOD 1000).
+export function createOfficerInsignia(rank, bodyVariant, hasShield = false, tier = 1, clothSlot = 0, build = null, coat = null) {
   // `build` is the goblin body's own proportions (GoblinBodyBuilder
   // userData.officerBuild). Unset for every other variant, which keep their
   // authored fit.
-  const f = fitFor(bodyVariant, build);
+  const stock = fitFor(bodyVariant, build);
+  const f = coat ? { ...stock, coatR: coat.radius } : stock;
   // Goblin kits are cut per build, so the build name is part of the key; the
   // other variants keep one kit each, found by identity as before.
   const variantKey = (bodyVariant === 'goblin' || bodyVariant === 'goblinSlave')
     ? `goblin.${build ? build.name : 'tall'}`
-    : Object.keys(FITS).find(k => FITS[k] === f);
+    : Object.keys(FITS).find(k => FITS[k] === stock);
+  const kitKey = coat ? `${variantKey}.coat.${coat.key}` : variantKey;
   const heldInHand = !!f.skullPole && !hasShield;
-  const t0 = f.skullHelmet && tier === 0;
-  const geo = cachedGeometry(`officer.kit.${rank}.${variantKey}.${heldInHand}.${t0}`,
+  const t0 = !!f.skullPole && tier === 0;
+  const geo = cachedGeometry(`officer.kit.${rank}.${kitKey}.${heldInHand}.${t0}`,
     () => buildKit(rank, f, heldInHand, t0));
   const material = cachedMaterial('officer.kitMat', () =>
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));

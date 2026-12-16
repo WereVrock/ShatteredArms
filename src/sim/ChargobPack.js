@@ -74,8 +74,7 @@ export const ChargobPack = {
         unitTypeDef: beastDef,
         x: lead.pos.x,
         z: lead.pos.z,
-        facing: unit.formationFacing,
-        isUndead: false
+        facing: unit.formationFacing
       });
       b.herdIndex = i;
       unit.companions.push(b);

@@ -66,12 +66,13 @@ export class TerrainView {
     // Settings → Graphics → Quality. Runs before the debug-path branch
     // so it fires regardless of debug paths.
     if (this.obstacles) {
-      const cull = SettingsStore.get().cullDistantObstacles === true;
-      if (cull && this._sceneSetup && this._sceneSetup.cameraTarget) {
-        this.obstacles.updateVisibility(this._sceneSetup.cameraTarget);
-      } else {
-        this.obstacles.updateVisibility(null);
-      }
+      const st = SettingsStore.get();
+      const cull = st.cullDistantObstacles === true;
+      const ss = this._sceneSetup;
+      // Tree LOD is always on: no setting or preset gates it.
+      this.obstacles.updateVisibility(
+        cull && ss && ss.cameraTarget ? ss.cameraTarget : null,
+        ss && ss.camera ? ss.camera.position : null);
     }
 
     if (!this.debugPaths) {

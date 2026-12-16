@@ -13,6 +13,7 @@ export const CHARGOB_ID = 'blue-chargob';
 
 export const ENEMY_TYPES = Object.keys(UnitTypes).filter(
   (k) => !UnitTypes[k].chargob && !UnitTypes[k].chargobBeast && k !== 'goblinHound'
+    && UnitTypes[k].race !== 'animated'
 );
 
 export function sizeOf(typeKey) {

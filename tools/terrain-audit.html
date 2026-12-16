@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Terrain safety audit</title>
+<style>body{background:#15202b;color:#e3e9ee;font:15px system-ui;margin:24px}pre{white-space:pre-wrap}canvas{max-width:100%}button{padding:10px}</style>
+<h1>Terrain safety audit</h1>
+<p>All biomes, shoreline sweeps, deployment companions and live simulation.</p>
+<button id="run">Run audit</button>
+<pre id="result">Ready</pre>
+<canvas id="boat" width="900" height="500"></canvas>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+// Refresh edited modules before importing their dependency graph.
+await Promise.all([
+  'sim/TerrainBarrier.js','sim/TerrainCollisionSystem.js','sim/TerrainPlacement.js',
+  'sim/Unit.js','sim/BoundsSystem.js','sim/BattleSimulation.js',
+  'sim/TerrainHarborPass.js','render/TerrainObstacleView.js','render/mesh/HarborBoat.js'
+].map(p=>fetch('../src/'+p,{cache:'reload'})));
+await fetch('./terrain-audit.js',{cache:'reload'});
+await import('./terrain-audit.js');
+</script>

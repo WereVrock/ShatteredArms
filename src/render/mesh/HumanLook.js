@@ -9,7 +9,8 @@
 // The torso is a nearly straight trunk (hips only slightly wider than the
 // shoulders). Below the belt the trunk is covered by a pants-coloured band
 // and the legs use the same colour, so the lower body reads as trousers, not
-// as a skirt. There are NO skirts of any kind.
+// as a skirt. There are NO skirts of any kind (the experimental surcoat,
+// SurcoatLook.js, ends at the hips).
 //
 // DETERMINISM
 // A look is rolled from (helmetType, seed). SoldierView passes soldier.id via
@@ -149,6 +150,8 @@ export const METAL_COLORS = [
 
 // helmetType -> how much kit the soldier wears. Edit freely.
 export const ARMOR_TIER_BY_HELMET = {
+  cowboyHat: 'cloth',
+  herderHat: 'cloth',
   hood: 'cloth',
   roundCap: 'light',
   conicalHelm: 'medium',
@@ -479,7 +482,10 @@ function clothEntries(tier) {
 
 // Adds the outfit meshes to `group` (all noShadow: the torso already casts
 // almost the same shadow). Returns the template materials it used.
-export function addHumanOutfit(group, look) {
+//
+// covered: a surcoat (SurcoatLook.js) hides the trunk, so the sash and mantle
+// that would sit under it are skipped.
+export function addHumanOutfit(group, look, covered = false) {
   const tier = look.tier;
   const used = [];
 
@@ -509,6 +515,7 @@ export function addHumanOutfit(group, look) {
 
   // Sash and mantle are optional and live in their own shared geometry (merging
   // them in would multiply the number of distinct geometries = draw calls).
+  if (covered) return used;
   if (look.sash) add(cachedGeometry('human.v2.sash', sashGeometry), clothMat);
   if (look.mantle) add(cachedGeometry('human.v2.mantle', mantleGeometry), clothMat);
 

@@ -24,7 +24,6 @@ function priceOfOffer(offer) {
   const size = CampaignConfig.defaultSizes[offer.typeId];
   return computeUnitPrice({
     typeDef,
-    isUndead: offer.isUndead,
     aliveCount: size,
     championCostMultipliers: null
   });
@@ -54,7 +53,6 @@ function rollDistinctOffers(state) {
 function reinforcePrice(entry) {
   return computeUnitPrice({
     typeDef: UnitTypes[entry.typeId],
-    isUndead: entry.isUndead,
     aliveCount: entry.maxCount,
     championCostMultipliers: null
   });
@@ -63,7 +61,6 @@ function reinforcePrice(entry) {
 function upgradePrice(entry) {
   return computeUnitPrice({
     typeDef: UnitTypes[entry.typeId],
-    isUndead: entry.isUndead,
     aliveCount: previewUpgrade(entry).added,
     championCostMultipliers: null
   });
@@ -105,9 +102,7 @@ export const AutoCampaignShopper = {
       if (affordable.length === 0) continue;
       const chosen = pickRandom(affordable);
       state.gold -= priceOfOffer(chosen);
-      const entry = CampaignRoster.addUnit(
-        state.roster, chosen.typeId, chosen.isUndead
-      );
+      const entry = CampaignRoster.addUnit(state.roster, chosen.typeId);
       CampaignArmy.placeNew(state.roster, entry, cap);
     }
   },
@@ -124,9 +119,7 @@ export const AutoCampaignShopper = {
       const chosen = pickRandom(affordable);
       offers.splice(offers.indexOf(chosen), 1);
       state.gold -= priceOfOffer(chosen);
-      const bought = CampaignRoster.addUnit(
-        state.roster, chosen.typeId, chosen.isUndead
-      );
+      const bought = CampaignRoster.addUnit(state.roster, chosen.typeId);
       CampaignArmy.placeNew(state.roster, bought, cap);
     }
     state.rewardOptions = offers;

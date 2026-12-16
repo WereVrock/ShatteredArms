@@ -17,6 +17,17 @@
 // bookkeeping. Likewise a shield breaking (hasShield turning false, or
 // shieldHp hitting 0) drops the man out of root on its own — there is no
 // separate "root ended" flag to clear.
+import { CombatConfig } from '../config/CombatConfig.js';
+
+// Damage multiplier for a planted man (1 when not rooted). The twin-shield
+// dwarf takes half of what an ordinary rooted man does.
+export function rootDamageTakenMult(soldier) {
+  if (!soldier.rootActive) return 1;
+  return soldier.unitTypeDef.twinShield
+    ? CombatConfig.root.twin.damageTakenMult
+    : CombatConfig.root.damageTakenMult;
+}
+
 function isFleeing(s) {
   return s.isAlive() && (s.state === 'routing' || s.state === 'shattered');
 }

@@ -42,8 +42,10 @@ import {
 import { isCavalry } from '../config/UnitClasses.js';
 import { raceOfSoldier } from '../config/RaceConfig.js';
 import { ShieldBlockCalculator } from './ShieldBlockCalculator.js';
+import { rootDamageTakenMult } from './RootSystem.js';
 import { AIDebugLog } from '../ai/AIDebugLog.js';
 import { rand } from './Rng.js';
+import { HorseHerd } from './HorseHerd.js';
 
 export class ProjectileSystem {
   constructor(spatialGrid) {
@@ -137,7 +139,8 @@ export class ProjectileSystem {
           this.events.push({
             type: 'arrowLanded',
             fromPos: { x: proj.prevX, z: proj.prevZ },
-            toPos: { x: proj.x, z: proj.z }
+            toPos: { x: proj.x, z: proj.z },
+            arrow: this._impact(proj)
           });
         }
         continue;
@@ -163,7 +166,8 @@ export class ProjectileSystem {
         this.events.push({
           type: 'arrowLanded',
           fromPos: { x: proj.prevX, z: proj.prevZ },
-          toPos: { x: proj.x, z: proj.z }
+          toPos: { x: proj.x, z: proj.z },
+          arrow: this._impact(proj)
         });
         continue;
       }
@@ -172,7 +176,8 @@ export class ProjectileSystem {
         this.events.push({
           type: 'arrowLanded',
           fromPos: { x: proj.prevX, z: proj.prevZ },
-          toPos: { x: proj.x, z: proj.z }
+          toPos: { x: proj.x, z: proj.z },
+          arrow: this._impact(proj)
         });
         continue;
       }
@@ -341,7 +346,8 @@ _resolveHit(proj, defender, byId) {
       this.events.push({
         type: 'block',
         attackerId: proj.shooterSoldierId,
-        defenderId: defender.id
+        defenderId: defender.id,
+        arrow: this._impact(proj)
       });
       if (defender.shieldHp <= 0) {
         defender.shieldHp = 0;
@@ -377,7 +383,7 @@ _resolveHit(proj, defender, byId) {
     }
 
     // Rooted (dwarven shield root): -30% damage taken while planted.
-    if (defender.rootActive) damage *= CombatConfig.root.damageTakenMult;
+    damage *= rootDamageTakenMult(defender);
 
     if (defender.isUndead) {
       const mod = SkeletonDamageModifiers[proj.weaponType];
@@ -403,7 +409,8 @@ _resolveHit(proj, defender, byId) {
     this.events.push({
       type: 'hit',
       attackerId: proj.shooterSoldierId,
-      defenderId: defender.id
+      defenderId: defender.id,
+      arrow: this._impact(proj)
     });
     AIDebugLog.combatHit(0, proj.shooterSoldierId, defender.id, damage,
       Math.max(0, defender.hp), defender.maxHp);
@@ -461,6 +468,22 @@ _resolveHit(proj, defender, byId) {
       defender.staggerTicksLeft = defender.staggerDurationTicks;
       this.events.push({ type: 'stagger', defenderId: defender.id });
     }
+    if (damage > 0) HorseHerd.hit(defender);
+  }
+
+  // Where and how an arrow ended, for the renderer's stuck-arrow layer
+  // (render/StuckArrows.js). Data only; nothing in the sim reads it back.
+  // yaw/pitch follow ProjectileView: yaw = atan2(dx, dz), pitch up positive.
+  _impact(proj) {
+    const dx = proj.x - proj.prevX;
+    const dz = proj.z - proj.prevZ;
+    const horiz = Math.hypot(dx, dz);
+    const moved = horiz > 1e-4;
+    return {
+      x: proj.x, y: proj.y, z: proj.z,
+      yaw: moved ? Math.atan2(dx, dz) : proj.yaw,
+      pitch: moved ? Math.atan2(proj.y - proj.prevY, horiz) : proj.launchPitch
+    };
   }
 
   _isOutOfBounds(proj) {

@@ -46,6 +46,25 @@ export class SpearFriendlyContact {
     return false;
   }
 
+  // Angle (rad, relative to facing) of a friendly with a shield that the shaft
+  // touches, or null. Used to pick which way to sidestep.
+  static shieldTouchRel(soldier, nearby) {
+    const cfg = CombatConfig.spearHandling;
+    const reachSq = cfg.friendlyClipReach * cfg.friendlyClipReach;
+    const halfArc =
+      (cfg.frontContactHalfArcDeg ?? DEFAULT_FRONT_CONTACT_HALF_ARC_DEG) * DEG_TO_RAD;
+    for (const other of nearby) {
+      if (!other.hasShield || other.shieldHp <= 0) continue;
+      const dx = other.pos.x - soldier.pos.x;
+      const dz = other.pos.z - soldier.pos.z;
+      if (dx * dx + dz * dz > reachSq) continue;
+      if (!this._isFriendlyCandidate(soldier, other)) continue;
+      const rel = this._normalizeAngle(Math.atan2(dx, dz) - soldier.facing);
+      if (Math.abs(rel) <= halfArc) return rel;
+    }
+    return null;
+  }
+
   // Would rotating from the current facing by `diff` radians sweep the
   // shaft through a friendly within reach? The swept arc is padded at both
   // ends (see DEFAULT_SWEEP_PADDING_DEG).
@@ -82,8 +101,10 @@ export class SpearFriendlyContact {
   // A long spear in the second rank reaches past the man in front of it, so
   // that man does not force it up (second-rank support needs it levelled).
   static _levelsPast(soldier, other) {
+    // ...unless that man carries a shield: the shaft would clip it.
     return soldier.unitTypeDef.weaponType === 'spear' && soldier.formationRank === 1 &&
-      other.unitId === soldier.unitId && other.formationRank === 0;
+      other.unitId === soldier.unitId && other.formationRank === 0 &&
+      !(other.hasShield && other.shieldHp > 0);
   }
 
   static _isFriendlyCandidate(soldier, other) {

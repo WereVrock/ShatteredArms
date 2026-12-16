@@ -11,7 +11,11 @@ import { makeRng } from './GoblinLook.js';
 import { CREST_DESIGNS, CREST_COLOURS, CREST_PLACE_COUNT } from './HobgoblinCrest.js';
 
 // Olive skin targets blended with the team colour (see the body builders).
-export const HOBGOBLIN_SKINS = [0x5a6a3a, 0x4f6034, 0x667545, 0x5d6440, 0x586f48];
+export const HOBGOBLIN_SKINS = [
+  0x5a6a3a, 0x4f6034, 0x667545, 0x5d6440, 0x586f48,
+  0x6a7440, 0x4a5c38, 0x5f7050, 0x6e7a4a, 0x546438,
+  0x626a3a, 0x56684c
+];
 // Dark steel shades: plain, cool, light, brownish, bluish.
 export const HOBGOBLIN_METALS = [0x50505a, 0x464650, 0x5c5c64, 0x4e4a46, 0x464d58];
 // Team cloth brightness (multiplier on the team colour).

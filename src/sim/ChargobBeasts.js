@@ -30,6 +30,8 @@ function stop(b) {
 // order leads away from its opponent.
 function breaksOff(herd, b, fearMag, byId) {
   if (fearMag > H.fearBreak) return true;
+  // Fighting an intruder among the handlers is not breaking off.
+  if (b.beastIntruderId !== null && b.beastIntruderId === b.targetId) return false;
   if (herd.phase !== 'move') return false;
   const t = b.targetId !== null ? byId.get(b.targetId) : null;
   if (!t) return false;
@@ -64,7 +66,9 @@ export const ChargobBeasts = {
       ChargobFear.force(unit, herd, b, enemies, _fear);
       const fearMag = Math.hypot(_fear.x, _fear.z);
       // A walking beast that is not in high panic keeps its lane.
-      const calm = herd.walking && herd.phase === 'move'
+      const intruder = b.beastIntruderId !== null ? byId.get(b.beastIntruderId) : null;
+      const hunting = !!intruder && intruder.isAlive();
+      const calm = !hunting && herd.walking && herd.phase === 'move'
         && fearMag <= H.panicFear && (unit._chargobShock || 0) < H.panicShock;
 
       let ax = -ox * H.cohesion;
@@ -120,6 +124,16 @@ export const ChargobBeasts = {
 
       ax += _fear.x;
       az += _fear.z;
+      // An enemy got in among the handlers: go and get him.
+      if (hunting) {
+        const dx = intruder.pos.x / S - px;
+        const dz = intruder.pos.z / S - pz;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.01) {
+          ax += dx / d * H.intruderPull;
+          az += dz / d * H.intruderPull;
+        }
+      }
 
       if (b.state === 'engaged' && !breaksOff(herd, b, fearMag, byId)) {
         stop(b);

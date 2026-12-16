@@ -34,12 +34,13 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './mesh/MeshCache.js';
 import { mergeGeometries, partMatrix } from './mesh/MeshMerge.js';
+import { buildHerderHat } from './mesh/HerderHat.js';
 
 export class HelmetFactory {
   // Returns a THREE.Group positioned in local body space, or null if the
   // helmet type is blank/unknown (bare-headed — the visible head sphere
   // itself is the fallback silhouette).
-  static createForType(helmetType, bodyColor) {
+  static createForType(helmetType, bodyColor, seed) {
     if (!helmetType) return null;
     const builder = this._builders[helmetType];
     if (!builder) return null;
@@ -55,7 +56,7 @@ export class HelmetFactory {
     // call per soldier." With instancing on (default) every helmet of a
     // tier lands in ONE InstancedMesh bucket, so casting shadow costs
     // ONE extra draw call in the shadow pass total — not one per soldier.
-    return builder(bodyColor);
+    return builder(bodyColor, seed);
   }
 }
 
@@ -63,6 +64,31 @@ export class HelmetFactory {
 // helmet in this file is positioned relative to this Y, so a mismatch
 // leaves the helmet floating above (or sunk into) the head sphere.
 const HEAD_Y = 1.02;
+
+function buildCowboyHat() {
+  const group = new THREE.Group();
+  const felt = cachedMaterial('free-folk-hat', () => new THREE.MeshStandardMaterial({ color: 0x684a2e, roughness: 1, side: THREE.DoubleSide }));
+  const brimGeometry = cachedGeometry('free-folk-hat-brim', () => {
+    const points = [], indices = [], segments = 20;
+    for (let i = 0; i <= segments; i++) {
+      const a = i * Math.PI * 2 / segments, x = Math.cos(a), z = Math.sin(a);
+      points.push(x * 0.14, 0, z * 0.12, x * 0.30, 0.065 * x * x, z * 0.23);
+      if (i < segments) { const j = i * 2; indices.push(j, j + 1, j + 2, j + 1, j + 3, j + 2); }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    geometry.setIndex(indices); geometry.computeVertexNormals();
+    return geometry;
+  });
+  const brim = new THREE.Mesh(brimGeometry, felt);
+  brim.position.y = HEAD_Y + 0.12;
+  const crownGeometry = cachedGeometry('free-folk-hat-crown', () =>
+    new THREE.CylinderGeometry(0.13, 0.15, 0.15, 10));
+  const crown = new THREE.Mesh(crownGeometry, felt);
+  crown.position.y = brim.position.y + 0.07;
+  group.add(brim, crown);
+  return group;
+}
 const HEAD_R = 0.16;
 
 // Fixed steel base for every human helmet. The bodyColor parameter is
@@ -355,6 +381,8 @@ function buildCrestedHelm(bodyColor) {
 }
 
 HelmetFactory._builders = {
+  cowboyHat:    () => buildCowboyHat(),
+  herderHat:    (_, seed) => buildHerderHat(HEAD_Y, seed),
   roundCap:     (c) => buildRoundCap(c),
   nasalHelm:    (c) => buildNasalHelm(c),
   conicalHelm:  (c) => buildConicalHelm(c),

@@ -25,7 +25,7 @@ export const SagaConfig = {
     maxUnits: 4,
     outriders: {
       label: 'Cut down the Tide\'s outriders', hint: 'Win: the Tide falls 1 day further behind.',
-      enemy: [{ typeId: 'spearmanNoShield', n: 7, isUndead: true }, { typeId: 'swordsmanNoShield', n: 6, isUndead: true }],
+      enemy: [{ typeId: 'skeletonSpearmanNoShield', n: 7 }, { typeId: 'skeletonSwordsmanNoShield', n: 6 }],
       gap: 1
     },
     stores: {

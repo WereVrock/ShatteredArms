@@ -321,7 +321,39 @@ export const CombatConfig = {
   root: {
     massMult: 3,
     damageTakenMult: 0.7,
-    attackSpeedMult: 0.5
+    attackSpeedMult: 0.5,
+    // Twin-shield dwarf (UnitTypes.twinShield): both shields slammed down.
+    // 1.5x the normal root's mass, twice its protection (damage taken 0.7 ->
+    // 0.35), and he does not attack at all while planted.
+    twin: {
+      massMult: 3 * 1.5,
+      damageTakenMult: 0.7 * 0.5
+    }
+  },
+
+  // Twin-shield dwarf's two shields (sim/TwinGuard.js, ShieldBlockCalculator).
+  // One shield faces the front, the other the right. With both turned to the
+  // enemy the chance to be hit is halved against a single shield's.
+  // Long spearmen's shield (sim/ShieldStance.js): front in melee or under
+  // arrow threat, else out to the side so the spear does not clip it.
+  shieldStance: {
+    threatMargin: 0,
+    threatScanTicks: 6,
+    // 10% less cover (the shield itself is a small round buckler).
+    blockMult: 0.9,
+    // Spear touching a friend's shield: sidestep per tick, and furthest drift
+    // from the formation slot (metres).
+    sidestepStep: 0.012,
+    sidestepMax: 0.16
+  },
+
+  twinShield: {
+    bothFacingHitMult: 0.5,
+    // An enemy shooter this close to the unit's range edge, inside this arc
+    // around the side-shield direction, keeps the side shield out.
+    sideThreatArcRad: 1.1,
+    sideThreatMargin: 4,
+    threatScanTicks: 6
   },
 
   shieldBlock: {
@@ -556,22 +588,18 @@ export const CombatConfig = {
     minDistance: 1.3,
     // How far past that enemy the leaper lands: behind the front rank.
     overshoot: 1.3,
-    durationTicks: 9,
-    peakHeight: 1.7,
+    durationTicks: 14,
+    peakHeight: 2.8,
     cooldownTicks: 180,
     // After landing a spear wall has no effect on his strikes for this long.
     strikeTicks: 45,
-    // He lands striking: enemies this close reel for this long.
+    // Landing blast radius; uses his effective mass and the charge mass/damage rules.
     landRadius: 0.8,
-    landStaggerTicks: 9,
-    // Total window (from the moment he jumps) in which NO NEW attack may
-    // be aimed at him: no melee can be started, no new arrow loosed. An
-    // arrow already in flight, a charge, or an area strike still land —
-    // only new target ACQUISITION is blocked (see Soldier.leapUntargetableTicks,
-    // TargetingSystem._findNearestEnemy and CombatResolutionSystem's
-    // defender.leaping check). 15 ticks = 1s at tickRateHz 15; covers the
-    // ~9-tick flight plus a beat after landing.
-    untargetableTicks: 15
+    // One full second AFTER landing (15 Hz), in addition to the entire flight.
+    // LeapSystem holds this timer while airborne and restarts it on landing.
+    // Blocks new targeting, ordinary melee and new arrows; already airborne
+    // arrows, charges and area strikes keep their existing hit rules.
+    landingUntargetableTicks: 15
   },
 
   charge: {
@@ -1087,6 +1115,12 @@ export const CombatConfig = {
     // The herd's facing follows the unit's at most this fast (rad/s).
     herdTurnRate: 2.0,
 
+    // --- Intruders (ChargobIntruders) ---
+    // An enemy this close to a handler has got past the beasts: every beast
+    // within intruderBeastReach of him turns on him and goes for him.
+    intruderRange: 4.5,
+    intruderBeastReach: 14,
+
     // --- Panic (ChargobPanic), 0..100 per beast ---
     // Above panicFleeStart the resistance curve ((p-start)/(100-start))^exp
     // scales the enemy push and the walk home. A beast charges at panic 100
@@ -1351,6 +1385,16 @@ export const WeaponMatchup = {
   // Deliberately weaker than the short spear (12): a slave is a body, not a
   // fighter. Neutral powerMultiplier, like shortSpear.
   club: {
+    toHitMod: 1.0,
+    damage: 10,
+    shieldDamage: 7,
+    staggerThreshold: 16,
+    powerMultiplier: 1.00
+  },
+  // Twin-shield dwarf's shield bash (UnitTypes.dwarfTwinShield sets
+  // weaponMatchupKey: 'shieldBash'; weaponType stays 'sword'). A club's
+  // numbers; the slow pace is the type's attackSpeedMultiplier.
+  shieldBash: {
     toHitMod: 1.0,
     damage: 10,
     shieldDamage: 7,

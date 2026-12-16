@@ -18,7 +18,7 @@ function div(className) {
   return el;
 }
 
-// entry:     roster entry { typeId, isUndead, aliveCount, ... }
+// entry:     roster entry { typeId, aliveCount, ... }
 // power:     power score of the entry at its current count
 // onStep:    (delta) => void, delta is -1 or +1
 // onRemove:  () => void
@@ -31,14 +31,14 @@ export function buildRosterUnitTile({ entry, power, onStep, onRemove, onInspect 
   const tile = div('custom-team-unit');
 
   const icon = div('custom-team-unit-icon');
-  icon.innerHTML = unitIconSvg(typeDef, entry.isUndead);
+  icon.innerHTML = unitIconSvg(typeDef);
   tile.appendChild(icon);
 
   const info = div('custom-team-unit-info');
 
   const nameEl = div('custom-team-unit-name');
   const baseName = typeDef.displayName;
-  nameEl.textContent = entry.isUndead ? `Skeleton ${baseName}` : baseName;
+  nameEl.textContent = baseName;
   nameEl.title = nameEl.textContent;
   info.appendChild(nameEl);
 

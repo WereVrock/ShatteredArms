@@ -9,6 +9,9 @@ const RANGE = 80;            // from the camera target
 const BASE_RADIUS = 0.62;   // foot soldier
 const LIFT = 0.03;           // above the ground, in front of grass and heaps
 const OPACITY = 0.6;
+const FOOT_X = [-0.18, 0.18];     // chargob hoof offsets (LEG_X * scale)
+const FOOT_Z = [-0.33, 0.32];
+const FOOT_RADIUS = 0.2;          // small: blobs must not merge into one lump
 
 let blobTexture = null;
 function blob() {
@@ -71,10 +74,10 @@ export class ContactShadowView {
   }
 
   update(terrain, soldiers, focus, heightAt) {
-    if (soldiers.length > this._capacity) {
+    if (soldiers.length * 4 > this._capacity) {
       this._scene.remove(this._mesh);
       this._mesh.dispose();
-      this._capacity = Math.max(this._capacity * 2, soldiers.length);
+      this._capacity = Math.max(this._capacity * 2, soldiers.length * 4);
       this._mesh = this._makeMesh(this._geo, this._mat, this._capacity);
     }
     let n = 0;
@@ -84,6 +87,24 @@ export class ContactShadowView {
       const x = s.pos.x;
       const z = s.pos.z;
       if (Math.abs(x - focus.x) > RANGE || Math.abs(z - focus.z) > RANGE) continue;
+      const def = s.unitTypeDef;
+      if (def && def.mountType === 'chargob' && n + 5 <= this._capacity) {
+        // Beast: the sun shadow skips the legs, so give each hoof its own blob
+        // (offsets match ChargobBeastBuilder LEG_X / LEG_Z at CHARGOB_SCALE).
+        const sn = Math.sin(s.facing || 0), cs = Math.cos(s.facing || 0);
+        const k = 1;   // the beast model is the same size whatever the unit radius
+        for (const lx of FOOT_X) {
+          for (const lz of FOOT_Z) {
+            const fx = x + (lx * cs + lz * sn) * k;
+            const fz = z + (-lx * sn + lz * cs) * k;
+            _dummy.position.set(fx, heightAt(fx, fz) + LIFT, fz);
+            _dummy.scale.set(FOOT_RADIUS * k, 1, FOOT_RADIUS * k);
+            _dummy.updateMatrix();
+            this._mesh.setMatrixAt(n++, _dummy.matrix);
+          }
+        }
+        continue;
+      }
       const r = BASE_RADIUS * sizeOf(s);
       _dummy.position.set(x, heightAt(x, z) + LIFT, z);
       _dummy.scale.set(r, 1, r);

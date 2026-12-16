@@ -19,6 +19,7 @@
 // until flapping is switched back on.
 import * as THREE from 'three';
 import { GraphicsMode } from '../GraphicsMode.js';
+import { stepGoblinCloth } from './GoblinClothSway.js';
 
 const _sheets = new Map();          // key -> Sheet
 let _loopRunning = false;
@@ -169,6 +170,7 @@ export function clothMaterial() {
 // The frame loop calls it; tools and previews can call it directly (e.g. a
 // hidden page, where requestAnimationFrame never fires).
 export function stepCloth(seconds) {
+  stepGoblinCloth(seconds);
   if (clothIsStatic()) {
     if (_frozen !== true) {
       for (const s of _sheets.values()) s.frame(STATIC_TIME + s.spec.phase);

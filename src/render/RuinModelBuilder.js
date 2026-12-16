@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MergedMesh } from './camp/CampGeometry.js';
 import { RuinModels } from '../config/RuinConfig.js';
+import { EXTRA_LOOKS, BASE_LOOKS, ruinVariantCount } from './RuinExtraLooks.js';
 
 // Detailed geometry for the ruin models of RuinConfig: coursed masonry, broken
 // tops, fluted columns, rubble. One merged vertex-coloured geometry per
@@ -10,7 +11,8 @@ import { RuinModels } from '../config/RuinConfig.js';
 // All builders work in model space: origin at the base centre, +Y up. Colours
 // are linear RGB triples, like RuinConfig.
 
-export const RUIN_VARIANTS = 3;
+// Variants 0-2 are built here; further looks live in RuinExtraLooks.js.
+export { ruinVariantCount };
 
 const WOOD = [0.23, 0.14, 0.075];
 const WOOD_DARK = [0.13, 0.08, 0.045];
@@ -723,7 +725,8 @@ export function buildRuinGeometry(modelId, variant) {
   let seed = 2166136261;
   for (let i = 0; i < modelId.length; i++) seed = Math.imul(seed ^ modelId.charCodeAt(i), 16777619);
   const c = context(model.color, seed + variant * 7919);
-  build(c, variant);
+  const extra = variant >= BASE_LOOKS ? EXTRA_LOOKS[modelId]?.[variant - BASE_LOOKS] : null;
+  (extra || build)(c, extra ? undefined : variant % BASE_LOOKS);
   const mesh = c.mm.build();
   mesh.material.dispose();
   weather(mesh.geometry, c.rng);

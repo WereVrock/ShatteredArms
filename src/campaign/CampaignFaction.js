@@ -12,6 +12,7 @@
 // Pure data. No DOM, no THREE, no state.
 
 import { UnitTypes } from '../config/UnitTypes.js';
+import { isUndeadType } from '../config/RaceConfig.js';
 
 // Campaign faction ids. The set is intentionally open — a future faction
 // (dwarves, elves, …) adds a value here and a builder in CampProps.js and
@@ -38,7 +39,7 @@ const CHAMPION_FACTION = {
 function factionForRace(raceId) {
   if (!raceId) return null;
   if (raceId === 'hobgoblin') return CampaignFactionId.HOBGOBLIN;
-  if (raceId === 'skeleton') return CampaignFactionId.UNDEAD;
+  if (raceId === 'skeleton' || raceId === 'animated') return CampaignFactionId.UNDEAD;
   if (raceId.includes('goblin')) return CampaignFactionId.GOBLIN;
   if (raceId === 'human') return CampaignFactionId.HUMAN;
   return null;
@@ -81,9 +82,9 @@ export const CampaignFaction = {
 
     for (const entry of roster) {
       if (!entry || !entry.typeId) continue;
-      if (entry.isUndead) { undead++; continue; }
       const typeDef = UnitTypes[entry.typeId];
       if (!typeDef) continue;
+      if (isUndeadType(typeDef)) { undead++; continue; }
       const faction = factionForRace(typeDef.race || 'human');
       if (!faction) continue;
       tally.set(faction, (tally.get(faction) || 0) + 1);

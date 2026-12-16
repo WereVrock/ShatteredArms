@@ -8,11 +8,15 @@ import { TerrainGroundPass } from './TerrainGroundPass.js';
 import { TerrainObstaclePass } from './TerrainObstaclePass.js';
 import { TerrainFeaturePass } from './TerrainFeaturePass.js';
 import { TerrainRidgePass } from './TerrainRidgePass.js';
+import { TerrainCliffs } from './TerrainCliffs.js';
+import { buildReach } from './TerrainReach.js';
 import { TerrainCrossingPass } from './TerrainCrossingPass.js';
 import { TerrainHarborPass } from './TerrainHarborPass.js';
 import { TerrainHeat } from './TerrainHeat.js';
 import { TerrainLavaPass } from './TerrainLavaPass.js';
 import { routeAroundWater } from './TerrainRoadRoute.js';
+import { routeOverRelief } from './TerrainRoadRelief.js';
+import { BridgeTiers, roadBridgeTier, isDeckType } from './BridgeTiers.js';
 
 const DEFAULT_REGION = { minX: -130, maxX: 130, minZ: -130, maxZ: 130 };
 
@@ -55,7 +59,7 @@ export function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
 
   for (let iz = iz0; iz <= iz1; iz++) {
     for (let ix = ix0; ix <= ix1; ix++) {
-      if (types[iz * cols + ix] !== TerrainType.ROAD_STONE) continue;
+      if (!isDeckType(types[iz * cols + ix])) continue;
       for (let dz = 0; dz <= 1; dz++) {
         for (let dx = 0; dx <= 1; dx++) {
           const vx = ix + dx, vz = iz + dz;
@@ -65,7 +69,7 @@ export function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
           const touchesWater =
             isWater(vx - 1, vz - 1) || isWater(vx, vz - 1) ||
             isWater(vx - 1, vz)     || isWater(vx, vz);
-          const target = touchesWater ? waterLevel : targetHeight;
+          const target = touchesWater ? waterLevel + (targetHeight - waterLevel) * 0.6 : targetHeight;
           if (H.getVertex(vx, vz) < target) H.setVertex(vx, vz, target);
         }
       }
@@ -77,22 +81,37 @@ export function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
 // the road direction. These are the parapets — solid collision on both
 // sides of the deck so the bridge reads as a real structure.
 export function addBridgeParapets(terrain, bridge, width) {
-  const { x1, z1, x2, z2 } = bridge;
-  const dx = x2 - x1, dz = z2 - z1;
-  const len = Math.hypot(dx, dz);
-  if (len < 1.5) return;
-
-  const ux = dx / len, uz = dz / len;
-  const nx = -uz, nz = ux;
-  const halfW = width * 0.95;
-  const wallH = 0.85;
-
+  // A bent bridge (the road's) carries its own centreline in `pts`; walls
+  // follow it so they stay on the deck edges. Straight ones use two points.
+  let pts = bridge.pts && bridge.pts.length >= 2 ? bridge.pts
+    : [{ x: bridge.x1, z: bridge.z1 }, { x: bridge.x2, z: bridge.z2 }];
+  if (Math.hypot(pts[pts.length - 1].x - pts[0].x, pts[pts.length - 1].z - pts[0].z) < 1.5) return;
+  if (pts.length > 2) {
+    const step = 4, s = [pts[0]];
+    for (let i = step; i < pts.length - 1; i += step) s.push(pts[i]);
+    s.push(pts[pts.length - 1]);
+    pts = s;
+  }
+  const spec = BridgeTiers[bridge.tier] || BridgeTiers[2];
+  // Walls sit a little inside the painted edge: the outermost cell ring bevels
+  // down to the water, so a wall on the very edge would hang over the slope.
+  const halfW = (bridge.tier ? spec.halfWidth : width) - 0.8;
+  const wallH = spec.rail.height;
+  const extra = spec.rail.wood ? { wood: true, thickness: spec.rail.thickness } : null;
+  // Normal at each sample from its neighbours, so joints line up.
+  const normals = pts.map((_, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    return { x: -(b.z - a.z) / len, z: (b.x - a.x) / len };
+  });
   for (const side of [1, -1]) {
-    terrain.addWall(
-      x1 + nx * halfW * side, z1 + nz * halfW * side,
-      x2 + nx * halfW * side, z2 + nz * halfW * side,
-      wallH
-    );
+    for (let i = 0; i < pts.length - 1; i++) {
+      terrain.addWall(
+        pts[i].x + normals[i].x * halfW * side, pts[i].z + normals[i].z * halfW * side,
+        pts[i + 1].x + normals[i + 1].x * halfW * side, pts[i + 1].z + normals[i + 1].z * halfW * side,
+        wallH, extra
+      );
+    }
   }
 }
 
@@ -147,14 +166,19 @@ function paintRoad(terrain, rng, region, chance) {
   // The road first tries to go round water; only what is left gets bridged.
   const zs = [];
   for (let z = region.minZ; z <= region.maxZ; z += 1) zs.push(z);
-  const baseX = zs.map(z => x0 + amp * Math.sin(z * freq + phase));
+  let baseX = zs.map(z => x0 + amp * Math.sin(z * freq + phase));
   // Wider than the bridge probe, so smoothing the detour cannot clip a shore.
   const clearR = probeR + 2;
   const diag = clearR * Math.SQRT1_2;
+  const wetForRoad = (x, z) => !nearSea(x, z) && (touchesWater(x, z, clearR) ||
+    isWaterAt(x + diag, z + diag) || isWaterAt(x - diag, z + diag) ||
+    isWaterAt(x + diag, z - diag) || isWaterAt(x - diag, z - diag));
+  if (terrain.volcano && TerrainConfig.elevation.enabled) {
+    baseX = routeOverRelief(zs, x0, terrain, { isWet: wetForRoad, inGap,
+      minX: region.minX, maxX: region.maxX }) || baseX;
+  }
   const offsets = routeAroundWater(baseX, zs, {
-    isWet: (x, z) => !nearSea(x, z) && (touchesWater(x, z, clearR) ||
-      isWaterAt(x + diag, z + diag) || isWaterAt(x - diag, z + diag) ||
-      isWaterAt(x + diag, z - diag) || isWaterAt(x - diag, z - diag)),
+    isWet: wetForRoad,
     inGap,
     minX: region.minX, maxX: region.maxX
   });
@@ -179,24 +203,42 @@ function paintRoad(terrain, rng, region, chance) {
     waypoints.push({ x, z, isBridge });
   }
 
+  // A span only stays a bridge if the road's centreline really is over
+  // water somewhere; a road that merely brushes a shore is plain road.
+  for (let i = 0; i < waypoints.length;) {
+    if (!waypoints[i].isBridge) { i++; continue; }
+    let j = i;
+    while (j < waypoints.length && waypoints[j].isBridge) j++;
+    let wet = false;
+    for (let k = i; k < j; k++) if (isWaterAt(waypoints[k].x, waypoints[k].z)) { wet = true; break; }
+    if (!wet) for (let k = i; k < j; k++) waypoints[k].isBridge = false;
+    else {
+      const tier = roadBridgeTier(rng, isStone);
+      for (let k = i; k < j; k++) waypoints[k].tier = tier;
+    }
+    i = j;
+  }
+
   // Pass 2: paint, tracking contiguous bridge spans so parapets get one
   // wall per side per span (not one per cell).
   const bridges = [];
   let current = null;
   for (const wp of waypoints) {
     if (!wp.skip) {
-      terrain.fillCircle(wp.x, wp.z, wp.isBridge ? bridgeWidth : roadWidth,
-        wp.isBridge ? TerrainType.ROAD_STONE : roadType);
+      const spec = wp.isBridge ? BridgeTiers[wp.tier] : null;
+      terrain.fillCircle(wp.x, wp.z, spec ? spec.halfWidth : roadWidth,
+        spec ? spec.type : roadType);
     }
     if (wp.isBridge) {
-      if (!current) current = { x1: wp.x, z1: wp.z, x2: wp.x, z2: wp.z };
-      else { current.x2 = wp.x; current.z2 = wp.z; }
+      if (!current) current = { tier: wp.tier, x1: wp.x, z1: wp.z, x2: wp.x, z2: wp.z, pts: [{ x: wp.x, z: wp.z }] };
+      else { current.x2 = wp.x; current.z2 = wp.z; current.pts.push({ x: wp.x, z: wp.z }); }
     } else if (current) {
       bridges.push(current);
       current = null;
     }
   }
   if (current) bridges.push(current);
+  terrain.roadBridges = bridges;
 
   // Raise the deck above BOTH the water surface and any surrounding
   // ground that sits lower than the deck, so the bridge reads as a
@@ -208,6 +250,7 @@ function paintRoad(terrain, rng, region, chance) {
     for (const b of bridges) addBridgeParapets(terrain, b, bridgeWidth);
   }
 }
+
 
 // Paints a single sinuous river channel along `axis` ('x' or 'z') from
 // `from` to `to`. The perpendicular offset at each step comes from a
@@ -499,7 +542,8 @@ export class TerrainGenerator {
     if (elevationOn) {
       TerrainHeightGenerator.generate(terrain, {
         seed, preset: presetName, region,
-        reliefMultAt: (x, z) => biomeField.reliefMultAt(x, z)
+        reliefMultAt: (x, z) => biomeField.reliefMultAt(x, z),
+        mountains: biomeField.mountains()
       });
     }
     const _tHeight = performance.now();
@@ -581,6 +625,13 @@ export class TerrainGenerator {
     TerrainCrossingPass.place(terrain, { region });
     TerrainLavaPass.clear(terrain);
     TerrainHarborPass.place(terrain, { rng });
+    // Mountain biomes: steep faces become cliffs, some plateaus get a ramp.
+    if (elevationOn && biomeField.mountains()) TerrainCliffs.place(terrain, {
+      seed, region, mountains: biomeField.mountains(),
+      mountainScale: TerrainHeightGenerator.mountainScale(presetName)
+    });
+    // Which ground the armies can actually reach (deployment is limited to it).
+    buildReach(terrain);
     TerrainHeat.build(terrain, biomeGrid);
     const _tObs = performance.now();
 
@@ -603,6 +654,7 @@ export class TerrainGenerator {
       'color:#8c8;font-weight:bold'
     );
 
+    terrain.seed = seed; // render-only users (sky weather) read it
     return terrain;
   }
 }

@@ -39,7 +39,20 @@ export const AIConfig = {
     goadMinVictims: 5,
     goadAtOnce: 2,
     goadKeepShare: 0.5,
-    goadLaneWidth: 6
+    goadLaneWidth: 6,
+    // Spear wall = the beast's main target (worth this many extra men).
+    goadSpearBonus: 25,
+    // A free spear block is a target when friendly swords stand this close.
+    goadExploitRange: 30,
+    // Beasts fight in the line and are goaded only in the last seconds before
+    // contact with spearmen: this close, or this close while shot at.
+    goadSpearRange: 20,
+    goadSpearFireRange: 34,
+    // 'Under fire' = inside an enemy shooter's range plus this.
+    underFireMargin: 4,
+    // Swordsmen near the herd follow a released beast in, for this long.
+    goadFollowRange: 45,
+    goadFollowTicks: 180
   },
   // Dwarven shield root (RootDirector.js): when to brace a rootable unit's
   // front rank instead of staying mobile. Any one condition is enough.

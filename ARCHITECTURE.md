@@ -1,11 +1,25 @@
 # Architecture summary
 
+## src/campaign/FastBattleBonus.js
+- Computes the campaign's remaining fast battle gold from simulation ticks; used by CampaignFlow and the battle HUD.
+
+## src/ui/CampaignBattleSummary.js
+- Builds the campaign bonus indicator and the post-battle casualty report; called by main.js.
+
 Short, bullet-only notes per file/module, built up as files get read in depth —
 so future sessions can skip re-reading them. See CLAUDE.md "Token economy".
 Not a design doc (that's `prtcls/protocols/*.prtcl`); just "what's in this file".
 
 Format per entry: `### path/File.js` then a few bullets (role, key exports, callers).
 Delete/replace an entry if the file changes enough to make it wrong.
+
+## src/render/mesh/HerderHair.js
+- `addHerderHair` builds the hair that reaches into the Horse Herder's low brim and wraps over the ears.
+  The human mesh builders select it using the exclusive `herderHat` headwear key from `FreeFolkUnitTypes`.
+
+## src/render/mesh/HerderHat.js
+- `buildHerderHat(headY, seed)` supplies varied felt colours and silhouettes to `HelmetFactory`.
+  The inner brim keeps the same fit over the hair across all variants.
 
 ## src/render/BloodEffects.js
 - Gore, render-only. `BloodSplatterView(x,z,dirX,dirZ,scene,intense,greenBlood)`: one THREE.Points burst
@@ -39,6 +53,9 @@ Delete/replace an entry if the file changes enough to make it wrong.
   cloak / sash. Goblin/goblinElite fits (`FITS.goblin`/`FITS.elite`, `skullPole: true`): plain
   soldier + skull pole only, plus a captain-only plate — no helm/crest/gorget/cloak/sash (see
   `buildKit`'s `f.skullPole` branch).
+  Orc fits (`bare: true, orc: true`, `helmHead`): iron `OrcHelm.orcOfficerHelmParts` instead of the human
+  knight helm, and `addOrcSash` for the lieutenant (captain keeps the cape). The gold cape clasps are placed
+  on the cape's own hoist corners (`shoulderX + 0.035`, y +0.03, z -R cos 1.45) so they never float loose.
   Elite fit also wears the deer-skull helmet (`addSkullHelmet`); at tier 0 the whole skull is run
   through `squeezedAdd(HEAD_T0_SCALE)` because the tier-0 head is the narrow faceted block, not the
   tier-1 sphere. The two goblin fits carry a `torso` radius profile used only by the harness vest.
@@ -66,10 +83,81 @@ Delete/replace an entry if the file changes enough to make it wrong.
   not. `addPoleHarness(add, f, captain)`, called from `OfficerInsignia.buildKit`.
 
 ## src/render/mesh/OfficerSash.js
-- Lieutenant's wrapped, knotted sash. `addSash` (used by the officer kit), `profileRadius` (also `DwarfBeard`).
+- Brute sash uses the sculpted, depth-squashed body surface directly, without the officer kit's torso tilt;
+  its edges are projected back onto that surface and its narrower band keeps clear of the weapon side.
+- Lieutenant's wrapped, knotted sash. `addSash` (human/elf/dwarf/hobgoblin kit), `addOrcSash` (orc variant:
+  broad hide band with bone tooth studs and a bone clasp, opposite diagonal to the team baldric).
+  `addOrcSash` lays the band flat ON the body: the centre line follows the diagonal over the trunk and each
+  cross-section is offset along the surface NORMAL, with the band width laid along the surface — a vertical
+  ribbon (the human sash's construction) cuts into the orc/brute shoulder dome. Radius = chest profile +
+  `f.sashMuscle` swell (OrcMuscle); `f.sashTop` sets the high side. `profileRadius` (also `DwarfBeard`,
+  OrcBodyBuilder).
 
 ## src/render/mesh/DwarfBeard.js
 - Dwarf beard draped over soldier or officer chest. `dwarfBeardGeometry`, called by `RaceBodies`.
+
+## src/render/mesh/RaceBodies.js
+- Race body dispatch: `RACE_LOOKS` (scale / torso / head / legR / hips / reach + skin and hair palettes) and
+  `createRaceBody(race, color, helmetType, seed, tier, officer)` (called by `SoldierMeshFactory.createRaceBody`).
+- Elf/dwarf reshape the human body of each LOD tier (`createReshapedHuman`); orcs, the orc brute and trolls
+  delegate to `OrcBodyBuilder.js` / `TrollBody.js`. `isRaceBodyVariant` gates the rider scale and the
+  `SoldierModelComposer` weapon reach, so a new race body needs a `RACE_LOOKS` entry + a builder branch only.
+
+## src/render/mesh/OrcBodyBuilder.js
+- Hair lives in `OrcHair.js` (9 styles + colour palette, authored in head space; builder places it on the rank orc or brute head). `rollHair` is the LAST roll in `rollOrc`.
+- The brute team baldric uses `sculptedBaldric`, sampled across its width and around the actual muscle surface;
+  the simpler lathe-profile band clips into its shoulders.
+- Rank orc and brute baldrics get a cached plate-aware variant lifted over the chest armour when it is worn.
+- Rank orcs reuse the brute head geometry, face and hair, translated to the rank orc's head position;
+  `OrcHelm.ORC_HELM_HEADS.orc` fits the shared head. Distant tiers retain its skull and jaw silhouette.
+- Half-naked, armless orc bodies: `createOrcBody(color, seed, tier, officer, build)`. `build` is `'orc'`
+  (rank and file: one random orc cap / pauldron / breastplate piece, mohawk/topknot hair) or `'brute'`
+  (Orc Brute: no helmet, bald or mohawk, huge trap + deltoid masses, back hump, head pushed forward out of
+  the chest, undershot jaw and oversized tusks; armless like the rank orcs, weapon floats at the hand anchor,
+  which sits a little forward for the brute so the axe clears the chest).
+- The trunk itself is sculpted (`TrunkSculpt.createTrunkGeometry`): pecs, abs, deltoids, traps and the brute's
+  back hump are radial muscle swells in `orcMuscle`/`bruteMuscle`, so they are one skin with the body instead of
+  ellipsoids whose join shows a hard rim. Team baldric (`baldricGeometry`) and breastplate (`fittedPlate`, with a
+  neckline) are laid on the trunk profile + muscle swell, so gear neither floats off nor sinks into the muscles.
+- Owns `ORC_LOOKS` (merged into `RACE_LOOKS` by RaceBodies) and the orc/brute team-colour kit (loincloth,
+  baldric, arm bands, belt). Soldier helmets are `OrcHelm.createOrcHelm` (three crude iron silhouettes); orc
+  officers get `OrcHelm.orcOfficerHelmParts` through OfficerInsignia. Tier 3 is a lathed trunk + block skull/jaw,
+  tier 4 boxes (the brute's keeps the shoulder width and forward head); tier 0 is the same body as tier 1.
+- Brute head/trap coordinates are body-local constants (`BRUTE`, `BRUTE_TRUNK`); its officer fit is
+  `FITS.orcBrute` in `OfficerInsignia.js`, and gore treats it as a merged-head body (`gore/CutRoll.js`).
+- The orc models are wider than the human formation slot: orc types use `collisionRadius` 0.55 (brute 0.6) and
+  the brute a 1.35 `formationSpacing` (see CustomRaceUnitTypes.js).
+
+## src/render/mesh/TrunkSculpt.js
+- `createTrunkGeometry(profile, depth, capY, muscle)`: body of revolution whose radius at each (height, angle)
+  is the Catmull-Rom-interpolated trunk profile plus a muscle offset from `muscle(y, theta)`. Faces/normals are
+  built by hand (wrapped seam, analytic tangents), so the torso is one smooth skin with no faceting rings and
+  no add-on muscle rims. `smoothRadius(profile, y)`. Used by `OrcBodyBuilder.js` (orc + brute trunks).
+
+## src/render/mesh/OrcMuscle.js
+- `orcMuscle(y, theta)` / `bruteMuscle(y, theta)`: the radial muscle relief (pecs, abs, brute deltoids, traps,
+  back hump) fed to `TrunkSculpt.createTrunkGeometry` by OrcBodyBuilder. Live in their own module because the
+  orc lieutenant's sash (`OfficerSash.addOrcSash`) is fitted to the SAME surface through the FITS.sashMuscle
+  hook, so the leather lies on the sculpted shoulder/chest instead of cutting into it.
+
+## src/render/mesh/OrcHelm.js
+- Orc headgear: crude riveted iron caps that sit above the brow so the face and tusks stay bare.
+  `ORC_HELM_HEADS` (head cage per orc build), `createOrcHelm(style, simple)` (three soldier silhouettes:
+  plain cap, nasal guard, spiked cap; one merged vertex-coloured mesh) and `orcOfficerHelmParts(kind, captain)`
+  (captain: gold trim, big horns, crest fin; lieutenant: silver trim, low ridge), consumed by OfficerInsignia.
+
+## src/render/mesh/RaceBodyParts.js
+- Shared low-level geometry helpers for the race body builders: `ellipsoid`, `cone`, `part`, `limb`,
+  `earEntry`, `featureMesh`, `legGeometry`, `HEAD_Y`. Used by `RaceBodies.js` and `OrcBodyBuilder.js`.
+
+## src/render/mesh/LookRoll.js
+- `rollFrom(seed)`: one deterministic `roll(n)` per seed, so a soldier looks the same at every LOD and reload.
+  Used by `RaceBodies.js` and `OrcBodyBuilder.js`.
+
+## models-test.html
+- Model viewer (bodies, helmets, weapons, shields, officers). URL: `?rows=orc,orcBrute&tiers=1,0&n=4&seed=7&helm=..&weapon=..&model=battleAxe&officer=captain`.
+  `?cam=head|body|at&i=..&dist=..&yaw=..&y=..&ty=..&onlyTier=..` frames one subject for screenshots;
+  `window.view` exposes the same helpers for the console.
 
 ## src/render/ContextRecovery.js
 - Lost WebGL context handling: notice, Reload button, auto-reload when safe (5 s in a visible tab, at most once
@@ -167,7 +255,8 @@ Delete/replace an entry if the file changes enough to make it wrong.
 - Melee tick resolution. `update(allSoldiers, unitsById)` iterates attackers, decays per-soldier
   cooldowns (stagger, brace-counter, charge-impact-slow), then dispatches to `_resolveAttack` for
   an 'engaged' soldier's `targetId` or a 'marching'/'impetuous' soldier's `contactTargetId` (passing
-  attack, set by `ContactAttackSystem`). `_resolveAttack` is the whole damage pipeline: to-hit, flank
+  attack, set by `ContactAttackSystem`). `_resolveAttack` chains Cleave to adjacent enemies on a miss
+  or kill; `_resolveSingleAttack` handles the damage pipeline: to-hit, flank
   geometry (unit-facing for spear walls via `ChargeImpact.computeAngleOffUnitFacing`, soldier-facing
   otherwise), spear brace (`SpearBrace.assess` + `ChargeImpact.applyBraceCounter`), block, base damage
   + every multiplier, charge bonus/throw (`ChargeImpact.applyThrow`), the momentum check on any charge
@@ -295,3 +384,193 @@ Delete/replace an entry if the file changes enough to make it wrong.
   period layered on a slowly drifting base angle, deliberately not pure-random. `current()` returns
   null while `clothIsStatic()` (frozen cloth gets no wind-yaw either). Consumed only by
   `SoldierView._applyWindYaw`.
+## src/campaign/UnitSize.js
+- Campaign roster upgrade and reinforcement rules; `maxUpgradesFor` also supplies custom-battle size limits.
+
+## src/sim/TerrainLavaPass.js
+- Builds volcanic lava streams, lakes and cone, shapes their shores and removes cone obstacles; called by `TerrainGenerator`.
+- `CalderaRelief.js` raises broad hills before water carving and cuts isolated dry basins afterwards, avoiding lava shores.
+
+## src/sim/TerrainHeightGenerator.js
+- Generates and smooths seeded heights, then carves water basins; used by `TerrainGenerator`.
+
+## src/config/FreeFolkUnitTypes.js
+- Builds experimental Free Folk unit definitions from human templates; `UnitTypes.js` registers them and `UnitFamilies.js` gates the roster.
+
+## src/sim/HorseHerd.js
+- Creates and places riderless horse companions, follows each living owner, transfers orphans and sends horses through when their charging owner is stopped in contact.
+
+## src/sim/TerrainRoadRoute.js
+- Detours individual stretches of road around water where a dry route exists; `TerrainGenerator` bridges remaining crossings.
+
+## src/sim/TerrainRoadRelief.js
+- Selects a Caldera road corridor by length, slope, turns, water and volcano gaps before the existing water-detour pass.
+
+## src/deployment/DeploymentPhase.js
+- Applies initial and player deployment moves through `Unit.issueInstantMoveOrder`, which snaps companions alongside their owners.
+
+## src/sim/TerrainRidgePass.js
+- Places impassable rock chains along sufficiently steep terrain after roads; `TerrainConfig.ridge` controls the slope threshold.
+- Ridge rocks are collision only (`rock.cliff`, hidden by `TerrainObstacleView` except the end boulders); `sim/TerrainCliffSculpt.js` lifts the uphill ground into a sharp step and paints the face ROCKY (`TerrainConfig.ridge.cliff`).
+
+## src/sim/MovementSystem.js
+- Integrates soldier movement and terrain steering each tick; leashed companions cap the unit's idle settle tolerance so they can catch up.
+
+## src/sim/MoraleSystem.js
+- Updates soldier morale, group routs, rallies and shattering each tick; Stubborn suppresses shatter and doubles regeneration while eight unit soldiers remain.
+
+## src/sim/FormationFactory.js
+- Builds grid and explicit-count units, adds officers and banners, then attaches companion packs; used by battle/scenario builders.
+
+## src/campaign/UnitPreview.js
+- Builds synthetic units and companions for roster pricing and power previews in campaign, custom battles and multiplayer.
+
+## src/sim/UnitPower.js
+- Computes fighting power from unit soldiers, companions and state for AI, roster previews and prices.
+
+## Rout, withdrawal and terrain paths
+- `sim/MovementSystem.js` moves soldiers and uses `WaterDetour` for individual routes; fleeing soldiers look ahead toward the map edge.
+- `sim/WaterDetour.js` budgets terrain path searches and caches personal waypoints.
+- `sim/Gait.js` computes walk/run multipliers; `RunSystem.js` marks animation gait each tick.
+- `sim/ChargobSystem.js` runs beast behavior and frees handlers when the final beast is gone; `BattleWithdrawal.js` marks ordered escapees for extraction.
+- `render/mesh/SkeletonBodyT0.js` builds close-up skeletons and exposes the neutral trophy skull for `OfficerSkullPole.js`.
+
+- `config/UnitClasses.js` classifies unit types; `usesCavalryTactics` opts mounted chargers into AI cavalry behavior without changing combat classification.
+- `ai/RunDirector.js` chooses running for AI movement, charge and focus orders; `TeamAI` applies these decisions.
+- `ai/UnitBehaviorRegistry.js` selects line, skirmisher or flanker behavior for each unit.
+
+## src/sim/LeapSystem.js
+- Triggers blade-dancer leaps behind nearby enemies; BattleSimulation supplies the combat resolver. Target protection is held throughout flight, then counts down for 15 ticks (one second) from landing. Landing uses own effective mass: lighter enemies take charge-ratio damage, 1.5x mass throws them; SpatialGrid limits the blast query. Standard damage handling preserves kill rules/events.
+
+## src/ui/UnitIcon.js
+- `unitIconSvg` builds unit card SVGs from equipment and animal layers; every composition ends with `UnitIconRaces.raceBadge` at bottom-right. Used by custom battle and army cards.
+
+- `ai/HoundDirector.js`: TeamAI dispatches and recalls packs; selects exposed ranged units first, then engaged spearmen approached from the flank or rear.
+- `ai/ChargobDirector.js`: TeamAI selects forward targets and clear friendly lanes for goaded beasts, retaining half the initial herd and sending at most two at a time. Spearmen are the main victims (`goadSpearBonus`), goaded only within `goadSpearRange` (`goadSpearFireRange` while an enemy shooter has the herd in range, `SpecialUnitTactics.underBowFire`). When a beast is released, friendly swordsmen near the herd get an attack order + run on the same victim (`sendFollowers`, held by TeamAI via `_aiFollowUntil`).
+- `ai/ChargobLineOrder.js`: line order with a chargob unit: spearmen one side, chargob in the middle, swordsmen the other. Used by `BattleLineFormation._classify` and `deployment/templates/StandardDeployment.js`; a chargob unit is never reserve.
+- `sim/ChargobIntruders.js`: `unit.chargobIntruders` = enemies within `chargob.intruderRange` of a handler (set by `ChargobHerd.update`); `TargetingSystem._beastHuntsIntruder` makes each beast within `intruderBeastReach` target the nearest one, `ChargobBeasts.step` pulls it toward him (`beastIntruderId`). Beast `flankStrike` (UnitTypes) = x2 damage + area sweep on a flank/rear bite (`CombatResolutionSystem._resolveAreaStrike`).
+- `ai/SpecialUnitTactics.js`: shared special-unit classification and target multipliers used by battle behaviors and directors.
+# Companion attack targets
+
+- `sim/FocusPart.js` resolves attack orders to handlers, a chargob herd, or one companion; `Unit`, `TargetingSystem`, `HoundSystem`, and `ChargobHerd` use its living members and center.
+- `input/SelectionController.js` projects soldiers and companions onto the screen and supplies the clicked companion part to `OrderDragController`.
+
+### Routing flag appearance
+- `render/RoutingFlag.js`: `createRoutingFlag` / `syncRoutingFlag` own the physical flag and lazy shared-texture symbolic sprite. Called before `SoldierView.sync` early returns; dead soldiers hide both styles.
+- The symbolic sprite belongs to the scene because `SoldierInstancer` removes source soldier groups; visibility follows the flag wrapper (including menu suppression), and `SoldierView.dispose` removes it.
+- `ui/settings/SettingsStore.js` persists `routingFlagStyle` (physical by default, independent of graphics presets); `SettingsPanel.js` exposes it on the UI page and synchronizes the select when reopened.
+- `render/SoldierView.js` composes and rebuilds soldier LOD models, synchronizes poses and appearance, and cleans up scene nodes; used by battle rendering and model previews.
+- `render/KneelPose.js` exports the leg pose stage indices and bakes kneel and leap tuck poses for SoldierModelComposer and SoldierInstancer. SoldierView and GetUpMotion select the stages.
+- `index.html` loads three.js and imports the game entry point, reporting startup failures directly on its inline overlay. `ui/LoadingScreen.js` takes over for battle setup and reports uncaught errors until the first frame.
+- `render/MenuBattleBoot.js` wraps construction of the menu's 3D view and shows recovery instructions if WebGL is unavailable.
+- `render/mesh/FlagBuilder.js` exports `createWhiteFlag`: cached merged pole/banner mesh, used by RoutingFlag and exposed by SoldierMeshFactory.
+
+## src/ui/UnitIconRaces.js
+- `raceBadge` supplies compact SVG portraits for every RaceConfig race and skeletons. UnitIcon appends it after all weapon/beast/special compositions; original goblin/skull art is reused.
+
+## src/sim/RangedCombatSystem.js
+- Groups ready shooters into unit volleys and spawns projectiles; called by BattleSimulation after LeapSystem. Rechecks leap protection at release because targeting happened before takeoff.
+
+## src/config/RaceConfig.js
+- Race records plus `raceOf` / `raceOfSoldier` resolve body-level stats and properties with per-type/champion modifiers; shared by sim, scoring and UI.
+
+## tools/leap-audit.js
+- Browser `runLeapAudit()` checks mass-based landing damage/throws, friend/radius exclusion, kill credit, melee/target/ranged protection, a full battle, and race badge coverage across UnitTypes.
+
+## Terrain safety and harbor rendering
+- `sim/TerrainBarrier.js`: `drySegment` sweeps a radius-expanded footprint against blocked cells; `dryFootprint` checks a position; `nearestDry` searches cell rings with an optional acceptance predicate. Shared by collision, placement and bounds enforcement; outside-grid space stays available to routing extraction.
+- `sim/TerrainCollisionSystem.js`: pushes living soldiers off obstacles, then resolves blocked movement to the last safe position or an axis slide. BattleSimulation runs it after collision and again after combat shoves.
+- `sim/TerrainPlacement.js`: `settleUnit` shifts whole formations then nudges stragglers; `settleCompanions` handles animals and refreshes safe coordinates. Called during terrain setup and after Unit deployment snaps.
+- `sim/BoundsSystem.js`: final non-routing map clamp, called by BattleSimulation with terrain. A clamp crossing water recovers to a dry position inside the playable bounds; routers/shattered soldiers remain exempt.
+- `sim/ChargobPack.js`: pack construction and deployment snap; snapping also places the handler ring, so terrain validation must follow it.
+- `sim/TerrainMap.js`: terrain grid, height/obstacle queries and pathfinding facade, shared by generation, placement and simulation.
+- `sim/HeightField.js`: vertex height storage and interpolated ground queries; used by terrain generation and consumers of terrain height.
+- `render/WaterField.js`: shared vertex water coverage/depth data for terrain water surfaces.
+- `sim/BattleTerrainBuilder.js`: derives the active terrain region from battle bounds and army extents; used by battle terrain setup.
+- `session/BattleTerrainSetup.js`: builds battle terrain, settles units, attaches it to simulation and progressively creates terrain views.
+- `sim/TerrainGenerator.js`: coordinates terrain pass order (height, terrain features, water carving, lava/roads/ridges, crossings/harbors); callers supply seed, biome, bounds and active region.
+- `sim/TerrainCrossingPass.js`: creates crossings/causeways to keep generated terrain connected; called by TerrainGenerator.
+- `sim/TerrainHarborPass.js`: paints/raises sea jetties and emits water-only `terrain.boats` descriptors; called by TerrainGenerator.
+- `render/mesh/HarborBoat.js`: `buildHarborBoat` builds a merged hull, benches, mast, rigging and furled sail; `addHarborBoats` instances descriptors into TerrainObstacleView and registers disposal/culling.
+- `render/TerrainObstacleView.js`: builds and owns instanced terrain props, now including harbor boats; called by terrain rendering setup.
+- `render/camp/CampGeometry.js`: `MergedMesh` primitive/strut geometry helper reused by the harbor boat; box Y is its bottom, not its center.
+- `tools/terrain-audit.html` / `.js`: browser safety regression and boat preview, linked from dev.html. `?boundary=1` runs only sweeps, wet-spawn recovery and coastal bounds regression; default adds all-type deployment, live movement, hound detour and 42 generated maps.
+- `sim/SpearWallSystem.js`: samples ground, slope and obstacles per spearman, eases personal integrity and blends it with the unit average; battle simulation updates it for terrain.
+
+- `src/render/TerrainSurfaceView.js`: Builds the chunked heightfield and terrain shader for `TerrainView`; `setContoursVisible` switches the shader's elevation lines without rebuilding the mesh.
+
+## src/render/RainWeather.js
+- One rain shower per battle, odds per biome from `config/RainConfig.js` (render only). `sync(terrain)` rolls on a new terrain; `update` returns wetness 0..1 via `.wetness`. BattleRenderer._syncWeather feeds it to `SceneSetup.setWetness` (grey/dark sky+fog, dim sun) and `WeatherParticles.setDim`. Console test: `__rain` not exposed; force with RainConfig chance 1.
+- `src/session/ActiveCustomBattle.js`: persists the active custom roster in session storage and the last setup in local storage; `main.js` restores the active battle at boot and migrates removed unit IDs via this module.
+
+## render/TreeLod.js
+- Per-tree LOD for battlefield trees on the soldiers' tiers/settings (`LodConfig`, `GraphicsMode`: modelDetail, minModelDetail, lodEnabled, lodDistanceScale), detail zones stretched x2.
+- `TerrainObstacleView._lodTree(mesh, geoT0, geoT3, list)` attaches a finished bucket mesh; `TreeLod.update(camPos, cullTarget)` (called from `updateVisibility` each frame) deals trees into tier 0 / tiers 1-2 / tiers 3-4 sibling meshes. Models: `FloraModels` `buildCrownGeometryT0`, `buildTrunkGeometryT0`, `buildCrownFarGeometry`, `buildDeadTreeGeometry(v, true)`, pine tier `sides`.
+
+- `src/deployment/DeploymentSeparation.js`: deployment overlap guard. `separateGroup(group, allUnits, zoneOf)` slides a moved group along the centre-to-centre line until no soldier footprints (collisionRadius + gap) touch, re-fitting into the zone; false = no free spot, caller restores with `snapshotUnits`/`restoreUnits`. Used by `DeploymentPhase` (player moves, auto layout via `separateAll`) and `net/MPDeploymentPhase.tryPlayerMoveBatch`.
+
+## src/render/RuinVillageHuts.js
+- Variants 3-7 of `village_hut` (burnt shell, stone cottage, fallen roof, lean-to, razed). `RuinModelBuilder.villageHut` keeps 0-2 and dispatches here; `ruinVariantCount(modelId)` gives 8 for huts, 3 otherwise. Used by `TerrainObstacleView._buildRuins` (variant by position hash).
+
+## src/render/RuinExtraLooks.js (+ Ruin{Temple,Fortress,Tomb,Aqueduct}Extras.js, RuinVillageProps.js, RuinPalette.js)
+- Registry of extra looks per ruin model: variants 0-2 come from `RuinModelBuilder`, variant 3+ from `EXTRA_LOOKS[modelId][v-3]`. `ruinVariantCount(modelId)` (3 + extras) is what `TerrainObstacleView._buildRuins` hashes over. Add a look by appending a builder to that model's array.
+
+## src/config/SkeletonMigration.js
+- `migrateLegacyUndead(node)` walks saved data and turns every `{typeId, isUndead:true}` into the matching `skeleton*` id (drops the flag, returns the count); `legacySkeletonTypeId(typeId)` = skeleton id of a human-line type or null. Called by `CampaignState.hydrateChampion` (also drops `battleSnapshot` when it converted), `SagaState.load`, `ActiveCustomBattle.migrateRoster`. Also used by `MPLobby` (skeleton toggle) and `MainMenuBattleView` (random skeletons).
+
+## src/config/RaceConfig.js (skeleton faction)
+- Race `skeleton` (`undead: true`, neutral numbers, `Property.UNDEAD`). `isUndeadType(typeDef)` is the single source of truth for undead-ness; `Soldier`/`Unit` derive `isUndead` from it. Skeleton types live in `UnitTypes.js` (`skeletonOf`); `campaign/UnitFamilies.js` keeps them out of every pool except the Skeletons army and swaps them in per offer card (`skeletonCounterpart`).
+
+## src/campaign/UnitPreview.js
+- `computeUnitPrice({typeDef, aliveCount, championCostMultipliers})`, `previewPower(typeDef, aliveCount)`, `buildPreviewUnit({id, typeDef, aliveCount, maxCount, teamId})`: undead derived from the type (skeleton pays `UNDEAD_RECRUITMENT_COST_MULT`, or the champion's `undead` multiplier). Callers: CampaignFlow, AutoCampaignShopper, CampaignBattleBuilder, CampaignScore, CustomBattleSetup, MPLobby, PowerTracker, SagaFlow.
+
+## src/sim/Animators.js
+- Animated race (experimental, campaign Mercenaries only, behind `enableTestFeatures`). An animated unit is skeleton melee plus `Animator` soldiers on the back row (first indices), one per 3 skeletons. `plan(typeDef, size)`, `animatorDefOf(typeDef)`, `attach(unit, count)` (called by `FormationFactory`), `update(units, dt)` (called by `BattleSimulation.tick` after the champion check).
+- Channel: a living Animator with an empty slot channels 15 s (slowed by its own `channelFatigue`, up to 25 s). Walking (displacement, not `movedThisTick`, which fires on settling jitter), being hurt or in melee resets progress. A finished channel swaps the dead skeleton's array entry for a fresh `Soldier` where it fell (the corpse leaves `unit.soldiers`).
+- Dead Animator: its skeletons crumble at once. Animators rout together via `MoraleSystem` group rout (own group key `unitId:animators`); routing auto-abandons. `abandon(unit)` (player button, `Unit.abandonAnimated`, or a rout): `_freeSkeletons` splits the skeletons into a new unit `<id>~free` (`uncontrolled`, keeps the last move/attack order, pushed into `sim.units`), which crumbles after `AnimatorConfig.abandonVanishSeconds`; the Animators stay in the original unit, fully controllable and released to run (`Gait`).
+- Soldier flags: `isAnimated`, `isAnimator`, `animatorId`, `animatorSlotIds`, `vanished`. Animators skip targeting, contact and combat unless `animatorFighting` (hurt 8 s, `unit.animatorsFight` toggle button in `CommandBarView`, or no skeleton left); weapon is a club (sword class + club matchup), brace (`SpearBrace`) and the undead forced-morale branch (`MoraleSystem`).
+- Headless check: scenario `animatedChannel` (revival, linked death, abandon 5.00 s). `animatedFight` (hold back, toggle, provoked, group rout).
+
+## src/config/AnimatorConfig.js
+- Animated tuning: `skeletonsPerAnimator` 3, channel 15 s / 25 s max, fatigue rise and recovery per second, abandon vanish 5 s. Race record `animated` lives in `RaceConfig.js` (undead for damage tables, not for morale).
+
+## src/render/mesh/SkullStaffBuilder.js
+- Animator's staff (`weaponModel: 'skullStaff'`, routed in `WeaponViewFactory`): dark shaft with a bone skull, built along +Z like `ClubBuilder` so the weapon anchor holds it.
+
+## src/render/mesh/GoblinFace.js
+- Per-goblin face details on common/elite/slave goblins: eye spacing/size/slant/colour (tier 0 only), blind eye, brow
+  marks (bare tier-0 heads only), cheek paint, warts, mouth, tusks, scar. `rollGoblinFace(seed)` has its OWN seed salt
+  (append-only) and rides on `rollGoblinLook(...).face`. `buildGoblinFaceGeometry(face, blocky, brow)` makes one
+  vertex-coloured mesh, cached by `faceKeyOf`. `GoblinLook.addGoblinHead` adds it, stretched like the skull.
+  The chin sinks into the hunched torso, so the visible variety is the upper face (eyes, brows, paint, warts, scar).
+
+## src/render/mesh/GoblinNose.js
+- Goblin nose (lofted rings: dorsal ridge, flat underside, nostril wings at the face, drooping closed tip) and the
+  dark nostril mesh. `buildNoseGeometry(p, R, blocky, faceDepthK)`, `buildNostrilGeometry(...)`, `noseFrame(p, R)`;
+  `p` is GoblinLook's `variantParams`. The nose base is buried ~half its length in the head: the profile is measured
+  from where it leaves the face (`noseStart`), so wings/nostrils placed by `u` stay visible. Called from GoblinLook.
+
+## src/render/mesh/GoblinEar.js
+- `buildEarGeometry(len, width, cupSign)`: anatomical pinna (rolled rim, dished two-layer sheet, antihelix + crus, tragus, lobe), root at y 0, tip sweeps outward, same at every tier. Sheet winding is flipped per `cupSign`; swap it if a sheet ever shows dark/back-faced. Called from `GoblinLook.buildHeadGeometry`; the ear is placed AT its root, not its centre.
+- Eyes (tier 0 only) live in `GoblinFace.js` `eyeParts`: socket, half-sunk ball, slit pupil, upper/lower lids; the nose is always centred (`noseX` is rolled but ignored).
+
+## src/render/mesh/GoblinClothDetail.js
+- Costume detail for the goblin chest outfits (vest lacing/edge binding/hem tatters/patches, poncho collar/neck cord/patches,
+  strap buckle/pouch/studs, armored rivets/rim/shoulder spikes). `buildGoblinClothDetail(kind, profile, side)` returns merged
+  geometry per material role (cloth/patch/trim/metal); `GoblinLook.goblinChestRag` caches it and adds one mesh per role.
+  `GoblinRags.buildWaistRagsGeometry` also adds a belt knot with two dangling ends (all goblin-family bodies).
+
+- `render/SkeletonCollapse.js`: a skeleton dying on foot (normal and Animated alike) splits into its own model pieces (skull, ribcage+sash, pelvis, 4 leg bones, plus shield and weapon; geometry from `goreSplit`, leg pivots), which fall, bounce and lie. Prop of `DeathEffects.check`, which sets `view.shattered` (SoldierView then hides the body). Models without `goreSplit` return null and fall back to `BoneBurst` + the squash in `SkeletonCrumble.js`.
+
+- `src/render/StuckArrows.js`: arrows that stay where they end. Ground = one InstancedMesh with per-instance alpha (settings `groundArrows` none/permanent/momentary/temporary); soldier + shield arrows = plain meshes placed each frame from the SoldierView pose (setting `soldierArrows`). Fed by the `arrow` payload on ProjectileSystem `hit`/`block`/`arrowLanded` events; wired in `BattleRenderer._applyRangedEvent` / `syncWithSimulation`.
+
+## Tactical (map) view
+- `render/TacticalFraming.js`: pure. Blend 0..1 from camera distance (300..380), battlefield rect (terrain region inside mapBounds), fit height for a top-down camera at a yaw.
+- `SceneSetup._updateCameraTransform` flies the real camera to that pose (`tacticalBlend`), so picking still works.
+- `render/TacticalView.js`: 2D canvas over the 3D one at blend >= 0.6. Ground raster by terrain type + hillshade, marching-squares contours (every 4 units, every 5th bold), one shield emblem + soldier count per unit. Called from `BattleRenderer.render()`.
+- Contour lines in `TerrainSurfaceView` fade out on flat ground (`vGroundUp`), so a meadow at a contour height is not darkened.
+
+## Battlefield ground effects
+- `render/BattleRenderer.js` calls `GroundFxView.update` and `GroundTracksView.update` from `syncWithSimulation` with the active terrain, visible soldiers and camera target. `SettingsPanel.js` exposes `groundTracks` under Graphics, and `SettingsStore.js` enables it in Medium, High and Max.
+- `render/GroundFxView.js` draws transient kicked-up clods and soft-ground heaps. `GroundSink.groundSinkAt` blends sinking depth between neighbouring cell centres for both heaps and soldier poses.
+- `render/GroundTracksView.js` samples grounded movement, lays alternating prints across the height field and fades them in a bounded mesh. `GroundTrackAtlas.createGroundTrackAtlas` supplies boot, hoof, paw and cloven masks. New terrain and disabling the setting clear the trail.
