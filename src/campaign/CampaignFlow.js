@@ -1,5 +1,6 @@
 // ===== CampaignFlow.js =====
 import { CampaignState } from './CampaignState.js';
+import { ensureNextBattle, buildNextBattleElement } from './NextBattlePreview.js';
 import { CampaignRoster } from './CampaignRoster.js';
 import { Champion } from './Champion.js';
 import { ChampionConfig, CHAMPION_IDS, areChampionsEnabled, previewStartingStats } from './ChampionConfig.js';
@@ -102,6 +103,30 @@ const STYLE_TEXT = `
     scrollbar-width: thin;
     scrollbar-color: #3a4a5e rgba(0,0,0,0.65);
   }
+  .campaign-info-right {
+    position: fixed;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 220px;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+    padding: 12px;
+    background: rgba(0,0,0,0.65);
+    border: 1px solid #384050;
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+    font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+    color: #e0e8f0;
+    font-size: 12px;
+    text-align: left;
+    z-index: 5;
+    scrollbar-width: thin;
+    scrollbar-color: #3a4a5e rgba(0,0,0,0.65);
+  }
+  .campaign-info-right .campaign-info-section:first-child { margin-top: 0; }
+  .campaign-info-right .campaign-info-card { margin-top: 6px; }
+  .campaign-info-right .campaign-info-card > div:last-child { font-size: 12px; color: #dde5ee; }
   .campaign-info::-webkit-scrollbar { width: 8px; }
   .campaign-info::-webkit-scrollbar-track { background: transparent; }
   .campaign-info::-webkit-scrollbar-thumb {
@@ -499,6 +524,7 @@ if (this.campToggle) this.campToggle.hide();
 
   _finalizeAndSubmit(state, { abandoned = false } = {}) {
     if (!state || state.highscoreSubmitted || state.cheatsUsed) return;
+    if (state.experimentalUsed || SettingsStore.get().enableTestFeatures === true) return;
     const score = Math.round(state.campaignScore || 0);
     state.highscoreSubmitted = true;
     CampaignState.save(state);
@@ -1735,7 +1761,7 @@ _priceOfOffer(offer, costModifiers = null) {
   // (see STYLE_TEXT); each roster entry renders as a compact card with
   // the same icon vocabulary the picker cards use. A depleted entry's
   // count is tinted to draw the eye to it (the heal screen's candidate).
-_buildInfoElement(state) {
+_buildInfoElement(state, { nextBattle = true } = {}) {
     const wrap = document.createElement('div');
     wrap.className = 'campaign-info';
 
@@ -1784,7 +1810,19 @@ _buildInfoElement(state) {
     }
     wrap.appendChild(roster);
 
-    return wrap;
+    // Between battles (not the opening picks): show the coming biome + enemy
+    // in its own panel on the right (a sibling: .campaign-info is transformed,
+    // so a fixed child would be placed relative to it).
+    if (!nextBattle) return wrap;
+    // During the opening picks the coming battle is the first one (index 0).
+    const nextIndex = state.initialPickState ? 0 : state.battleIndex + 1;
+    const right = document.createElement('div');
+    right.className = 'campaign-info-right';
+    right.appendChild(buildNextBattleElement(ensureNextBattle(state, nextIndex)));
+    const both = document.createElement('div');
+    both.style.display = 'contents';
+    both.append(wrap, right);
+    return both;
   }
 
 // One roster card in the left info panel. Right-click opens the shared
@@ -1892,6 +1930,8 @@ _buildInfoElement(state) {
     // the listener cannot mutate the pre-battle state object while the
     // simulation runs.
     this._setActivePicker(null, null);
+    // Experimental features void the highscore for the whole run.
+    if (SettingsStore.get().enableTestFeatures === true) state.experimentalUsed = true;
     CampaignArmy.normalize(state.roster, CampaignArmy.capFor(state.champion));
 
     // Goblin campaign: once unlocked (see handleBattleEnded), a free slave
@@ -1928,7 +1968,11 @@ _buildInfoElement(state) {
     // difficulty tunes gold growth past the schedule's end and — on
     // normal and easy — replaces the first battle's roster with a fixed
     // 3-unit force (see CampaignBattleBuilder).
-    state.aiRoster = generateAIRoster(battleIndex, state.aiRoster, state.difficulty);
+    // Reuse the preview the player saw (same enemies, same map seed).
+    const nb = ensureNextBattle(state, battleIndex);
+    state.aiRoster = nb.aiRoster;
+    state.battleTerrain = { seed: nb.seed, biomeId: nb.biomeId };
+    state.nextBattle = null;
     state.battleAiStartPower = rosterPower(state.aiRoster);
     state.rewardOptions = null;
     state.lastBattleOutcome = null;

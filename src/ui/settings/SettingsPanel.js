@@ -22,6 +22,7 @@
 import { SettingsStore } from './SettingsStore.js';
 import { UiFontScale } from './UiFontScale.js';
 import { KeyBindingsPage } from './KeyBindingsPage.js';
+import { SaveFolderPage } from './SaveFolderPage.js';
 
 export class SettingsPanel {
   // onRunGraphicsBenchmark: optional callback for the "Re-run device test"
@@ -220,7 +221,19 @@ export class SettingsPanel {
     this._panel.appendChild(this._buildNavRow('UI', () => this._showUI()));
     this._panel.appendChild(this._buildNavRow('Audio', () => this._showAudio()));
     this._panel.appendChild(this._buildNavRow('Controls', () => this._showControls()));
+    if (SaveFolderPage.available()) {
+      this._panel.appendChild(this._buildNavRow('Saves', () => this._showSaves()));
+    }
     this._notifyPage('root');
+  }
+
+  _showSaves() {
+    this._clearToggleRefs();
+    this._panel.innerHTML = '';
+    this._panel.appendChild(this._buildTitleRow('Saves'));
+    this._panel.appendChild(new SaveFolderPage((text) => this._buildSectionHeader(text)).el);
+    this._panel.appendChild(this._buildBackRow(() => this._showMain()));
+    this._notifyPage('saves');
   }
 
   _showControls() {
@@ -258,6 +271,20 @@ _showGraphics() {
         'above to match. Runs the same quick check shown on first launch.';
       this._panel.appendChild(benchmarkRow);
     }
+
+    // Everything below the preset / device test stays hidden until the
+    // player presses Customize; the controls are moved into one wrapper.
+    const customizeRow = this._buildNavRow('Customize', () => {
+      const show = customBox.style.display === 'none';
+      customBox.style.display = show ? '' : 'none';
+      const label = customizeRow.querySelector('span') || customizeRow;
+      label.textContent = show ? 'Customize (hide)' : 'Customize';
+    });
+    customizeRow.title = 'Show or hide the individual graphics controls.';
+    this._panel.appendChild(customizeRow);
+    const customStart = this._panel.children.length;
+    const customBox = document.createElement('div');
+    customBox.style.display = 'none';
 
     // --- Scene -------------------------------------------------------
     this._panel.appendChild(this._buildSectionHeader('Scene'));
@@ -307,6 +334,40 @@ _showGraphics() {
       'With a unit selected, an enemy is outlined only where your attack would land ' +
       '(hounds, herd, handlers). Needs instanced rendering — takes effect immediately.';
     this._panel.appendChild(this._soldierHighlightToggle);
+
+    // Arrows that stick where they land: ground, soldiers and shields.
+    this._groundArrowsSelect = this._buildSelectRow(
+      'Arrows in the ground',
+      'groundArrows',
+      [
+        { value: 'none', label: 'None' },
+        { value: 'permanent', label: 'Permanent' },
+        { value: 'momentary', label: 'Momentary (1 s)' },
+        { value: 'temporary', label: 'Temporary (10 s)' }
+      ]
+    );
+    this._groundArrowsSelect.title =
+      'Arrows that miss stay stuck in the ground. Permanent: they never go. ' +
+      'Momentary: fade out within a second. Temporary: fade out within ten seconds.';
+    this._soldierArrowsToggle = this._buildToggleRow(
+      'Arrows in soldiers and shields',
+      'soldierArrows'
+    );
+    this._soldierArrowsToggle.title =
+      'Arrows that hit stay stuck in the body or the shield. They follow the soldier, ' +
+      'and fall with him.';
+    const arrowBox = document.createElement('div');
+    Object.assign(arrowBox.style, {
+      border: '1px solid #4a5160',
+      borderRadius: '6px',
+      margin: '10px 0',
+      padding: '0 6px'
+    });
+    this._groundArrowsSelect.style.borderBottom = '1px solid #2a2f3a';
+    this._soldierArrowsToggle.style.borderBottom = 'none';
+    arrowBox.appendChild(this._groundArrowsSelect);
+    arrowBox.appendChild(this._soldierArrowsToggle);
+    this._panel.appendChild(arrowBox);
 
     // --- Quality -----------------------------------------------------
     // The big levers — shadow pass, resolution multiplier, anti-aliasing.
@@ -407,6 +468,11 @@ _showGraphics() {
     // Opens the Advanced sub-page (see _showAdvanced). Reached only by
     // this nav button; the sub-page has its own "← Simple" button back.
     this._panel.appendChild(this._buildNavRow('Advanced', () => this._showAdvanced()));
+
+    while (this._panel.children.length > customStart) {
+      customBox.appendChild(this._panel.children[customStart]);
+    }
+    this._panel.appendChild(customBox);
 
     this._panel.appendChild(this._buildBackRow(() => this._showMain()));
 
@@ -545,6 +611,15 @@ _showGameplay() {
       'Experimental features',
       'enableTestFeatures'
     );
+    this._experimentalToggle._checkbox.addEventListener('change', () => {
+      const cb = this._experimentalToggle._checkbox;
+      if (!cb.checked) return;
+      const ok = window.confirm(
+        'WARNING: With Experimental features on, you cannot enter the high scores.\n' +
+        'Campaign runs played with it on are never submitted.\n\nTurn it on?'
+      );
+      if (!ok) { cb.checked = false; SettingsStore.set('enableTestFeatures', false); }
+    });
     this._experimentalToggle.title =
       'Shows Saga, the elf / dwarf / orc / troll armies, and the ' +
       'experimental AI tier. These are unfinished and may be unbalanced ' +
@@ -584,40 +659,6 @@ _showGameplay() {
     goreBox.appendChild(this._goreLevelSelect);
     goreBox.appendChild(this._permanentCorpsesToggle);
     this._panel.appendChild(goreBox);
-
-    // Arrows that stick where they land: ground, soldiers and shields.
-    this._groundArrowsSelect = this._buildSelectRow(
-      'Arrows in the ground',
-      'groundArrows',
-      [
-        { value: 'none', label: 'None' },
-        { value: 'permanent', label: 'Permanent' },
-        { value: 'momentary', label: 'Momentary (1 s)' },
-        { value: 'temporary', label: 'Temporary (10 s)' }
-      ]
-    );
-    this._groundArrowsSelect.title =
-      'Arrows that miss stay stuck in the ground. Permanent: they never go. ' +
-      'Momentary: fade out within a second. Temporary: fade out within ten seconds.';
-    this._soldierArrowsToggle = this._buildToggleRow(
-      'Arrows in soldiers and shields',
-      'soldierArrows'
-    );
-    this._soldierArrowsToggle.title =
-      'Arrows that hit stay stuck in the body or the shield. They follow the soldier, ' +
-      'and fall with him.';
-    const arrowBox = document.createElement('div');
-    Object.assign(arrowBox.style, {
-      border: '1px solid #4a5160',
-      borderRadius: '6px',
-      margin: '10px 0',
-      padding: '0 6px'
-    });
-    this._groundArrowsSelect.style.borderBottom = '1px solid #2a2f3a';
-    this._soldierArrowsToggle.style.borderBottom = 'none';
-    arrowBox.appendChild(this._groundArrowsSelect);
-    arrowBox.appendChild(this._soldierArrowsToggle);
-    this._panel.appendChild(arrowBox);
 
     // "Formation drag: start from current shape" (the virtual-cursor
     // drag setting) was removed because the feature was buggy in
@@ -1399,12 +1440,7 @@ _showGameplay() {
     // Experimental tier: only offered (and only honoured, see
     // GraphicsMode._detail) while Experimental features are on. Picking it
     // shows the experimental models for every soldier at every distance.
-    if (SettingsStore.get().enableTestFeatures) {
-      const opt = document.createElement('option');
-      opt.value = '1000';
-      opt.textContent = '1000 — Experimental';
-      modelSelect.appendChild(opt);
-    }
+    // The 1000 — Experimental option is hidden on purpose (not selectable).
     block.appendChild(modelRow);
 
     // --- Minimum Model Version dropdown (indented, tier 1 absent) ---

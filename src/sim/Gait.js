@@ -55,8 +55,11 @@ export const Gait = {
     // Carriers lug the weapon and never run.
     if (soldier.crewRole === 'carrier') return false;
     if (soldier.unitTypeDef.chargobBeast === true) return false;
-    // Animators run only once released by "Abandon animated".
-    if (soldier.isAnimator) return soldier.animatorReleased === true;
+    // Mounted animators ride with their escort and run like any mounted man;
+    // a dismounted one runs only once released by "Abandon animated".
+    if (soldier.isAnimator) {
+      return soldier.animatorReleased === true || isMounted(soldier.unitTypeDef);
+    }
     return Gait.typeCanRun(soldier.unitTypeDef, soldier.isUndead);
   },
 

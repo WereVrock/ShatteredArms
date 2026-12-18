@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TerrainSurfaceView } from './TerrainSurfaceView.js';
 import { TerrainObstacleView } from './TerrainObstacleView.js';
 import { TerrainWaterView } from './TerrainWaterView.js';
+import { BridgeView } from './BridgeView.js';
 import { VolcanoView } from './VolcanoView.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 
@@ -22,6 +23,7 @@ export class TerrainView {
     this.surface = new TerrainSurfaceView(this.group, terrain, sceneSetup.ground.material);
     this.obstacles = new TerrainObstacleView(this.group, terrain);
     this.water = new TerrainWaterView(this.group, terrain);
+    this.bridges = new BridgeView(this.group, terrain);
     this.volcano = terrain.volcano ? new VolcanoView(this.group, terrain) : null;
     this._buildDebugLines();
   }
@@ -100,6 +102,7 @@ export class TerrainView {
     this.surface.dispose();
     this.obstacles.dispose();
     this.water.dispose();
+    this.bridges.dispose();
     if (this.volcano) this.volcano.dispose();
     this.scene.remove(this.group);
     this._debugGeo.dispose();

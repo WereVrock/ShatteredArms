@@ -190,6 +190,22 @@ export class TargetingSystem {
             if (d < nearestDistSq) { nearestDistSq = d; nearest = fs; }
           }
           if (nearest) {
+            // Hysteresis: two enemies at near-equal distance made the pick
+            // flip every tick, swinging the walker left/right. Keep the
+            // current target while it is still a member and not clearly
+            // farther than the nearest (sticky by ~25% in distance).
+            if (soldier.targetId && soldier.targetId !== nearest.id) {
+              const cur = byId.get(soldier.targetId);
+              if (cur && cur.isAlive() && focusSoldiers.includes(cur)) {
+                const cdx = cur.pos.x - soldier.pos.x;
+                const cdz = cur.pos.z - soldier.pos.z;
+                const cd = cdx * cdx + cdz * cdz;
+                if (cd <= nearestDistSq * 1.5625 + 0.25) {
+                  nearest = cur;
+                  nearestDistSq = cd;
+                }
+              }
+            }
             soldier.targetId = nearest.id;
             const dist = Math.sqrt(nearestDistSq);
             if (dist <= CombatConfig.engagementRange && !ridingThrough) {

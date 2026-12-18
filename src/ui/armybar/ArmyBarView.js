@@ -545,7 +545,7 @@ _cardKey(unit) {
     let fatigueSum = 0;
     for (const s of alive) {
       if (s.isRouting) routing++;
-      moraleSum += s.morale;
+      moraleSum += s.activeMorale;
       maxMoraleSum += (s.maxMorale ?? 100);
       fatigueSum += s.fatigue;
     }
@@ -835,7 +835,7 @@ dispose() {
         let moraleSum = 0;
         let maxMoraleSum = 0;
         for (const s of aliveSoldiers) {
-          moraleSum += s.morale;
+          moraleSum += s.activeMorale;
           maxMoraleSum += (s.maxMorale ?? 100);
         }
         const frac = maxMoraleSum > 0

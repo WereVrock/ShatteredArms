@@ -52,7 +52,8 @@ function buildMergedSpear(woodColor, tipColor) {
 
   // Tip: small cone at the front.
   {
-    const g = new THREE.ConeGeometry(0.04, 0.18, 6);
+    // Small, narrow point so it reads apart from the short spear's broad leaf.
+    const g = new THREE.ConeGeometry(0.026, 0.12, 6);
     g.rotateX(Math.PI / 2);
     entries.push({
       geometry: paint(g, tipColor),

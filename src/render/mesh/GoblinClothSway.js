@@ -50,7 +50,7 @@ export function registerSway(geometry, { attachY, hang, amp, slot = 0 }) {
   for (let i = 0; i < n; i++) {
     const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2];
     const w = Math.max(0, Math.min(1, (attachY - y) / hang));
-    weight[i] = w * Math.sqrt(w);                    // w^1.5: stiff near the belt
+    weight[i] = w * (0.35 + 0.65 * w);               // soft curve: stiff at the belt, free at the hem
     if (weight[i] > 0.001) moving++;
     const len = Math.hypot(x, z) || 1;
     dir[i * 2] = x / len; dir[i * 2 + 1] = z / len;
@@ -73,11 +73,14 @@ function writeFrame(e, t) {
     const k = i * 3;
     if (w < 0.001) continue;
     const a = phase[i];
-    const out = amp * w * (0.5 + 0.5 * Math.sin(t * 1.6 + a));
-    const side = amp * 0.45 * w * Math.sin(t * 2.7 + a * 1.7 + 1.0);
+    // Two beats plus a slow gust: reads as cloth in a breeze, not as breathing.
+    const gust = 0.5 + 0.5 * Math.sin(t * 0.55 + a * 0.4);
+    const out = amp * w * (0.25 + 0.40 * Math.sin(t * 2.4 + a) * 0.5 + 0.40 * gust
+      + 0.25 * Math.sin(t * 5.3 + a * 1.9) * 0.5 + 0.10);
+    const side = amp * 0.65 * w * Math.sin(t * 3.1 + a * 1.7 + 1.0);
     const nx = dir[i * 2], nz = dir[i * 2 + 1];
     pa[k] = rest[k] + nx * out + nz * side;
-    pa[k + 1] = rest[k + 1] + out * 0.25;            // hem lifts as it swings out
+    pa[k + 1] = rest[k + 1] + out * 0.35;            // hem lifts as it swings out
     pa[k + 2] = rest[k + 2] + nz * out - nx * side;
   }
   e.geometry.attributes.position.needsUpdate = true;

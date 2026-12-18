@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { createArrowProjectile } from './mesh/ArrowBuilder.js';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { GraphicsMode } from './GraphicsMode.js';
+import { crumbles } from './SkeletonCrumble.js';
 
 const MAX_GROUND = 3000;
 const MAX_ATTACHED = 500;
@@ -69,8 +70,51 @@ function bodyBounds(view) {
     minY: empty ? 0 : _box.min.y - g.position.y,
     h
   };
+  if (!empty) {
+    const t = torsoExtent(body);
+    if (t) { b.rx = t.rx; b.rz = t.rz; b.cx = t.cx; b.cz = t.cz; }
+  }
   if (g.quaternion.w > 0.999) _bounds.set(body, b);   // upright reading only
   return b;
+}
+
+// Half-widths of the torso itself, from the body's own vertices in the torso
+// height band. A percentile, not the box, so arms and gear hanging off the
+// sides do not push the arrow out into the air (thin skeletons especially).
+// Runs once per body (cached by bodyBounds). Result is in the body's own frame
+// (x right of facing, z forward), which is the facing frame _stickBody uses.
+const _p = new THREE.Vector3();
+const _bm = new THREE.Matrix4();
+const _bInv = new THREE.Matrix4();
+function torsoExtent(body) {
+  body.updateWorldMatrix(true, true);
+  _bInv.copy(body.matrixWorld).invert();
+  const pts = [];
+  let lo = Infinity, hi = -Infinity;
+  body.traverse((o) => {
+    if (!o.isMesh || !o.visible || o.isInstancedMesh) return;
+    const pos = o.geometry && o.geometry.attributes.position;
+    if (!pos) return;
+    _bm.multiplyMatrices(_bInv, o.matrixWorld);
+    for (let i = 0; i < pos.count; i += 2) {
+      _p.fromBufferAttribute(pos, i).applyMatrix4(_bm);
+      pts.push(_p.x, _p.y, _p.z);
+      if (_p.y < lo) lo = _p.y;
+      if (_p.y > hi) hi = _p.y;
+    }
+  });
+  if (pts.length < 36) return null;
+  const yLo = lo + (hi - lo) * TORSO_LOW, yHi = lo + (hi - lo) * TORSO_HIGH;
+  const xs = [], zs = [];
+  for (let i = 0; i < pts.length; i += 3) {
+    if (pts[i + 1] < yLo || pts[i + 1] > yHi) continue;
+    xs.push(pts[i]); zs.push(pts[i + 2]);
+  }
+  if (xs.length < 12) return null;
+  const q = (arr, f) => { arr.sort((u, v) => u - v); return arr[Math.min(arr.length - 1, Math.floor(arr.length * f))]; };
+  const cx = q(xs.slice(), 0.5), cz = q(zs.slice(), 0.5);
+  const ax = xs.map(x => Math.abs(x - cx)), az = zs.map(z => Math.abs(z - cz));
+  return { rx: Math.max(0.05, q(ax, 0.75)), rz: Math.max(0.04, q(az, 0.75)), cx, cz };
 }
 const SHIELD_HALF_W = 0.16;
 const SHIELD_HALF_H = 0.2;
@@ -254,11 +298,15 @@ export class StuckArrows {
     _v.set(a.x - g.position.x, a.y - g.position.y, a.z - g.position.z).applyQuaternion(_qInv);
     _v.applyAxisAngle(_Y, -s.facing);
     // On the side of his torso the arrow came from, at his own size.
-    const b = bodyBounds(view);
     const yawRel = a.yaw - s.facing;
+    const b = bodyBounds(view);
     const lo = b.minY + b.h * TORSO_LOW;
     const hi = b.minY + b.h * TORSO_HIGH;
-    _v.set(-Math.sin(yawRel) * b.r, Math.min(hi, Math.max(lo, _v.y)), -Math.cos(yawRel) * b.r);
+    if (b.rx !== undefined) {
+      _v.set(b.cx - Math.sin(yawRel) * b.rx, Math.min(hi, Math.max(lo, _v.y)), b.cz - Math.cos(yawRel) * b.rz);
+    } else {
+      _v.set(-Math.sin(yawRel) * b.r, Math.min(hi, Math.max(lo, _v.y)), -Math.cos(yawRel) * b.r);
+    }
     this._attach(view, 'body', _v, a, s.facing, BODY_EMBED);
   }
 
@@ -406,6 +454,14 @@ export class StuckArrows {
       const g = view.group;
       let frameYaw = s.facing;
       _v.copy(r.local);
+      // A dying skeleton crumbles (its body squashes) or bursts into loose
+      // bones: the arrows in it must sink with the heap or fall, not hang.
+      // A shattered skeleton hides body AND shield: every arrow in it falls.
+      if (view.shattered && view.deathProgress > 0) { this._shake(i); continue; }
+      if (r.anchor === 'body' && view.deathProgress > 0 && crumbles(s, view.horseBase)) {
+        const bs = view.body.scale;
+        _v.set(_v.x * bs.x, _v.y * bs.y, _v.z * bs.z);
+      }
       if (r.anchor === 'shield') {
         frameYaw = view.shield.rotation.y;
         _v.applyAxisAngle(_Y, frameYaw).add(view.shield.position);

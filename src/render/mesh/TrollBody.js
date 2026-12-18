@@ -510,11 +510,14 @@ function eyeGeometry(look) {
 
 // Bony growths: spikes or plates down the spine, horn nubs on the brow.
 // Null when the individual has none.
-function hornGeometry(look, spineKind, horns) {
-  if ((spineKind !== 1 && spineKind !== 2) && !horns) return null;
-  return cachedGeometry(`race.troll.${look.id}.horn.${spineKind}.${horns ? 1 : 0}`, () => {
+// part: 'spine' (spikes / plates down the back) or 'head' (the horns), kept as
+// two meshes so a head cut takes the horns and leaves the spikes (gore).
+function hornGeometry(look, spineKind, horns, part) {
+  const spiked = spineKind === 1 || spineKind === 2;
+  if (part === 'spine' ? !spiked : !horns) return null;
+  return cachedGeometry(`race.troll.${look.id}.horn.${part}.${spineKind}.${horns ? 1 : 0}`, () => {
     const parts = [];
-    if (spineKind === 1 || spineKind === 2) {
+    if (part === 'spine') {
       const frames = spineFrames(look);
       const top = look === GROWN ? 0.065 : (look === JUVENILE ? 0.042 : 0.03);
       frames.forEach(({ p, n, t }, i) => {
@@ -526,7 +529,7 @@ function hornGeometry(look, spineKind, horns) {
           : spike(add(base, [0, -n[1] * 0.01, -n[2] * 0.01]), tip, 0.013 * look.limb, 5));
       });
     }
-    if (horns) {
+    if (part === 'head') {
       const h = look.head;
       const k = look === GROWN ? 1 : 0.7;
       for (const s of [-1, 1]) {
@@ -547,14 +550,15 @@ function crown(look, x, z) {
 
 // Head hair (style) plus the hair ridge down the spine (spine kind 3).
 // Null when bald and no ridge.
-function hairGeometry(look, style, spineKind) {
-  const ridge = spineKind === 3;
-  if (style === 0 && !ridge) return null;
-  return cachedGeometry(`race.troll.${look.id}.hair.${style}.${ridge ? 1 : 0}`, () => {
+// part: 'head' (scalp hair) or 'ridge' (down the spine): two meshes for gore.
+function hairGeometry(look, style, spineKind, part) {
+  const ridge = part === 'ridge';
+  if (ridge ? spineKind !== 3 : style === 0) return null;
+  return cachedGeometry(`race.troll.${look.id}.hair.${part}.${style}.${spineKind === 3 ? 1 : 0}`, () => {
     const h = look.head;
     const strands = [];
     const at = (p) => add(h, p);
-    if (style === 1 || style === 2 || style === 5) {
+    if (!ridge && (style === 1 || style === 2 || style === 5)) {
       // Lank strands from the sides of the skull.
       const drop = style === 2 ? 0.14 : 0.07;
       for (const s of [-1, 1]) {
@@ -566,13 +570,13 @@ function hairGeometry(look, style, spineKind) {
         }
       }
     }
-    if (style === 5) {
+    if (!ridge && style === 5) {
       // Chin wisps.
       for (const x of [-0.022, 0, 0.022]) {
         strands.push(spike(at([x, -0.088, 0.075]), at([x * 1.3, -0.16, 0.085]), 0.007));
       }
     }
-    if (style === 3) {
+    if (!ridge && style === 3) {
       // Crest: stiff tufts in a row down the middle of the skull.
       const k = look === GROWN ? 1 : 0.75;
       for (let i = 0; i < 7; i++) {
@@ -582,7 +586,7 @@ function hairGeometry(look, style, spineKind) {
         strands.push(spike(root, add(root, [0, len * 0.75, -len * 0.65]), 0.012 * k, 5));
       }
     }
-    if (style === 4) {
+    if (!ridge && style === 4) {
       // Mane: from the back of the skull along the neck to the hump.
       for (const x of [-0.045, -0.018, 0.018, 0.045]) {
         const root = at([x, crown(look, x, -0.05) - 0.01, -0.05]);
@@ -591,7 +595,7 @@ function hairGeometry(look, style, spineKind) {
         strands.push(spike(mid, [x * 1.5, 0.985, 0.0], 0.011));
       }
     }
-    if (style === 6) {
+    if (!ridge && style === 6) {
       // A tuft on the crown.
       for (const [x, z, lean] of [[0, 0.0, 0], [-0.018, -0.015, -1], [0.018, -0.015, 1],
         [-0.01, 0.018, -0.5], [0.01, 0.018, 0.5]]) {
@@ -831,33 +835,45 @@ export function createTrollBody(color, roll, tier = 1, age = 'grown') {
   torso.position.set(...PIVOT);
   torso.rotation.x = v.lean;
   torso.rotation.z = v.sway;
+  torso.userData.goreFrame = true;   // gore: head parts inside it carry its lean
   body.add(torso);
   const unpivot = (mesh) => { mesh.position.set(-PIVOT[0], -PIVOT[1], -PIVOT[2]); return mesh; };
 
   const skinMat = new THREE.MeshLambertMaterial({ color: v.skin, vertexColors: true });
   torso.add(unpivot(new THREE.Mesh(skinGeometry(look, v.build, v.female, tier), skinMat)));
-  torso.add(unpivot(new THREE.Mesh(headGeometry(look, v, tier), skinMat)));
+  const headMesh = unpivot(new THREE.Mesh(headGeometry(look, v, tier), skinMat));
+  headMesh.userData.goreHead = true;
+  torso.add(headMesh);
+  // The trunk's neck points almost straight forward and ends just inside the
+  // skull: the stump is its end, the severed head's cap sits against it.
+  body.userData.goreNeck = {
+    y: look.head[1] + 0.005, z: look.head[2] - 0.07,
+    headY: look.head[1] + 0.005, headZ: look.head[2] - 0.075,
+    r: 0.05 * look.limb, tilt: 1.75, frame: torso
+  };
   addBentLegs(body, skinMat, look, tier);
 
   const flat = (key, hex) => cachedMaterial(`race.troll.${key}`, () =>
     new THREE.MeshLambertMaterial({ color: hex }));
-  const detail = (geometry, material) => {
+  const detail = (geometry, material, onHead = false) => {
     if (!geometry) return;
     const mesh = new THREE.Mesh(geometry, material);
     mesh.userData.noShadow = true;
+    if (onHead) mesh.userData.goreHead = true;
     torso.add(unpivot(mesh));
   };
   // Spikes, plates and hair change the outline: kept down to the low tier.
-  detail(hornGeometry(look, v.spine, v.horns), flat('horn', 0x5e5646));
-  const hairGeo = hairGeometry(look, v.hair, v.spine);
-  if (hairGeo) {
-    const hairMat = new THREE.MeshLambertMaterial({ color: v.hairHex });
-    detail(hairGeo, hairMat);
-    body.userData.hairMaterial = hairMat;
-  }
+  detail(hornGeometry(look, v.spine, v.horns, 'spine'), flat('horn', 0x5e5646));
+  detail(hornGeometry(look, v.spine, v.horns, 'head'), flat('horn', 0x5e5646), true);
+  const hairMat = new THREE.MeshLambertMaterial({ color: v.hairHex });
+  const scalp = hairGeometry(look, v.hair, v.spine, 'head');
+  const ridge = hairGeometry(look, v.hair, v.spine, 'ridge');
+  detail(scalp, hairMat, true);
+  detail(ridge, hairMat);
+  if (scalp || ridge) body.userData.hairMaterial = hairMat;
   if (!low) {
-    detail(eyeGeometry(look), flat(`eye.${look.id}`, look === YOUNG ? 0x0c0806 : 0x2a1404));
-    detail(teethGeometry(look, v.tusk), flat('tooth', 0xc9bd96));
+    detail(eyeGeometry(look), flat(`eye.${look.id}`, look === YOUNG ? 0x0c0806 : 0x2a1404), true);
+    detail(teethGeometry(look, v.tusk), flat('tooth', 0xc9bd96), true);
   }
 
   body.userData.baseMaterial = teamMat;

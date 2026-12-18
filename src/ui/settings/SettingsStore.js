@@ -259,6 +259,10 @@ const DEFAULTS = Object.freeze({
   // Orthogonal to the graphics presets — no preset lists this key, so
   // applying a preset never flips it.
   rushMode: false,
+  // Keep layout (command bar button, shown with 2+ units selected). true:
+  // a group move keeps the units' relative positions (rigid body). false:
+  // the units are lined up side by side. Read by OrderDragController.
+  keepGroupLayout: true,
   // Right-click formation drag behaviour.
   //   true  — a drag opens the preview already shaped as the
   //           selection's existing formation. Implemented in

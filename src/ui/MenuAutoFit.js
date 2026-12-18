@@ -71,6 +71,8 @@ export class MenuAutoFit {
     // Measure at natural size.
     panel.style.zoom = '';
     if (sidebarInside) sidebar.style.zoom = '';
+    const rightEl = this._findRight();
+    if (rightEl) rightEl.style.zoom = '';
 
     const cardCount = panel.querySelectorAll('.menu-card').length;
     panel.dataset.dense = cardCount >= DENSE_CARD_COUNT ? 'true' : 'false';
@@ -97,5 +99,12 @@ export class MenuAutoFit {
 
     panel.style.zoom = String(scale);
     if (sidebarInside) sidebar.style.zoom = String(1 / scale);
+    const right = this._findRight();
+    if (right && panel.contains(right)) right.style.zoom = String(1 / scale);
+  }
+
+  _findRight() {
+    return this.root.querySelector('.campaign-info-right')
+      || document.querySelector('.campaign-info-right');
   }
 }

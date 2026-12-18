@@ -167,7 +167,9 @@ export function buildSurfaceMaskTexture(terrain, ix0, iz0, w, h) {
   const data = new Uint8Array(w * h * 4);
   for (let z = 0; z < h; z++) {
     for (let x = 0; x < w; x++) {
-      const type = terrain.types[(iz0 + z) * terrain.cols + ix0 + x];
+      const ci = (iz0 + z) * terrain.cols + ix0 + x;
+      // Deck over water: the slab model covers it, the river bed shows no cobbles.
+      const type = terrain.bridgeWet && terrain.bridgeWet[ci] ? TerrainType.SHALLOW_WATER : terrain.types[ci];
       const channel = type === TerrainType.MUD ? 0
         : type === TerrainType.SAND ? 1
           : type === TerrainType.ROCKY ? 2

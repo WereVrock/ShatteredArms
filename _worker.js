@@ -222,10 +222,18 @@ export class HighscoreBoard {
       if (!entry) return json({ error: 'invalid' }, 400);
       if (entry.score <= 0) return json({ accepted: false, reason: 'zero' });
 
-      const list = await this._load(entry.balanceVersion);
-      list.push(entry);
-      list.sort((a, b) => b.score - a.score || a.submittedAt - b.submittedAt);
-      const trimmed = list.slice(0, MAX_STORED);
+      if (body.experimental === true) return json({ accepted: false, reason: 'experimental' });
+
+      // One score per profile (player name): only the highest counts.
+      const list = oneBestPerPlayer(await this._load(entry.balanceVersion));
+      const mine = list.find(s => s.playerName === entry.playerName);
+      if (mine && mine.score >= entry.score) {
+        return json({ accepted: false, reason: 'not-higher', balanceVersion: entry.balanceVersion });
+      }
+      const others = list.filter(s => s.playerName !== entry.playerName);
+      others.push(entry);
+      others.sort((a, b) => b.score - a.score || a.submittedAt - b.submittedAt);
+      const trimmed = others.slice(0, MAX_STORED);
       await this._save(entry.balanceVersion, trimmed);
 
       const rank = trimmed.findIndex(
@@ -245,7 +253,7 @@ export class HighscoreBoard {
   async _load(bv) {
     const key = `scores:v${bv}`;
     const data = await this.state.storage.get(key);
-    return Array.isArray(data) ? data : [];
+    return Array.isArray(data) ? oneBestPerPlayer(data) : [];
   }
 
   async _save(bv, list) {
@@ -313,6 +321,16 @@ export class HighscoreBoard {
 
     return json({ error: 'unknown-action' }, 400);
   }
+}
+
+// Keeps each player's highest score only (older boards may hold several).
+function oneBestPerPlayer(list) {
+  const best = new Map();
+  for (const s of list) {
+    const cur = best.get(s.playerName);
+    if (!cur || s.score > cur.score) best.set(s.playerName, s);
+  }
+  return list.filter(s => best.get(s.playerName) === s);
 }
 
 function clampInt(raw, min, max, fallback) {

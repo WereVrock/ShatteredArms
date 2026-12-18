@@ -95,8 +95,12 @@ export const MoraleConfig = {
   // One-shot morale shock applied to every living soldier of a unit when
   // a soldier of that unit dies. Unchanged from before — this is the
   // "your friends are dying right now" signal, and it fires only on the
-  // tick a death actually happens.
-  casualtyLossPenaltyPerSoldier: 10.0,
+  // tick a death actually happens. Split in two so big units do not panic
+  // from a few losses and small units do not take a whole-unit hit for one:
+  //   penalty = flat * lost + fraction * (lost / soldiers in the unit)
+  // e.g. 1 of 17 -> 2 + 5.9 = 7.9; 10 of 1000 -> 20 + 1 = 21.
+  casualtyLossFlatPerSoldier: 2.0,
+  casualtyLossFractionPoints: 100.0,
 
   // One-shot morale hit applied to every soldier of a friendly unit
   // when an ADJACENT friendly unit (any soldier of it within

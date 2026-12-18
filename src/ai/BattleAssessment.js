@@ -175,7 +175,7 @@ if (unit.isDefeated()) continue;
 powerSum += unit.getPower().total;
 for (const soldier of unit.getAliveSoldiers()) {
 count++;
-moraleSum += soldier.morale;
+moraleSum += soldier.activeMorale;
 hpFracSum += soldier.hp / soldier.maxHp;
 }
 }

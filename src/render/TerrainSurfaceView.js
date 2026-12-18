@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { TerrainTypes } from '../config/TerrainConfig.js';
+import { TerrainTypes, TerrainType } from '../config/TerrainConfig.js';
+import { bridgeBedHeight } from '../sim/BridgeTiers.js';
 import { BiomeList } from '../config/BiomeConfig.js';
 import { BiomeVisuals, TERRAIN_TYPE_KEY } from '../config/BiomeVisuals.js';
 import { vnoise } from '../sim/TerrainNoise.js';
@@ -236,6 +237,11 @@ export class TerrainSurfaceView {
     const uvBase = new Float32Array(count * 2);
     const uvOver = new Float32Array(count * 2);
 
+    // Under a bridge the river bed shows, not the raised deck bank.
+    const vh = (gx, gz) => {
+      const bed = bridgeBedHeight(terrain, gx, gz);
+      return bed === null ? H.getVertex(gx, gz) : bed;
+    };
     for (let j = 0; j < vz; j++) {
       for (let i = 0; i < vx; i++) {
         const gi = cellX0 + i;
@@ -245,11 +251,11 @@ export class TerrainSurfaceView {
         const k = j * vx + i;
 
         pos[k * 3] = x;
-        pos[k * 3 + 1] = H.getVertex(gi, gj);
+        pos[k * 3 + 1] = vh(gi, gj);
         pos[k * 3 + 2] = z;
 
-        const nxV = (H.getVertex(gi - 1, gj) - H.getVertex(gi + 1, gj)) / (2 * cs);
-        const nzV = (H.getVertex(gi, gj - 1) - H.getVertex(gi, gj + 1)) / (2 * cs);
+        const nxV = (vh(gi - 1, gj) - vh(gi + 1, gj)) / (2 * cs);
+        const nzV = (vh(gi, gj - 1) - vh(gi, gj + 1)) / (2 * cs);
         const inv = 1 / Math.sqrt(nxV * nxV + 1 + nzV * nzV);
         nor[k * 3] = nxV * inv;
         nor[k * 3 + 1] = inv;
@@ -321,7 +327,7 @@ export class TerrainSurfaceView {
       if ((iz & 31) === 31) yield;
       for (let ix = 0; ix < t.cols; ix++) {
         const idx = iz * t.cols + ix;
-        const type = t.types[idx];
+        const type = t.bridgeWet && t.bridgeWet[idx] ? TerrainType.SHALLOW_WATER : t.types[idx];
         const def = TerrainTypes[type];
         const biomeId = t.biomeGrid ? BiomeList[t.biomeGrid[idx]].id : null;
         const override = biomeId && BiomeVisuals[biomeId] &&

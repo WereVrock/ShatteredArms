@@ -19,12 +19,12 @@ function isWater(t) {
 }
 
 // Chamfer distance (in cells) from every water cell to the nearest land cell.
-function distanceToLand(types, cols, rows) {
+function distanceToLand(types, cols, rows, bw) {
   const N = cols * rows;
   const dist = new Float32Array(N);
   let any = false;
   for (let i = 0; i < N; i++) {
-    if (isWater(types[i])) { dist[i] = 1e9; any = true; }
+    if (isWater(types[i]) || (bw && bw[i])) { dist[i] = 1e9; any = true; }
   }
   if (!any) return null;
 
@@ -63,7 +63,8 @@ function distanceToLand(types, cols, rows) {
 // TerrainSurfaceView covers, so the two meshes line up.
 export function buildWaterField(terrain) {
   const { cols, rows, types } = terrain;
-  const dist = distanceToLand(types, cols, rows);
+  const bw = terrain.bridgeWet;
+  const dist = distanceToLand(types, cols, rows, bw);
   if (!dist) return { hasWater: false };
 
   const b = terrain.bounds;
@@ -78,7 +79,7 @@ export function buildWaterField(terrain) {
 
   const cellDepth = new Float32Array(cols * rows);
   for (let i = 0; i < cellDepth.length; i++) {
-    if (!isWater(types[i])) continue;
+    if (!isWater(types[i]) && !(bw && bw[i])) continue;
     const base = Math.min(1, Math.max(0, (dist[i] - 1) / SHORE_CELLS));
     cellDepth[i] = types[i] === TerrainType.DEEP_WATER ? Math.max(base, DEEP_FLOOR) : base;
   }
@@ -98,7 +99,7 @@ export function buildWaterField(terrain) {
           const cj = gj + dz;
           if (ci < 0 || cj < 0 || ci >= cols || cj >= rows) continue;
           const c = cj * cols + ci;
-          if (!isWater(types[c])) continue;
+          if (!isWater(types[c]) && !(bw && bw[c])) continue;
           count++;
           depthSum += cellDepth[c];
         }

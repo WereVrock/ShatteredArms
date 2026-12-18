@@ -39,7 +39,17 @@ export function showCredits() {
     'width:min(640px,100%);max-height:100%;overflow-y:auto;box-sizing:border-box;padding:18px 20px;' +
     'background:linear-gradient(180deg,rgba(38,30,22,0.98),rgba(20,16,12,0.98));color:#eee;' +
     'border:2px solid #6a4a1e;border-radius:8px;box-shadow:inset 0 0 0 1px #b08848;font-family:inherit;');
-  const close = () => overlay.remove();
+  const onKey = e => {
+    if (e.code !== 'Escape') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    close();
+  };
+  const close = () => {
+    window.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+  };
+  window.addEventListener('keydown', onKey, true);
   overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
 
   box.append(el('h2', 'margin:0 0 12px;color:#d8b878;text-align:center;', 'Credits'));

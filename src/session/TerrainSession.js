@@ -24,10 +24,11 @@ function store(seed) {
 }
 
 export const TerrainSession = {
-  resolve({ reuse = false, mpSeed = null, snapshotSeed = null } = {}) {
+  resolve({ reuse = false, mpSeed = null, snapshotSeed = null, scenarioSeed = null } = {}) {
     let seed = null;
     if (Number.isInteger(mpSeed)) seed = mpSeed;
     else if (Number.isInteger(snapshotSeed)) seed = snapshotSeed;
+    else if (Number.isInteger(scenarioSeed)) seed = scenarioSeed;
     else if (reuse) seed = readStored();
     if (seed === null) seed = randomSeed();
     store(seed);

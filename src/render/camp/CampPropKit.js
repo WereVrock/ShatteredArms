@@ -375,7 +375,8 @@ export function crate(L, o = {}) {
   const s = o.s ?? 0.7;
   L.box({ w: s, h: s, d: s, color: C.wood });
   L.box({ w: s + 0.04, h: 0.07, d: s + 0.04, color: C.woodDark });
-  L.box({ y: s - 0.07, w: s + 0.04, h: 0.07, d: s + 0.04, color: C.woodDark });
+  // +0.012: the band's top face must sit above the lid, else the two coplanar faces z-fight (flicker).
+  L.box({ y: s - 0.058, w: s + 0.04, h: 0.07, d: s + 0.04, color: C.woodDark });
   L.box({ z: s / 2 + 0.01, y: 0.05, w: 0.08, h: s - 0.1, d: 0.02, color: C.woodDark });
 }
 
@@ -383,7 +384,7 @@ export function barrel(L) {
   L.cyl({ r: 0.3, r2: 0.27, h: 0.9, seg: 8, color: C.wood });
   L.cyl({ r: 0.34, r2: 0.34, h: 0.05, y: 0.2, seg: 8, color: C.iron });
   L.cyl({ r: 0.34, r2: 0.34, h: 0.05, y: 0.62, seg: 8, color: C.iron });
-  L.disc({ r: 0.26, y: 0.9, seg: 8, color: C.woodLight });
+  L.disc({ r: 0.26, y: 0.912, seg: 8, color: C.woodLight }); // above the rim: no coplanar z-fight
 }
 
 export function sacks(L) {

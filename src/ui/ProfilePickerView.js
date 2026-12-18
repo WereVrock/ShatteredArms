@@ -184,7 +184,7 @@ export class ProfilePickerView {
   // options:
   //   profiles: [{id,name}]
   //   activeId: string|null
-  //   required: bool — if true, cancel is hidden (campaign gate)
+  //   required: bool - a profile is needed to continue, but the gate can be cancelled
   //   onSelect(id)
   //   onCreate(name) -> profile|null  (caller creates; return null on fail)
   //   onDelete(id)
@@ -192,7 +192,7 @@ export class ProfilePickerView {
   //   onCancel()
   show(options) {
     this._opts = options || {};
-    this._allowCancel = !this._opts.required;
+    this._allowCancel = typeof this._opts.onCancel === 'function';
     this._render();
     this.root.style.display = 'flex';
   }
@@ -200,6 +200,12 @@ export class ProfilePickerView {
   close() {
     this.root.style.display = 'none';
     this._opts = null;
+  }
+
+  cancel() {
+    if (!this.isOpen() || !this._allowCancel) return false;
+    this._cancel();
+    return true;
   }
 
   _cancel() {

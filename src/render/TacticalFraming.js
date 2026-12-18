@@ -37,11 +37,19 @@ export function tacticalRect(terrain) {
 // Height above the field centre that fits the whole rectangle on screen when
 // the view is rotated by `yaw` (screen right = (cos yaw, -sin yaw)).
 export function tacticalFitDistance(rect, yaw, aspect, fovDeg) {
-  const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-  const screenHalfW = rect.hw * c + rect.hh * s;
-  const screenHalfH = rect.hw * s + rect.hh * c;
+  // Independent of yaw: the whole field's circumscribed circle must fit, so
+  // rotating the view spins the map about a fixed point without zoom pulsing.
+  const R = Math.hypot(rect.hw, rect.hh);
   const tanV = Math.tan((fovDeg * Math.PI / 180) / 2);
-  return Math.max(screenHalfH / tanV, screenHalfW / (tanV * Math.max(0.2, aspect))) / FRAME_FILL;
+  return R / (tanV * Math.min(1, Math.max(0.2, aspect))) / FRAME_FILL;
+}
+
+// World radius round the field centre that the tactical camera can show at
+// zoom 1 (screen corners). The backdrop picture must reach at least this far.
+export function tacticalCoverRadius(rect, aspect, fovDeg) {
+  const d = tacticalFitDistance(rect, 0, aspect, fovDeg);
+  const halfH = d * Math.tan((fovDeg * Math.PI / 180) / 2);
+  return Math.hypot(halfH, halfH * aspect);
 }
 
 // Zoom inside the tactical view: 1 shows the whole field (camera distance at
@@ -57,8 +65,9 @@ export function tacticalZoomFor(distance) {
 export function tacticalCenter(rect, want, height, yaw, aspect, fovDeg) {
   const tanV = Math.tan((fovDeg * Math.PI / 180) / 2);
   const halfH = height * tanV, halfW = halfH * aspect;
-  const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
-  const ex = halfW * c + halfH * s, ez = halfW * s + halfH * c;
+  // Yaw-independent extent (view's circumscribed circle) so the pan limit does
+  // not slide the centre while the player rotates.
+  const ex = Math.hypot(halfW, halfH), ez = ex;
   const clampAxis = (v, mid, half, ext) => ext >= half ? mid : Math.max(mid - half + ext, Math.min(mid + half - ext, v));
   return { x: clampAxis(want.x, rect.cx, rect.hw, ex), z: clampAxis(want.z, rect.cz, rect.hh, ez) };
 }

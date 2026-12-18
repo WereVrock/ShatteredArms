@@ -924,7 +924,7 @@ export class UnitInfoPanel {
     for (const s of alive) {
       hpSum += s.hp;
       hpMaxSum += s.maxHp;
-      moraleSum += s.morale;
+      moraleSum += s.activeMorale;
       moraleMaxSum += s.maxMorale;
       fatigueSum += s.fatigue;
       if (s.hasShield) {
@@ -1330,6 +1330,8 @@ export class UnitInfoPanel {
     // is the correct reading since 6 of 7 soldiers are hobgoblins.
     const race = raceOf(typeDef);
     const prefix = (race && race.displayName) || 'Human';
+    // Free Folk are human but not Professionals: their own name already says it.
+    if (baseName.startsWith('Free Folk')) return baseName;
     return baseName.startsWith(`${prefix} `) ? baseName : `${prefix} ${baseName}`;
   }
 

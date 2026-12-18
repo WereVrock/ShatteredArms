@@ -1,7 +1,7 @@
 import { TerrainType, ObstacleKind } from '../config/TerrainConfig.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { raiseBridgeCells, addBridgeParapets } from './TerrainGenerator.js';
-import { BridgeTiers, isDeckType } from './BridgeTiers.js';
+import { BridgeTiers, isDeckType, snapshotWater, paintDeckCircle, markBridgeWater, addBridgeSpan } from './BridgeTiers.js';
 
 // Water is impassable, so after all water is painted:
 //   1. every river gets at most one extra bridge near the battle (a tier
@@ -11,19 +11,20 @@ import { BridgeTiers, isDeckType } from './BridgeTiers.js';
 //   3. plants and rocks left standing in water are removed.
 
 const CAUSEWAY_HALF_WIDTH = 3;
+const MIN_CAUSEWAY_CELLS = 4;
 const BRIDGE_OFFSETS = [-52, 62];
 
 function isWaterType(t) {
   return t === TerrainType.SHALLOW_WATER || t === TerrainType.DEEP_WATER;
 }
 
-function paintDeck(terrain, x1, z1, x2, z2, halfWidth, type) {
+function paintDeck(terrain, wet, x1, z1, x2, z2, halfWidth, type) {
   const len = Math.hypot(x2 - x1, z2 - z1);
   const n = Math.max(1, Math.ceil(len));
   for (let i = 0; i <= n; i++) {
     const f = i / n;
     const x = x1 + (x2 - x1) * f, z = z1 + (z2 - z1) * f;
-    terrain.fillCircle(x, z, halfWidth, type);
+    paintDeckCircle(terrain, wet, x, z, halfWidth, type);
   }
 }
 
@@ -47,8 +48,7 @@ function nearestBridgeDist(list, x, z) {
 const MIN_BRIDGE_GAP = 40;
 
 // One extra bridge per river, never more. The main road's bridge (if the road
-// crosses this river) counts as the first; the extra is a tier lower, so a
-// river with no road bridge gets a plain wooden one.
+// crosses this river) counts as the first; the extra is always wooden.
 function riverBridges(terrain) {
   const bridges = [];
   const taken = [...(terrain.roadBridges || [])];
@@ -60,15 +60,8 @@ function riverBridges(terrain) {
   const paths = terrain._riverPaths || [];
   paths.forEach((path, pi) => {
     if (path.length < 10) return;
-    // Which road bridge (if any) crosses this very river?
-    let roadTier = 0;
-    for (const rb of terrain.roadBridges || []) {
-      const m = rb.pts[Math.floor(rb.pts.length / 2)];
-      const near = path.some(q => Math.hypot(q.x - m.x, q.z - m.z) < q.bankWidth + 8);
-      if (near) roadTier = Math.max(roadTier, rb.tier);
-    }
-    const tier = roadTier ? roadTier - 1 : 1;
-    if (tier < 1) return;
+    // A bridge with no road over it is always a wooden one.
+    const tier = 1;
     const alongX = Math.abs(path[path.length - 1].x - path[0].x) >=
                    Math.abs(path[path.length - 1].z - path[0].z);
     // Try the near-army spots in turn and keep the first that fits.
@@ -155,18 +148,42 @@ export const TerrainCrossingPass = {
     if (!hasWater) return;
 
     const bridges = riverBridges(terrain);
+    const wet = snapshotWater(terrain);
     for (const b of bridges) {
       const spec = BridgeTiers[b.tier];
-      paintDeck(terrain, b.x1, b.z1, b.x2, b.z2, spec.halfWidth, spec.type);
+      paintDeck(terrain, wet, b.x1, b.z1, b.x2, b.z2, spec.halfWidth, spec.type);
     }
 
     const f = terrain.armyFocus || { a: { x: 0, z: -55 }, b: { x: 0, z: 55 } };
-    const water = waterOnRoute(terrain, f.a, f.b);
-    for (const idx of water) {
-      terrain.fillCircle(
-        terrain.cellCenterX(idx % terrain.cols), terrain.cellCenterZ((idx / terrain.cols) | 0),
-        CAUSEWAY_HALF_WIDTH, TerrainType.BRIDGE_WOOD);
+    // Water right at an army's own spot is no crossing (deployment moves off it): no causeway there.
+    const nearFocus = idx => {
+      const x = terrain.cellCenterX(idx % terrain.cols), z = terrain.cellCenterZ((idx / terrain.cols) | 0);
+      return Math.hypot(x - f.a.x, z - f.a.z) < 14 || Math.hypot(x - f.b.x, z - f.b.z) < 14;
+    };
+    const cs = terrain.cellSize;
+    const cell = idx => ({ x: terrain.cellCenterX(idx % terrain.cols), z: terrain.cellCenterZ((idx / terrain.cols) | 0) });
+    // Unbroken runs of route water. A run under MIN_CAUSEWAY_CELLS is a stub that
+    // joins nothing, so it gets no causeway.
+    const runs = [];
+    let run = [];
+    for (const idx of waterOnRoute(terrain, f.a, f.b).filter(i => !nearFocus(i))) {
+      const p = cell(idx), last = run.length ? cell(run[run.length - 1]) : null;
+      if (last && Math.hypot(p.x - last.x, p.z - last.z) > cs * 1.5) { runs.push(run); run = []; }
+      run.push(idx);
     }
+    if (run.length) runs.push(run);
+    const kept = runs.filter(r => r.length >= MIN_CAUSEWAY_CELLS);
+    const water = kept.flat();
+    for (const idx of water) {
+      const c = cell(idx);
+      terrain.fillCircle(c.x, c.z, CAUSEWAY_HALF_WIDTH, TerrainType.BRIDGE_WOOD);
+    }
+
+    markBridgeWater(terrain, wet);
+    for (const b of bridges) {
+      addBridgeSpan(terrain, [{ x: b.x1, z: b.z1 }, { x: b.x2, z: b.z2 }], BridgeTiers[b.tier].halfWidth, b.tier);
+    }
+    for (const r of kept) addBridgeSpan(terrain, r.map(cell), CAUSEWAY_HALF_WIDTH, 1);
 
     if (bridges.length || water.length) {
       const level = terrain.waterLevel || 0;

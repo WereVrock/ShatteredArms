@@ -17,7 +17,8 @@ export const AnimatorConfig = {
   // Channel to revive one fallen skeleton.
   channelSeconds: 15,
   // Channel time when the animator is fully tired.
-  channelMaxSeconds: 25,
+  // Same as channelSeconds: one skeleton per uninterrupted 15 s, tired or not.
+  channelMaxSeconds: 15,
 
   // Fatigue of an animator, 0 (fresh) .. 1 (spent). Rises while channelling,
   // recovers at rest. Fatigue sets the channel duration above.

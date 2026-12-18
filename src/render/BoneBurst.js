@@ -35,7 +35,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 // One flying bone: `pivot` is spun about its centre; `rest` is its height
 // above the ground when it lies flat.
-function makeBone(kind) {
+export function makeBone(kind) {
   const p = parts();
   const mat = pick(p.mats);
   const pivot = new THREE.Group();

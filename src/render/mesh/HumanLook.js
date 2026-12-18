@@ -516,8 +516,12 @@ export function addHumanOutfit(group, look, covered = false) {
   // Sash and mantle are optional and live in their own shared geometry (merging
   // them in would multiply the number of distinct geometries = draw calls).
   if (covered) return used;
+  // Tagged so an officer (own plate + sash, see OfficerInsignia.js) can drop them:
+  // under his plate they poked through as coloured dashes.
+  const before = group.children.length;
   if (look.sash) add(cachedGeometry('human.v2.sash', sashGeometry), clothMat);
   if (look.mantle) add(cachedGeometry('human.v2.mantle', mantleGeometry), clothMat);
+  for (let i = before; i < group.children.length; i++) group.children[i].userData.looseCloth = true;
 
   return used;
 }

@@ -19,12 +19,14 @@
 //
 // Pure UI. No sim knowledge, no persistence knowledge.
 
+import { buildReportElement } from './BattleReport.js';
+
 export class BattleResultView {
   constructor() {
     this.el = null;
   }
 
-  show(outcome, { onReturn } = {}) {
+  show(outcome, { onReturn, simulation } = {}) {
     this.hide();
 
     const won = outcome === 'won';
@@ -80,6 +82,12 @@ export class BattleResultView {
       'letter-spacing:0.5px'
     ].join(';');
     panel.appendChild(sub);
+
+    if (simulation && !peerLeft) {
+      const report = buildReportElement(simulation, won);
+      report.style.cssText = 'margin-bottom:24px;max-width:520px';
+      panel.appendChild(report);
+    }
 
     const btnRow = document.createElement('div');
     btnRow.style.cssText = 'display:flex;gap:10px;justify-content:center;flex-direction:column;';

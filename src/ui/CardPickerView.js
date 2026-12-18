@@ -190,7 +190,7 @@ export class CardPickerView {
     if (options.onBack) {
       const back = document.createElement('button');
       back.type = 'button';
-      back.className = 'menu-card menu-back';
+      back.className = 'menu-card menu-back navigation-back';
       back.textContent = options.backLabel || '← Back';
       back.addEventListener('click', () => options.onBack());
       panel.appendChild(back);

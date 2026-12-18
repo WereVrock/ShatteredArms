@@ -148,6 +148,12 @@ export class ScenarioMenu {
     this.root.classList.add('hidden');
   }
 
+  closeOptions() {
+    if (!this._modalEl) return false;
+    this._closeModal();
+    return true;
+  }
+
   // --- rendering -----------------------------------------------------------
 
   _render() {

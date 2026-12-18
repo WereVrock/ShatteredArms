@@ -49,7 +49,12 @@ export function cutLeg(cut, applied, ctx) {
 
   let radius = 0.03;
   lost.traverse((o) => {
-    if (o.isMesh && o.geometry.parameters) radius = o.geometry.parameters.radiusTop || radius;
+    if (!o.isMesh) return;
+    if (o.geometry.parameters) { radius = o.geometry.parameters.radiusTop || radius; return; }
+    // Sculpted legs (trolls) have no parameters: take the thigh's width.
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const box = o.geometry.boundingBox;
+    if (box && !box.isEmpty() && o === lost.children[0]) radius = Math.max(0.03, (box.max.x - box.min.x) * 0.4);
   });
   const hip = lost.position;
   addStump(applied, body, radius * 1.5, hip.x, hip.y - 0.005, hip.z, 0, ctx.dry);

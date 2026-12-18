@@ -6,9 +6,10 @@ import { Officers } from '../sim/Officers.js';
 import { baseSizeOf } from './UnitSize.js';
 
 // Soldiers of `unit` still on the field, officers, riderless mounts and
-// Animators (necromancers, not rank and file) excluded.
+// Animators (necromancers, not rank and file) and the commander's extra
+// bannerman excluded.
 export function aliveRankAndFile(unit) {
-  return unit.getAliveSoldiers().filter(s => !s.officer && !s.isRiderlessMount && !s.isAnimator).length;
+  return unit.getAliveSoldiers().filter(s => !s.officer && !s.isRiderlessMount && !s.isAnimator && !s.extraSeat).length;
 }
 
 // Escaped soldiers of an extraction record without the officers and the
@@ -16,7 +17,8 @@ export function aliveRankAndFile(unit) {
 export function escapedRankAndFile(unit, escapedCount) {
   if (!unit) return escapedCount;
   const animatorsOut = unit.soldiers.filter(s => s.isAnimator && s.state === 'extracted').length;
-  return Math.max(0, escapedCount - Officers.report(unit).extracted - animatorsOut);
+  const extrasOut = unit.soldiers.filter(s => s.extraSeat && s.state === 'extracted').length;
+  return Math.max(0, escapedCount - Officers.report(unit).extracted - animatorsOut - extrasOut);
 }
 
 // Soldiers the roster entry keeps when `count` came through the battle. A unit

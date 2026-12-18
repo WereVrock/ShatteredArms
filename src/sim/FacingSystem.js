@@ -95,6 +95,16 @@ _resolveDesiredFacing(soldier, byId, unitsById) {
     // formation facing while danger is still nearby.
     if (soldier.movedThisTick) {
       soldier.desiredFacing = soldier.moveFacing;
+      soldier._faceHoldTicks = 6;
+      return;
+    }
+    // A walker that stalls for a tick or two (slot tolerance, collision
+    // push, march gate toggling) keeps its walking facing instead of
+    // snapping to formation facing and back: that was the left/right
+    // flicker while marching on an attack order.
+    if (soldier._faceHoldTicks > 0 && !soldier._threatFacingSetThisTick) {
+      soldier._faceHoldTicks--;
+      soldier.desiredFacing = soldier.moveFacing;
       return;
     }
 

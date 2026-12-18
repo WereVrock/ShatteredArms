@@ -198,14 +198,25 @@ export class Unit {
     this.championSoldier = null;
 
     // Banner state (see Bannerman.js). hasBanner is set once at build time
-    // by Bannerman.attach for units that got the extra banner-carrier seat;
-    // bannerCarrierId tracks which living soldier currently holds it (null
-    // while it's down). Every other field stays at its default for a unit
-    // with no banner.
+    // by Bannerman.attach. bannerSlots holds one entry per banner
+    // ({ carrierId, downTicks }; carrierId null while that banner is down).
+    // bannerEffect is the unit's morale effect, mirrored onto each soldier.
+    // Every field stays at its default for a unit with no banner.
     this.hasBanner = false;
-    this.bannerCarrierId = null;
+    this.bannerSlots = [];
     this.bannerDown = false;
     this.bannerDownTicks = 0;
+    this.bannerEffect = 0;
+    // Commander link (see Commander.js / OrderDelay.js): written each tick by
+    // the CommanderSystem; null = no commander on this team. _pendingOrder is
+    // the one order waiting for the late commander banner.
+    this.commanderLink = null;
+    this.commanderUnit = false;
+    this.commanderSoldier = null;
+    this.cmdBanner = null;
+    this._pendingOrder = null;
+    this._lastOrderKey = null;
+    this._lastNotedOrder = null;
 
     // Lateral formation spread factor. 1.0 = normal spacing; above 1.0 =
     // the formation has widened its ranks to open a corridor for a
@@ -350,6 +361,7 @@ _layoutGrid(cols, spacing, soldiers = this.soldiers) {
       soldiers[i].formationOffset = { x: slots[i].x, z: slots[i].z };
       soldiers[i].formationRank = slots[i].rank;
     }
+    reseatLeaders(this, soldiers, Math.max(1, Math.min(cols, soldiers.length)), spacing);
     this._laidOutCount = soldiers.length;
   }
 
@@ -727,6 +739,7 @@ getCenter() {
   // keeps its soldiers' formationSlot pinned at the current anchor, which
   // by then equals formationOrigin.
   update(deltaSeconds, unitsById, terrain = null) {
+    if (this._pendingOrder) tickPendingOrder(this);
     const alive = this.getAliveSoldiers();
     if (alive.length === 0) return;
 
@@ -1247,6 +1260,7 @@ _recomputeShapeForWidth(widthUnits) {
     FormationReflow.assignByWorldPosition(
       alive, slots, this.formationMarchOrigin, this.formationFacing
     );
+    reseatLeaders(this, alive, cols, spacing);
 
     this.currentWidthUnits = cols * spacing;
     this._laidOutCount = count;
@@ -1332,6 +1346,8 @@ _applyFormationAt(originX, originZ, facing, terrain = null, alive = null, deltaS
   // rather than the whole block assembling into shape as it travels. Used
   // by the double-click move order path — see OrderDragController.
 issueMoveOrder(x, z, facing, options = {}) {
+    if (!options.deploy && !options.noDelay &&
+        gateOrder(this, 'move', [x, z, facing, options], `m:${Math.round(x)},${Math.round(z)}`)) return;
     // Rooted units cannot walk. A deployment drag (teleport) is still allowed.
     if (this.rootIntent && !options.deploy) return;
     this.orderSerial++;
@@ -1599,9 +1615,11 @@ issueMoveOrder(x, z, facing, options = {}) {
   }
 
   issueFormationOrder(x, z, facing, widthUnits, options = {}) {
+    if (!options.deploy && !options.noDelay &&
+        gateOrder(this, 'formation', [x, z, facing, widthUnits, options], `m:${Math.round(x)},${Math.round(z)}`)) return;
     if (this.rootIntent || this.animatedOrdersLocked()) return;
     this._recomputeShapeForWidth(widthUnits);
-    this.issueMoveOrder(x, z, facing, options);
+    this.issueMoveOrder(x, z, facing, { ...options, noDelay: true });
   }
 
   // Right-click "attack that unit": focus the unit on a specific enemy
@@ -1635,7 +1653,9 @@ issueMoveOrder(x, z, facing, options = {}) {
   // houndsOnly: the player clicked the enemy's hounds, so TargetingSystem
   // aims at them instead of the handlers (falls back to the handlers once
   // no hound is left alive).
-  issueAttackOrder(enemyUnit, houndsOnly = false, part = null) {
+  issueAttackOrder(enemyUnit, houndsOnly = false, part = null, noDelay = false) {
+    if (!noDelay && enemyUnit &&
+        gateOrder(this, 'attack', [enemyUnit, houndsOnly, part], `a:${enemyUnit.id}:${part}`)) return;
     if (this.rootIntent || this.animatedOrdersLocked()) return;
     this.orderSerial++;
     const newTargetId = enemyUnit ? enemyUnit.id : null;
@@ -1970,6 +1990,7 @@ import { FormationDisorder } from './FormationDisorder.js';
 import { UnitPower } from './UnitPower.js';
 import { FormationGrid } from './FormationGrid.js';
 import { FormationReflow } from './FormationReflow.js';
+import { reseatLeaders } from './SeatReflow.js';
 import { UnitDirectMarch } from './UnitDirectMarch.js';
 import { SpearWall } from './SpearWall.js';
 import { UnitMarch } from './UnitMarch.js';
@@ -1987,6 +2008,7 @@ import { ChargobPack } from './ChargobPack.js';
 import { ChargobPoke } from './ChargobPoke.js';
 import { ChargobAbandon } from './ChargobAbandon.js';
 import { Animators } from './Animators.js';
+import { gateOrder, tickPendingOrder } from './OrderDelay.js';
 import { ChargobHerd } from './ChargobHerd.js';
 const DISENGAGE_GRACE_TICKS = CombatConfig.disengage.graceTicks;
 

@@ -35,6 +35,7 @@ import {
 } from './GoblinRags.js';
 import { rollGoblinLook, rollGoblinSlaveBuild, goblinSkinColor, addGoblinHead, profileRadiusAt, makeRng } from './GoblinLook.js';
 import { GOBLIN_BUILDS } from './goblinBodies/index.js';
+import { clothMaterial } from './GoblinCloth.js';
 import {
   goblinBuildMetrics,
   goblinLowerProfile,
@@ -116,7 +117,8 @@ export function createGoblinSlaveBody(color, seed, blocky = false) {
 
   // Per-instance: SoldierView tints this toward black as HP drops.
   const mat = new THREE.MeshLambertMaterial({ color: goblinSkinColor(color, look) });
-  const ragMat = createRagMaterial(color);
+  // Dirty cloth: a slave's team shows on his collar (createSlaveCollar), not on rags.
+  const ragMat = clothMaterial(look.wrapColor);
 
   // Lower torso first (the instancer's flicker audit uses the first mesh as
   // the body origin), then the head.
@@ -131,6 +133,7 @@ export function createGoblinSlaveBody(color, seed, blocky = false) {
     waistRadius: m.waistRadius,
     cachePrefix,
     seed,
+    kit: 1,
     lengthScale: SLAVE_LOINCLOTH_LENGTH,
     arcRad:      SLAVE_LOINCLOTH_ARC,
     flare:       SLAVE_LOINCLOTH_FLARE

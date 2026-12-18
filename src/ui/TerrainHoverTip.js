@@ -2,6 +2,7 @@ import { TerrainType, TerrainTypes, ObstacleKind } from '../config/TerrainConfig
 import { RuinModels, RuinTypes } from '../config/RuinConfig.js';
 import { obstacleSignedDistance } from '../sim/TerrainGeometry.js';
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
+import { tacticalRect } from '../render/TacticalFraming.js';
 
 // Names the ground (or obstacle) under a resting mouse and says what it does.
 // Mouse only: touch devices never create it.
@@ -146,7 +147,12 @@ export class TerrainHoverTip {
     // A panel may have opened over a resting cursor since the last look.
     const overField = this._pos &&
       document.elementFromPoint(this._pos.clientX, this._pos.clientY) === this._canvas;
-    const point = terrain && overField ? this._pickGround(this._pos) : null;
+    let point = terrain && overField ? this._pickGround(this._pos) : null;
+    // Only the map itself has terrain info: the tent table and ground round it do not.
+    if (point) {
+      const r = tacticalRect(terrain);
+      if (point.x < r.minX || point.x > r.maxX || point.z < r.minZ || point.z > r.maxZ) point = null;
+    }
     if (!point) {
       this._hide();
       return;

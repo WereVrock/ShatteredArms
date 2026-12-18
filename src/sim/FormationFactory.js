@@ -10,6 +10,7 @@ import { ChargobPack } from './ChargobPack.js';
 import { Officers } from './Officers.js';
 import { Animators } from './Animators.js';
 import { Bannerman } from './Bannerman.js';
+import { Commander } from './Commander.js';
 import { HorseHerd } from './HorseHerd.js';
 
 // Builds a Unit with soldiers arranged in a grid formation. Whether the unit
@@ -55,7 +56,9 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     // Animated units: Animators first (back row), then the skeletons.
     const animatorDef = Animators.animatorDefOf(unitTypeDef);
     const animatorCount = animatorDef ? Animators.plan(unitTypeDef, size) : 0;
-    const totalSoldiers = animatorCount + size + officers.length + (hasBanner ? 1 : 0);
+    const bannerCount = hasBanner ? Bannerman.countFor(unitTypeDef, size) : 0;
+    const cmdExtra = Commander.extraCount(unitTypeDef);
+    const totalSoldiers = animatorCount + size + officers.length + bannerCount + cmdExtra;
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
         id, teamId, unitTypeDef, originX, originZ, facing, count: totalSoldiers, spacing, officers
@@ -87,7 +90,8 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
         const soldier = new Soldier({
           unitId: id,
           teamId,
-          unitTypeDef: placed < animatorCount ? animatorDef : unitTypeDef,
+          unitTypeDef: placed < animatorCount ? animatorDef
+            : Commander.defAt(unitTypeDef, placed, totalSoldiers, cmdExtra),
           x,
           z,
           facing
@@ -100,8 +104,9 @@ static createGridUnit({ id, teamId, unitTypeDef, originX, originZ, facing, rows,
     unit.formationOrigin = { x: originX, z: originZ };
     unit.finalizeFormationOffsets(effectiveCols);
     Animators.attach(unit, animatorCount);
-    Officers.attach(unit, officers);
-    if (hasBanner) Bannerman.attach(unit);
+    Officers.attach(unit, officers, { hasBanner });
+    if (hasBanner) Bannerman.attach(unit, bannerCount);
+    Commander.attach(unit, cmdExtra, unitTypeDef);
     ChargobPack.attach(unit);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
@@ -131,7 +136,9 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
     const hasBanner = Bannerman.eligible(unitTypeDef, size);
     const animatorDef = Animators.animatorDefOf(unitTypeDef);
     const animatorCount = animatorDef ? Animators.plan(unitTypeDef, size) : 0;
-    const count = animatorCount + size + officers.length + (hasBanner ? 1 : 0);
+    const bannerCount = hasBanner ? Bannerman.countFor(unitTypeDef, size, officerLevel) : 0;
+    const cmdExtra = Commander.extraCount(unitTypeDef);
+    const count = animatorCount + size + officers.length + bannerCount + cmdExtra;
 
     if (unitTypeDef.crew) {
       return FormationFactory._createCrewUnit(unit, {
@@ -160,7 +167,7 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
       const soldier = new Soldier({
         unitId: id,
         teamId,
-        unitTypeDef: i < animatorCount ? animatorDef : unitTypeDef,
+        unitTypeDef: i < animatorCount ? animatorDef : Commander.defAt(unitTypeDef, i, count, cmdExtra),
         x: originX + rotatedX,
         z: originZ + rotatedZ,
         facing
@@ -177,8 +184,9 @@ static createUnitWithCount({ id, teamId, unitTypeDef, originX, originZ, facing, 
     // same code path.
     unit.finalizeFormationOffsets(cols);
     Animators.attach(unit, animatorCount);
-    Officers.attach(unit, officers);
-    if (hasBanner) Bannerman.attach(unit);
+    Officers.attach(unit, officers, { hasBanner });
+    if (hasBanner) Bannerman.attach(unit, bannerCount);
+    Commander.attach(unit, cmdExtra, unitTypeDef);
     CrewPairing.assignInitialRoles(unit);
     HoundPack.attach(unit);
     ChargobPack.attach(unit);

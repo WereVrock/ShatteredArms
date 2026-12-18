@@ -51,7 +51,7 @@
 import * as THREE from 'three';
 import { cachedGeometry, cachedMaterial } from './MeshCache.js';
 import { flat, goblinBlockyHeadEntries, goblinEyesGeometry } from './BlockyHead.js';
-import { facetModel } from './Facet.js';
+import { facetModel, facetedGeometry } from './Facet.js';
 import { mergeGeometries, partMatrix, poseMatrix } from './MeshMerge.js';
 import {
   getWarlordMetalMaterial,
@@ -220,12 +220,14 @@ export function createGoblinWarlordBody(teamColor, blocky = false) {
 
   // Hood. Its heraldry — the war-crown, the two wings, and the flourish
   // — is baked into hoodMat's map, so this is one mesh, one draw call.
-  group.add(createWarlordHood(hoodMat, {
+  const hood = createWarlordHood(hoodMat, {
     headY: WARLORD_HEAD_Y,
     headRadius: WARLORD_HEAD_RADIUS,
     headZ: WARLORD_HEAD_Z,
     cachePrefix: 'goblinWarlord'
-  }));
+  });
+  hood.userData.goreHead = true;
+  group.add(hood);
 
   // Cape. Its heraldry — the two hem bands, the vertical centre stripe,
   // and the two flanking war-crown sigils — is baked into capeMat's map,
@@ -262,6 +264,7 @@ export function createGoblinWarlordBody(teamColor, blocky = false) {
       return g;
     }), eyeMat);
     eyes.userData.noShadow = true;
+    eyes.userData.goreHead = true;
     group.add(eyes);
   }
 
@@ -274,60 +277,62 @@ export function createGoblinWarlordBody(teamColor, blocky = false) {
 // Tier 0 head: the goblin faceted head, grown to the Warlord's head size.
 const WARLORD_BLOCKY_SCALE = 1.06;
 
-function addBodySkin(group, mat, blocky = false) {
-  const geo = cachedGeometry(blocky ? 'goblinWarlord.bodySkinGeo.blocky' : 'goblinWarlord.bodySkinGeo', () => {
-    const entries = [
-      {
-        geometry: new THREE.LatheGeometry(
-          WARLORD_LOWER_PROFILE, WARLORD_TORSO_RADIAL_SEGMENTS
-        )
-      }
-    ];
-    if (blocky) {
-      const S = WARLORD_BLOCKY_SCALE;
-      const head = new THREE.Matrix4().makeTranslation(0, WARLORD_HEAD_Y, WARLORD_HEAD_Z)
-        .multiply(new THREE.Matrix4().makeScale(S, S, S));
-      for (const e of goblinBlockyHeadEntries(0.74, true)) {
-        entries.push({ geometry: e.geometry, matrix: e.matrix ? head.clone().multiply(e.matrix) : head });
-      }
-      // Short, blunt four-sided nose.
-      entries.push({
-        geometry: flat(new THREE.ConeGeometry(0.034, 0.13, 4)),
-        matrix: partMatrix(0, WARLORD_HEAD_Y - 0.03, WARLORD_HEAD_Z + 0.15, Math.PI / 2 + 0.42, 0, 0)
-      });
-      return mergeGeometries(entries);
+// Lower torso (stays) and head + nose (leaves with a cut head), as entry lists.
+function bodySkinEntries(blocky) {
+  const stays = [{
+    geometry: new THREE.LatheGeometry(WARLORD_LOWER_PROFILE, WARLORD_TORSO_RADIAL_SEGMENTS)
+  }];
+  const head = [];
+  if (blocky) {
+    const S = WARLORD_BLOCKY_SCALE;
+    const m = new THREE.Matrix4().makeTranslation(0, WARLORD_HEAD_Y, WARLORD_HEAD_Z)
+      .multiply(new THREE.Matrix4().makeScale(S, S, S));
+    for (const e of goblinBlockyHeadEntries(0.74, true)) {
+      head.push({ geometry: e.geometry, matrix: e.matrix ? m.clone().multiply(e.matrix) : m });
     }
-
-    // Head: sphere, squashed slightly on Y.
-    {
-      const headGeo = new THREE.SphereGeometry(WARLORD_HEAD_RADIUS, 10, 8);
-      headGeo.scale(1, 0.92, 1);
-      entries.push({
-        geometry: headGeo,
-        matrix: partMatrix(0, WARLORD_HEAD_Y, WARLORD_HEAD_Z)
-      });
-    }
-
-    // Nose — shorter and blunter than a common goblin's exaggerated snout.
-    entries.push({
-      geometry: new THREE.ConeGeometry(0.038, 0.16, 6),
-      matrix: partMatrix(
-        0,
-        WARLORD_HEAD_Y - 0.020,
-        WARLORD_HEAD_Z + WARLORD_HEAD_RADIUS - 0.020,
-        Math.PI / 2 + 0.35, 0, 0
-      )
+    // Short, blunt four-sided nose.
+    head.push({
+      geometry: flat(new THREE.ConeGeometry(0.034, 0.13, 4)),
+      matrix: partMatrix(0, WARLORD_HEAD_Y - 0.03, WARLORD_HEAD_Z + 0.15, Math.PI / 2 + 0.42, 0, 0)
     });
-
-    // No ears on the Warlord. The hood covers the entire head — crown,
-    // forehead, sides, and back — so there is no exposed skin for ears
-    // to sit on. Adding them would only produce cones sprouting through
-    // the cloth shell, which reads as a clipping bug rather than as a
-    // character detail.
-    return mergeGeometries(entries);
+    return { stays, head };
+  }
+  // Head: sphere, squashed slightly on Y.
+  const headGeo = new THREE.SphereGeometry(WARLORD_HEAD_RADIUS, 10, 8);
+  headGeo.scale(1, 0.92, 1);
+  head.push({ geometry: headGeo, matrix: partMatrix(0, WARLORD_HEAD_Y, WARLORD_HEAD_Z) });
+  // Nose - shorter and blunter than a common goblin's exaggerated snout.
+  head.push({
+    geometry: new THREE.ConeGeometry(0.038, 0.16, 6),
+    matrix: partMatrix(0, WARLORD_HEAD_Y - 0.020, WARLORD_HEAD_Z + WARLORD_HEAD_RADIUS - 0.020,
+      Math.PI / 2 + 0.35, 0, 0)
   });
+  // No ears: the hood covers the whole head, so they would only poke through.
+  return { stays, head };
+}
 
-  group.add(new THREE.Mesh(geo, mat));
+function addBodySkin(group, mat, blocky = false) {
+  const key = blocky ? 'goblinWarlord.bodySkinGeo.blocky' : 'goblinWarlord.bodySkinGeo';
+  const geo = cachedGeometry(key, () => {
+    const { stays, head } = bodySkinEntries(blocky);
+    return mergeGeometries([...stays, ...head]);
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  // Gore: the head is merged into the skin, so a cut needs it apart. At tier 0
+  // facetModel() runs later on the whole model, so the pieces are faceted here.
+  mesh.userData.goreSplit = () => {
+    const prep = (g) => (blocky ? facetedGeometry(g) : g);
+    return {
+      stays: prep(cachedGeometry(`${key}.gore.stays`, () => mergeGeometries(bodySkinEntries(blocky).stays))),
+      head: prep(cachedGeometry(`${key}.gore.head`, () => mergeGeometries(bodySkinEntries(blocky).head)))
+    };
+  };
+  group.add(mesh);
+  group.userData.goreNeck = {
+    y: WARLORD_TOP_Y - 0.01, z: WARLORD_TOP_Z,
+    headY: WARLORD_HEAD_Y - WARLORD_HEAD_RADIUS * 0.8, headZ: WARLORD_HEAD_Z,
+    r: 0.07, tilt: WARLORD_SLOUCH_RAD
+  };
 }
 
 // --- upper torso + cuirass + pauldrons (slouch-pivot-local) ----------------

@@ -294,7 +294,7 @@ export class UnitPower {
         }
       }
 
-      moraleSum += s.maxMorale > 0 ? s.morale / s.maxMorale : 0;
+      moraleSum += s.maxMorale > 0 ? s.activeMorale / s.maxMorale : 0;
       healthSum += s.maxHp > 0 ? s.hp / s.maxHp : 0;
       fatigueSum += maxFatigue > 0 ? s.fatigue / maxFatigue : 0;
     }

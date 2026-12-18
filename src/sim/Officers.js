@@ -5,12 +5,13 @@
 import { OfficerStats, officersFor } from '../config/OfficerConfig.js';
 import { upgradeLevel } from '../campaign/UnitSize.js';
 import { isUndeadType } from '../config/RaceConfig.js';
+import { officerIndices as lineIndices } from './OfficerSeats.js';
 
-// Soldier indices of the officers, in the order of `defs` (captain first).
-// Formation slots follow the soldier order and the FIRST indices fill the back
-// row (see FormationGrid), so the officers take the middle of the back row:
-// the captain in the centre with a lieutenant on each side.
-function officerIndices(size, count, cols) {
+// Crew units only: soldier indices of the officers, in the order of `defs`
+// (captain first). The FIRST indices fill the back row (see FormationGrid), so
+// the officers take the middle of the back row: the captain in the centre with
+// a lieutenant on each side. Line units use OfficerSeats.officerIndices.
+function crewOfficerIndices(size, count, cols) {
   const remainder = size % Math.max(1, cols);
   const backRow = Math.min(size, remainder > 0 ? remainder : cols);
   const first = Math.max(0, Math.floor((backRow - count) / 2));
@@ -45,9 +46,17 @@ export const Officers = {
   },
 
   // Call once, right after the unit's soldiers (officers included) are created.
-  attach(unit, defs) {
+  // `seats` { hasBanner } picks the line layout (see OfficerSeats.js); leave
+  // it out for crew units, which keep their officers in the back row.
+  attach(unit, defs, seats) {
     if (!defs || defs.length === 0) return;
-    unit.officers = officerIndices(unit.soldiers.length, defs.length, unit.formationCols || 1).map((idx, i) => {
+    const cols = unit.formationCols || 1;
+    const total = unit.soldiers.length;
+    const idxs = seats
+      ? lineIndices(total, defs, cols, !!seats.hasBanner)
+      : crewOfficerIndices(total, defs.length, cols);
+    unit.officers = idxs.map((idx, i) => {
+      if (idx < 0 || !unit.soldiers[idx]) return null;
       const s = unit.soldiers[idx];
       const stats = OfficerStats[defs[i].rank];
       s.officer = defs[i];
@@ -57,7 +66,7 @@ export const Officers = {
       s.baseMaxMorale += stats.moraleBonus;
       s.morale += stats.moraleBonus;
       return s;
-    });
+    }).filter(Boolean);
   },
 
   // The unit's soldiers without its officers.

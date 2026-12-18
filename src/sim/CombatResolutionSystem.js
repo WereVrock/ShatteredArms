@@ -311,10 +311,11 @@ _resolveSingleAttack(attacker, defender, unitsById, isOpportunistic = false) {
     // swings — the banner stays in both hands as cover. An unshielded one
     // jabs with the banner pole instead of the unit's real weapon,
     // regardless of what that weapon is.
-    if (attacker.bannerman && attacker.hasShield) return;
+    const bearer = attacker.bannerman || attacker.cmdBannerman;
+    if (bearer && attacker.hasShield) return;
     // Twin-shield dwarf with both shields planted: he does not attack at all.
     if (attacker.rootActive && attacker.unitTypeDef.twinShield) return;
-    const matchup = attacker.bannerman
+    const matchup = bearer
       ? BannerConfig.jab
       : WeaponMatchup[attacker.unitTypeDef.weaponMatchupKey ?? attacker.unitTypeDef.weaponType];
     if (!matchup) return;
@@ -887,7 +888,7 @@ const baseSpeedMult = frontalVsSpearman
     // The two nearest living teammates of a struck bannerman turn onto
     // whoever just hit him, unless they're mid-charge (a charge is never
     // broken for this).
-    if (defender.bannerman) this._protectBannerman(defender, attacker, unitsById);
+    if (defender.bannerman || defender.cmdBannerman) this._protectBannerman(defender, attacker, unitsById);
 
     // --- Wide Arc ---------------------------------------------------------
     // Champion-only splash. Pick one other enemy in engagement range of

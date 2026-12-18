@@ -185,8 +185,11 @@ export class BattleRenderer {
     return true;
   }
 
-setPlayerTeamId(teamId) {
+setTacticalTheme(themeId) { this.tacticalView.setFixedTheme(themeId); }
+
+  setPlayerTeamId(teamId) {
     this.unitOverlayView.setPlayerTeamId(teamId);
+    this.tacticalView.setPlayerTeamId(teamId);
   }
 
   setDebugModeOn(isOn, selectedUnitsProvider) {

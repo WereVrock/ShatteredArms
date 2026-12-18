@@ -7,6 +7,9 @@
 //   group.userData.goreNeck = { y, z, headY, headZ, r, tilt }
 //     y/z: the stump left behind. headY/headZ: underside of the severed head.
 //     r: stump radius. tilt: forward lean of the neck.
+//     frame (optional): a child group of the body that holds the head parts
+//     (a troll's leaning torso); marked nodes inside a group flagged
+//     userData.goreFrame are found there and keep that group's transform.
 // A model without these just stays whole.
 import * as THREE from 'three';
 import { makeCap, mirror, hide, attach, addStump } from './GoreParts.js';
@@ -27,10 +30,23 @@ function partOf(mesh, geometry, links) {
 // Returns { content, neck } (content: the severed head, in `host` space) or null.
 export function takeHead(host, applied, dry) {
   const neck = host.userData.goreNeck;
-  const nodes = host.children.filter((c) => c.userData.goreHead || c.userData.goreSplit);
-  if (!neck || nodes.length === 0) return null;
+  const marked = (c) => c.userData.goreHead || c.userData.goreSplit;
+  const nodes = host.children.filter(marked);
+  const framed = [];   // [frame, node]
+  for (const frame of host.children) {
+    if (frame.userData.goreFrame) for (const c of frame.children) if (marked(c)) framed.push([frame, c]);
+  }
+  if (!neck || nodes.length + framed.length === 0) return null;
 
   const content = new THREE.Group();
+  for (const [frame, node] of framed) {
+    const wrap = new THREE.Group();
+    wrap.position.copy(frame.position);
+    wrap.quaternion.copy(frame.quaternion);
+    wrap.add(mirror(node, applied.links));
+    content.add(wrap);
+    hide(applied, node);
+  }
   for (const node of nodes) {
     if (node.userData.goreSplit) {
       const { stays, head } = node.userData.goreSplit();
@@ -45,6 +61,13 @@ export function takeHead(host, applied, dry) {
   under.position.set(0, neck.headY, neck.headZ);
   under.rotation.x = neck.tilt;
   content.add(under);
-  addStump(applied, host, neck.r, 0, neck.y, neck.z, neck.tilt, dry);
+  if (neck.frame) {
+    // Body-space point into the leaning frame's own space.
+    neck.frame.updateMatrix();
+    const at = new THREE.Vector3(0, neck.y, neck.z).applyMatrix4(neck.frame.matrix.clone().invert());
+    addStump(applied, neck.frame, neck.r, at.x, at.y, at.z, neck.tilt, dry);
+  } else {
+    addStump(applied, host, neck.r, 0, neck.y, neck.z, neck.tilt, dry);
+  }
   return { content, neck };
 }

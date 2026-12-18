@@ -17,6 +17,27 @@ export function skull(L, x, y, z, s = 1, ry = 0) {
   S.box({ y: -0.06, z: 0.19, w: 0.04, h: 0.06, d: 0.03, color: C.dark });
 }
 
+// Close-up (tier 0) skull: cranium with brow ridge and cheekbones, deep eye
+// sockets, nasal cavity, a row of upper teeth and a separate hanging jaw.
+export function skullClose(L, x, y, z, s = 1, ry = 0) {
+  const S = L.sub(x, z, ry, s, y);
+  const dark = C.dark;
+  S.ball({ r: 0.2, sy: 0.95, seg: 12, color: C.bone });
+  S.ball({ y: 0.02, z: -0.03, r: 0.205, sy: 0.9, sx: 0.95, seg: 10, color: C.boneShade });
+  S.box({ y: 0.07, z: 0.15, w: 0.27, h: 0.045, d: 0.07, color: C.boneShade });           // brow
+  for (const sx of [-1, 1]) {
+    S.ball({ x: sx * 0.07, y: 0.02, z: 0.16, r: 0.062, seg: 7, color: dark });            // socket
+    S.ball({ x: sx * 0.15, y: -0.06, z: 0.1, r: 0.05, sy: 0.7, seg: 6, color: C.bone });  // cheekbone
+  }
+  S.cone({ x: 0, cy: -0.055, z: 0.185, r: 0.03, h: 0.07, rx: Math.PI, seg: 3, open: false, color: dark });
+  S.box({ y: -0.135, z: 0.13, w: 0.17, h: 0.07, d: 0.1, color: C.bone });                   // maxilla
+  for (let i = -3; i <= 3; i++) S.box({ x: i * 0.024, y: -0.17, z: 0.18, w: 0.02, h: 0.04, d: 0.015, color: 0xd8d0b8 });
+  S.box({ y: -0.215, z: 0.1, w: 0.17, h: 0.05, d: 0.13, rx: 0.12, color: C.boneShade });    // jaw
+  for (let i = -2; i <= 2; i++) S.box({ x: i * 0.028, y: -0.19, z: 0.165, w: 0.02, h: 0.035, d: 0.015, rx: 0.12, color: 0xc8c0a8 });
+  S.strut([0.04, 0.19, 0.05], [0.11, 0.1, 0.14], 0.006, 0x4a4234, 3);                       // crack
+  S.strut([0.11, 0.1, 0.14], [0.09, 0.07, 0.17], 0.005, 0x4a4234, 3);
+}
+
 export function bonePile(L) {
   const rng = L.ctx.rng;
   for (let i = 0; i < 11; i++) {
@@ -33,15 +54,40 @@ export function bonePile(L) {
 
 // --- goblin -----------------------------------------------------------------------
 
+// Door on the middle of a flat face of the 7-sided hide cone (r 1.55, h 2.2).
+// A face centre sits at apothem r*cos(PI/7); the cone is turned -PI/7 so a face looks along +z and
+// everything hugs that sloped face (a flat panel at the cone's edge floated).
+function hideTentDoor(L, close = false) {
+  const A = 1.55 * Math.cos(Math.PI / 7);
+  const slope = Math.atan(A / 2.2);
+  const f = (y, out = 0.04) => A * (1 - y / 2.2) + out;
+  const S = L;
+  // The face narrows toward the top (half-width 0.67 at the ground, 0.37 at
+  // y=1), so the door is a narrow slot that stays inside it.
+  S.box({ x: 0, cy: 0.55, z: f(0.55, 0.04), w: 0.56, h: 1.1, d: 0.04, rx: -slope, color: 0x120c08 });
+  for (const sx of [-1, 1]) S.strut([sx * 0.33, 0, f(0, 0.07)], [sx * 0.31, 1.14, f(1.14, 0.07)], 0.05, C.woodDark, 5);
+  S.strut([-0.38, 1.12, f(1.12, 0.09)], [0.38, 1.12, f(1.12, 0.09)], 0.055, C.wood, 5);
+  // hide flaps pinned back at both sides, tied with cord
+  for (const sx of [-1, 1]) {
+    S.box({ x: sx * 0.47, cy: 0.5, z: f(0.5, 0.08), w: 0.2, h: 0.95, d: 0.05, rx: -slope, rz: sx * 0.08, color: 0x4a3420 });
+    S.strut([sx * 0.4, 1.0, f(1.0, 0.12)], [sx * 0.36, 0.5, f(0.5, 0.12)], 0.025, C.rope, 4);
+  }
+  // doorstep
+  S.box({ x: 0, y: 0, z: f(0, 0.18), w: 1.0, h: 0.06, d: 0.34, color: C.woodDark });
+  (close ? skullClose : skull)(S, 0, 1.6, f(1.6, 0.1), 0.9, 0);
+}
+
 export function hideTent(L, o = {}) {
   const rng = L.ctx.rng;
   const pal = [0x7a5a34, 0x6a4c2a, 0x8a6a40, 0x5a4228, 0x4a3c2a];
   const faces = Array.from({ length: 7 }, () => pal[(rng() * pal.length) | 0]);
-  L.cone({ r: 1.55, h: 2.2, seg: 7, color: (t) => faces[t % 7] });
-  L.strut([-0.5, 3.0, 0], [0.5, 1.9, 0], 0.05, C.bone, 4);
-  L.strut([0.5, 3.0, 0], [-0.5, 1.9, 0], 0.05, C.bone, 4);
-  L.box({ z: 1.17, cy: 0.55, w: 0.7, h: 1.1, d: 0.05, rx: -0.6, color: C.dark });
-  skull(L, 0, 1.55, 0.78, 1.0);
+  L.cone({ r: 1.55, h: 2.2, seg: 7, ry: -Math.PI / 7, color: (t) => faces[t % 7] });
+  // Crossed pole tips: they cross at (0, 2.1), just inside the apex (cone tip
+  // at y 2.2), and run down inside the hide, so they come out of the tent
+  // instead of hanging above it.
+  L.strut([-0.5, 2.95, 0], [0.5, 1.25, 0], 0.05, C.bone, 4);
+  L.strut([0.5, 2.95, 0], [-0.5, 1.25, 0], 0.05, C.bone, 4);
+  hideTentDoor(L, !!o.close);
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2 + 0.4;
     L.strut([Math.sin(a) * 0.9, 1.1, Math.cos(a) * 0.9], [Math.sin(a) * 2.2, 0.05, Math.cos(a) * 2.2], 0.025, C.rope, 4);
@@ -49,8 +95,77 @@ export function hideTent(L, o = {}) {
   }
   if (o.trophy !== false) {
     L.cyl({ x: 1.9, z: 0.8, r: 0.05, h: 1.6, seg: 4, color: C.wood });
-    skull(L, 1.9, 1.7, 0.8, 0.9, 0.5);
+    (o.close ? skullClose : skull)(L, 1.9, 1.7, 0.8, 0.9, 0.5);
   }
+  if (o.close) hideTentClose(L);
+}
+
+// Close-up (tier 0) extras: stitched seams, patches, base stones, apex tassels,
+// teeth on the door lintel, scattered bones. Drawn from the tent's own rng
+// AFTER the standard parts, so the standard look is unchanged.
+function hideTentClose(L) {
+  const rng = L.ctx.rng;
+  const R = 1.55;
+  const H = 2.2;
+  const A = R * Math.cos(Math.PI / 7);
+  const slope = Math.atan(A / H);
+  const seam = 0x2c1e12;
+  // 7 sewn seams down the cone edges, bone stitches across them.
+  for (let i = 0; i < 7; i++) {
+    const th = (2 * i + 1) * Math.PI / 7;
+    const sx = Math.sin(th);
+    const sz = Math.cos(th);
+    L.strut([sx * (R + 0.01), 0.02, sz * (R + 0.01)], [sx * 0.1, H - 0.12, sz * 0.1], 0.028, seam, 4);
+    for (let t = 0.1; t < 0.92; t += 0.1) {
+      const rr = (R + 0.03) * (1 - t) + 0.1 * t;
+      L.box({ x: sx * rr, y: t * (H - 0.12), z: sz * rr, w: 0.15, h: 0.022, d: 0.022, ry: th + Math.PI / 2, rz: 0.5, color: C.bone });
+    }
+  }
+  // Patches sewn on every face (not the door face, index 0).
+  const pal = [0x8a6a40, 0x4a3a28, 0x6a4c2a, 0x3a2e22];
+  for (let i = 1; i < 7; i++) {
+    const F = L.sub(0, 0, (2 * i * Math.PI) / 7, 1);
+    for (let k = 0; k < 2; k++) {
+      const y = 0.3 + rng() * 1.0;
+      const half = R * Math.sin(Math.PI / 7) * (1 - y / H);
+      const x = (rng() - 0.5) * half * 1.1;
+      const out = A * (1 - y / H) + 0.025;
+      F.box({ x, cy: y, z: out, w: 0.3 + rng() * 0.25, h: 0.28 + rng() * 0.22, d: 0.02, rx: -slope, rz: (rng() - 0.5) * 0.4, color: pal[(rng() * pal.length) | 0] });
+    }
+  }
+  // Stones holding the hide down all round.
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2 + rng() * 0.2;
+    L.rock({ x: Math.sin(a) * (R + 0.08), y: 0.07, z: Math.cos(a) * (R + 0.08), r: 0.1 + rng() * 0.07, sy: 0.65, ry: rng() * 3, color: C.stone });
+  }
+  // Apex: lashing ring and trailing tassels.
+  L.torus({ y: 2.0, R: 0.12, tube: 0.03, rx: Math.PI / 2, color: C.rope });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.3;
+    L.strut([Math.sin(a) * 0.1, 1.98, Math.cos(a) * 0.1], [Math.sin(a) * 0.3, 1.3 - rng() * 0.2, Math.cos(a) * 0.3], 0.012, C.rope, 3);
+  }
+  // Door: teeth hanging from the lintel and cross lacing on the flaps.
+  const F0 = L;
+  const f = (y, out) => A * (1 - y / H) + out;
+  for (let i = -3; i <= 3; i++) {
+    F0.cone({ x: i * 0.1, cy: 1.02, z: f(1.02, 0.12), r: 0.022, h: 0.12, rx: Math.PI, seg: 4, open: false, color: C.bone });
+  }
+  for (const sx of [-1, 1]) {
+    for (let k = 0; k < 4; k++) {
+      const y = 0.25 + k * 0.22;
+      F0.strut([sx * 0.4, y, f(y, 0.13)], [sx * 0.55, y + 0.14, f(y + 0.14, 0.13)], 0.012, C.rope, 3);
+    }
+  }
+  // Gnawed bones left by the door.
+  for (let i = 0; i < 4; i++) {
+    const a = 0.2 + rng() * 0.9;
+    const d = 0.6 + rng() * 0.5;
+    const bx = Math.sin(a) * 0.0 + (rng() - 0.5) * 1.6;
+    const bz = 1.55 + d;
+    const b = rng() * 3;
+    L.strut([bx, 0.04, bz], [bx + Math.cos(b) * 0.3, 0.05, bz + Math.sin(b) * 0.3], 0.03, C.bone, 4);
+  }
+  skullClose(L, -0.9 - rng() * 0.2, 0.2, 2.1, 0.6, rng() * 3);
 }
 
 export function totem(L) {
@@ -117,14 +232,16 @@ export function meatRack(L) {
 
 export function warDrum(L) {
   L.cyl({ r: 0.5, r2: 0.46, h: 0.7, seg: 10, color: C.hide });
-  L.disc({ y: 0.7, r: 0.48, seg: 10, color: 0xd8c8a0 });
+  // lifted clear of the cylinder's own top cap (coplanar = flickering z-fight)
+  L.disc({ y: 0.715, r: 0.46, seg: 10, color: 0xd8c8a0 });
   L.torus({ y: 0.7, R: 0.5, tube: 0.04, rx: Math.PI / 2, seg: 10, color: C.woodDark });
   L.torus({ y: 0.05, R: 0.5, tube: 0.04, rx: Math.PI / 2, seg: 10, color: C.woodDark });
   L.strut([0.9, 0.05, 0.3], [0.65, 0.8, 0.1], 0.03, C.wood, 4);
   L.strut([0.75, 0.05, 0.5], [0.55, 0.8, 0.2], 0.03, C.wood, 4);
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
-    L.strut([Math.cos(a) * 0.48, 0.1, Math.sin(a) * 0.48], [Math.cos(a + 0.3) * 0.46, 0.6, Math.sin(a + 0.3) * 0.46], 0.01, C.rope, 3);
+    // drum wall radius is 0.5 -> 0.46 over 0.7; keep the cords just outside it
+    L.strut([Math.cos(a) * 0.52, 0.1, Math.sin(a) * 0.52], [Math.cos(a + 0.3) * 0.49, 0.6, Math.sin(a + 0.3) * 0.49], 0.015, C.rope, 3);
   }
 }
 

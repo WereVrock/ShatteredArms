@@ -38,30 +38,44 @@ function ridge(count, from, to, w, h, d) {
 const BUILDERS = {
   // Tall spiked crest brow to nape.
   mohawk: () => ridge(6, -0.75, 1.1, 0.035, 0.085, 0.062),
-  // Low shaved crest: sides and back are bare, only a short stubble strip.
-  stubbleCrest: () => ridge(5, -0.6, 0.5, 0.05, 0.03, 0.06),
-  // Bun high at the back of the crown with a short tail.
-  topknot: () => [
-    part(new THREE.CylinderGeometry(0.03, 0.05, 0.07, 7), 0, 0.14, -0.04, -0.2),
-    part(ellipsoid(0.055, 0.05, 0.055), 0, 0.2, -0.055),
-    part(cone(0.045, 0.16, 6), 0, 0.15, -0.14, -2.1)
-  ],
-  // Cap of hair and a thick tail hanging down the spine.
-  ponytail: () => [
-    part(ellipsoid(SKULL_R * 0.98, 0.075, SKULL_R * 1.02), 0, 0.085, -0.012),
-    part(ellipsoid(0.04, 0.04, 0.04), 0, 0.02, -0.168),
-    limb([0, 0.02, -0.17], [0, -0.17, -0.24], 0.036, 0.024, 6),
-    limb([0, -0.17, -0.24], [0, -0.36, -0.22], 0.024, 0.008, 6)
-  ],
-  // Two thin braids off the back of the head, tied with a knot.
-  twinBraids: () => [
-    part(ellipsoid(SKULL_R * 0.97, 0.06, SKULL_R * 1.0), 0, 0.095, -0.01),
-    ...[-1, 1].flatMap((s) => [
-      limb([s * 0.085, 0.0, -0.13], [s * 0.1, -0.16, -0.17], 0.026, 0.02, 5),
-      limb([s * 0.1, -0.16, -0.17], [s * 0.09, -0.3, -0.15], 0.02, 0.008, 5),
-      part(ellipsoid(0.026, 0.026, 0.026, 5, 4), s * 0.1, -0.16, -0.17)
-    ])
-  ],
+  // Greasy strings hanging unevenly round the back and sides of the head.
+  straggly: () => {
+    const out = [part(ellipsoid(SKULL_R * 0.96, 0.05, SKULL_R * 0.98), 0, 0.085, -0.02)];
+    const strands = [
+      [-0.11, 0.02, -0.06, 0.30], [-0.07, 0.0, -0.13, 0.38], [0.0, 0.0, -0.16, 0.26],
+      [0.08, 0.01, -0.12, 0.42], [0.12, 0.03, -0.05, 0.22], [0.04, 0.1, -0.14, 0.18]
+    ];
+    for (const [x, y, z, len] of strands) {
+      out.push(limb([x, y, z], [x * 1.25, y - len * 0.6, z - 0.03], 0.02, 0.014, 5));
+      out.push(limb([x * 1.25, y - len * 0.6, z - 0.03], [x * 1.1, y - len, z + 0.01], 0.014, 0.004, 5));
+    }
+    return out;
+  },
+  // Matted, hacked-off tufts pointing every which way, none of them matching.
+  matted: () => {
+    const out = [part(ellipsoid(SKULL_R * 0.95, 0.04, SKULL_R * 0.97), 0, 0.09, -0.02)];
+    const tufts = [
+      [-0.09, -0.5, 0.07, 0.9, 0.5], [0.04, -0.1, 0.1, 0.2, -0.3], [0.1, 0.3, 0.06, 0.8, -0.6],
+      [-0.05, 0.6, 0.12, 0.5, 0.2], [0.07, 0.9, 0.08, 1.2, 0.4], [-0.11, 0.2, 0.09, 1.1, 0.7]
+    ];
+    for (const [x, a, len, tilt, roll] of tufts) {
+      const p = onSkull(a, x, -0.012);
+      out.push(part(cone(0.03 + Math.abs(x) * 0.1, len, 4), p[0], p[1], p[2], -a - tilt * 0.5, 0, roll));
+    }
+    return out;
+  },
+  // Mostly gone: a ragged fringe round the ears and a couple of tufts on top.
+  patchy: () => {
+    const out = [];
+    for (const s of [-1, 1]) {
+      out.push(part(ellipsoid(0.03, 0.05, 0.07), s * 0.135, 0.01, -0.03, 0, 0, s * 0.3));
+      out.push(limb([s * 0.13, 0.0, -0.08], [s * 0.14, -0.13, -0.1], 0.022, 0.006, 5));
+    }
+    out.push(part(cone(0.026, 0.09, 4), 0.03, 0.15, 0.0, 0.2, 0, -0.5));
+    out.push(part(cone(0.022, 0.06, 4), -0.05, 0.14, -0.06, -0.3, 0, 0.6));
+    out.push(part(ellipsoid(0.06, 0.03, 0.05), 0, 0.07, -0.145));
+    return out;
+  },
   // Shaggy mane: cones spraying up and back from crown to nape.
   mane: () => {
     const out = [part(ellipsoid(SKULL_R * 0.97, 0.06, SKULL_R * 1.0), 0, 0.1, -0.01)];
@@ -87,25 +101,18 @@ const BUILDERS = {
     }
     out.push(part(cone(0.03, 0.14, 5), 0, 0.15, -0.01));
     return out;
-  },
-  // Close-cropped scalp: a thin dark cap, no length at all.
-  cropped: () => [part(ellipsoid(SKULL_R * 0.99, 0.115, SKULL_R * 1.03), 0, 0.045, -0.006)],
-  // One heavy side-swept forelock over the brow plus a short back.
-  forelock: () => [
-    part(ellipsoid(SKULL_R * 0.97, 0.07, SKULL_R * 1.0), 0, 0.09, -0.012),
-    limb([0.0, 0.14, 0.04], [0.09, 0.14, 0.15], 0.04, 0.026, 6),
-    limb([0.09, 0.14, 0.15], [0.13, 0.07, 0.16], 0.026, 0.01, 6)
-  ]
+  }
 };
 
-// Index = hairStyle roll; 0 is bald. Rolled by OrcBodyBuilder.rollOrc.
-export const HAIR_STYLES = [null, 'mohawk', 'stubbleCrest', 'topknot', 'ponytail',
-  'twinBraids', 'mane', 'spikes', 'cropped', 'forelock'];
+// Index = hairStyle; null is bald. OrcBodyBuilder.rollHair picks through HAIR_ROLL_POOL.
+export const HAIR_STYLES = [null, 'mohawk', 'mane', 'spikes', 'straggly', 'matted', 'patchy'];
+// Weighted pool of HAIR_STYLES indices (0 = bald): roughly half bald, a fifth mohawk.
+export const HAIR_ROLL_POOL = [0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 3, 4, 5, 6];
 export const ORC_HAIR_STYLE_COUNT = HAIR_STYLES.length;
 
 // Merged hair geometry for a style index, in head space (null when bald).
 export function orcHairGeometry(style) {
   const name = HAIR_STYLES[style];
   if (!name) return null;
-  return cachedGeometry(`race.orc.hair2.${name}`, () => mergeGeometries(BUILDERS[name]()));
+  return cachedGeometry(`race.orc.hair3.${name}`, () => mergeGeometries(BUILDERS[name]()));
 }

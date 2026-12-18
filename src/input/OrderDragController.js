@@ -164,7 +164,11 @@ export class OrderDragController {
       // Captured BEFORE the virtual-cursor block below so the snapshot
       // is taken against the units' actual field positions, not against
       // any drag-time cursor offset.
-      this._preserveLayout = this._captureGroupLayout(selected, initialFacing);
+      // With the command bar's "keep layout" toggle off, no snapshot is taken
+      // and the units are lined up side by side (_computeLinePlacements).
+      this._preserveLayout = SettingsStore.get().keepGroupLayout === false
+        ? null
+        : this._captureGroupLayout(selected, initialFacing);
 
       const inDeployment = !!(this.deploymentPhase && this.deploymentPhase.isActive());
 
@@ -527,6 +531,17 @@ export class OrderDragController {
   _setHoverHighlight(spec) {
     const r = this.selectionController.battleRenderer;
     if (r && r.setHoverHighlight) r.setHoverHighlight(spec);
+    this._setArmyCardHover(spec && spec.unit ? spec.unit.id : null);
+  }
+
+  // Mirror the hovered unit onto its army bar card (same look as mouse-over).
+  _setArmyCardHover(unitId) {
+    if (unitId === this._cardHoverId) return;
+    this._cardHoverId = unitId;
+    if (this._cardHoverEl) { this._cardHoverEl.classList.remove('hover-link'); this._cardHoverEl = null; }
+    if (unitId === null || unitId === undefined) return;
+    const el = document.querySelector(`#armyBar .army-card[data-unit-id="${unitId}"]`);
+    if (el) { el.classList.add('hover-link'); this._cardHoverEl = el; }
   }
 
   // Idempotent wrapper around MedievalTheme's setAttackCursor. The local

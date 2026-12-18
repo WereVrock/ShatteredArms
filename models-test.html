@@ -24,6 +24,7 @@
   <span>rows: riderlessBeast:hound / :chargob / :beast for beasts &middot; ?n=4 &amp; spacing=1 &amp; tiers=1,0 &amp; rows=blob,skeleton,goblin,goblinElite,hobgoblin,blob:horse,skeleton:horse &amp; helm=nasalHelm &amp; weapon=sword &amp; model=battleAxe</span>
   <button id="front">front</button><button id="side">side</button><button id="top">top</button>
   <button id="head">head close-up</button>
+  <a href="?rows=freeFolk&tiers=0&spacing=1.3">Free Folk</a>
   <label>LOD: <select id="lod">
     <option value="1,0">both</option>
     <option value="1">1 (mid)</option>
@@ -44,6 +45,8 @@ import { SoldierMeshFactory } from './src/render/SoldierMeshFactory.js';
 import { SoldierModelComposer } from './src/render/SoldierModelComposer.js';
 import { rootPlantPose, applyRootShieldPose } from './src/render/RootPlantMotion.js';
 import { rollGoblinLook, GOBLIN_HEAD_VARIANTS } from './src/render/mesh/GoblinLook.js';
+import { OFFICER_RANKS } from './src/config/OfficerConfig.js';
+import { UnitTypes } from './src/config/UnitTypes.js';
 
 const q = new URLSearchParams(location.search);
 // heads=1: the goblin head variants side by side, front on and close-up.
@@ -57,7 +60,17 @@ const weapon = q.get('weapon') || 'sword';
 const shield = q.get('shield') === '1';
 const seed0 = Number(q.get('seed') || 7);
 const SPACING = Number(q.get('spacing') || (HEADS ? 0.62 : 1.0));
-const PER = Number(q.get('n') || 4);
+// banner=1: the whole crew of one unit at upgrade size x`x` (default x3): its
+// officers (OFFICER_RANKS) and its bannermen (one per level, sim/Bannerman.js
+// countFor). Other rows keep n= soldiers.
+const BANNER = q.get('banner') === '1';
+const UNIT_LEVEL = Number(q.get('x') || 3);
+const LEVEL = Math.max(0, Math.min(OFFICER_RANKS.length - 1, UNIT_LEVEL - 1));
+const CREW = BANNER ? [
+  ...OFFICER_RANKS[LEVEL].map((rank) => ({ officer: rank, banner: false })),
+  ...Array.from({ length: UNIT_LEVEL }, () => ({ officer: null, banner: true }))
+] : null;
+const PER = BANNER ? CREW.length : Number(q.get('n') || 4);
 const HEAD_COLS = Number(q.get('cols') || 6);
 
 // One seed per goblin head variant: the look roll is seeded, so scanning seeds
@@ -112,10 +125,16 @@ function addLabel(text, pos) {
 
 // One subject = { variant, helm, seed }.
 const subjects = [];
+// rows=freeFolk: its own section. Each real Free Folk type as a plain man, then
+// the same type as its lieutenant (the only difference is the hat feather).
+const FREE_FOLK_TYPES = ['freeFolkSpearman', 'freeFolkCrossbowman', 'freeFolkHorsemen', 'freeFolkHorseHerder'];
+const FREE_FOLK_CAST = FREE_FOLK_TYPES.flatMap((id) => [{ id, officer: null }, { id, officer: 'lieutenant' }]);
 for (const r of rows) {
-  if (r === 'goblinHeads') {
+  if (r === 'freeFolk') {
+    FREE_FOLK_CAST.forEach((c, i) => subjects.push({ variant: 'blob', helm: null, seed: seed0 + i * 5, typeId: c.id, officer: c.officer }));
+  } else if (r === 'goblinHeads') {
     for (const seed of HEAD_SEEDS) subjects.push({ variant: 'goblin', helm: null, seed });
-  } else if (r === 'blob' && !helmArg) {
+  } else if (r === 'blob' && !helmArg && !BANNER) {
     HELMS.forEach((h, i) => subjects.push({ variant: 'blob', helm: h, seed: seed0 + i * 3 }));
   } else if (r === 'blob') {
     for (let i = 0; i < PER; i++) subjects.push({ variant: 'blob', helm: helmArg === 'none' ? null : helmArg, seed: seed0 + i * 5 });
@@ -127,12 +146,12 @@ for (const r of rows) {
 
 // Layout: subjects along X, tiers along -Z.
 const perRow = Math.max(...rows.map((r) =>
-  (r === 'blob' && !helmArg ? HELMS.length : r === 'goblinHeads' ? HEAD_COLS : PER)));
+  (r === 'blob' && !helmArg && !BANNER ? HELMS.length : r === 'goblinHeads' ? HEAD_COLS : r === 'freeFolk' ? FREE_FOLK_CAST.length : PER)));
 let idx = 0;
 let rowIndex = 0;
 for (const r of rows) {
   const heads = r === 'goblinHeads';
-  const n = heads ? HEAD_SEEDS.length : r === 'blob' && !helmArg ? HELMS.length : PER;
+  const n = heads ? HEAD_SEEDS.length : r === 'freeFolk' ? FREE_FOLK_CAST.length : r === 'blob' && !helmArg && !BANNER ? HELMS.length : PER;
   for (let i = 0; i < n; i++) {
     const s = subjects[idx++];
     tiers.forEach((tier, ti) => {
@@ -144,7 +163,9 @@ for (const r of rows) {
       SoldierMeshFactory.setSeed(s.seed);
       let model;
       try {
-        model = SoldierModelComposer.compose(def, i % 2 ? 'red' : 'blue', s.variant, null, q.get('officer'), q.get('banner') === '1');
+        const crew = CREW ? CREW[i] : null;
+        model = SoldierModelComposer.compose(s.typeId ? UnitTypes[s.typeId] : def, s.typeId || !(i % 2) ? 'blue' : 'red', s.variant, null,
+          s.typeId ? s.officer : crew ? crew.officer : q.get('officer'), crew ? crew.banner : false);
       } catch (e) {
         console.error('compose failed', s.variant, tier, e);
         return;
@@ -162,6 +183,7 @@ for (const r of rows) {
       scene.add(model.group);
       spots.push({ x, z, tier, variant: s.variant, helm: s.helm, model });
       if (heads) addLabel(`v${i}`, new THREE.Vector3(x, 1.32, z));
+      else if (s.typeId) addLabel(`${s.typeId}${s.officer ? ' (lieutenant)' : ''}`, new THREE.Vector3(x, 2.2, z));
       else if (i === 0) addLabel(`${r} · tier ${tier}`, new THREE.Vector3(x - SPACING * 0.9, 0.1, z));
     });
   }

@@ -64,6 +64,8 @@ import { watchContextLoss } from './ContextRecovery.js';
 import { BattleSimulation } from '../sim/BattleSimulation.js';
 import { FormationFactory } from '../sim/FormationFactory.js';
 import { SoldierView } from './SoldierView.js';
+import { SoldierInstancer } from './SoldierInstancer.js';
+import { DeathEffects } from './DeathEffects.js';
 import { UnitTypes } from '../config/UnitTypes.js';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { baseSizeFor } from '../scenarios/RosterScaling.js';
@@ -752,9 +754,16 @@ export class MainMenuBattleView {
         : 2.0;
     };
 
+    // Same death handling as a real battle (skeleton bones fly apart, planted
+    // weapons, gore, fleeing horses). The instancer is off: views stay plain
+    // meshes in the scene, props are added and removed by DeathEffects.
+    this._instancer = new SoldierInstancer(this._scene, false);
+    this._deathEffects = new DeathEffects(this._scene, this._instancer);
+
     for (const unit of [heavyUnit, lightUnit]) {
       for (const soldier of [...unit.soldiers, ...unit.companions]) {
         const view = new SoldierView(soldier, this._scene);
+        this._instancer.adopt(view);
         view._maybeUpdateLod = () => {};
         view.flag.visible = false;
         this._views.push({ soldier, view });
@@ -764,6 +773,11 @@ export class MainMenuBattleView {
   }
 
   _teardownSim() {
+    if (this._deathEffects) {
+      this._deathEffects.dispose();
+      this._deathEffects = null;
+    }
+    this._instancer = null;
     for (const entry of this._views) {
       entry.view.dispose(this._scene);
     }
@@ -1169,12 +1183,14 @@ export class MainMenuBattleView {
     const cameraPos = this._camera.position;
     const unitsById = new Map();
     for (const entry of this._views) {
+      if (this._deathEffects) this._deathEffects.check(entry.view);
       entry.view.sync(cameraPos, unitsById, dt);
       // Hide the white rout flag. Menu battles are a demo — a routing
       // soldier would show a flag that reads as a bug. Forced every
       // frame because SoldierView.sync re-enables it while routing.
       entry.view.flag.visible = false;
     }
+    if (this._deathEffects) this._deathEffects.update(dt, cameraPos);
   }
 
   // --- sizing -----------------------------------------------------------

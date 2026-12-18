@@ -4,6 +4,7 @@ import { toSimSpeed } from '../config/SpeedScale.js';
 import { raceOf, isUndeadType } from '../config/RaceConfig.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
 import { TerrainConfig } from '../config/TerrainConfig.js';
+import { Property } from '../config/Properties.js';
 import { SpearWall } from './SpearWall.js';
 
 // Plain data object for one soldier. No behavior methods beyond simple accessors.
@@ -206,6 +207,8 @@ export class Soldier {
     // sim and its corpse is not drawn.
     this.isAnimated = raceOf(unitTypeDef).animated === true;
     this.isAnimator = unitTypeDef.animator === true;
+    // Raised skeletons are expendable (their rout / loss spreads no panic).
+    if (this.isAnimated && !this.isAnimator) this.extraProperties = [Property.EXPENDABLE];
     this.animatorId = null;
     this.animatorSlotIds = null;
     this.channelProgress = 0;
@@ -291,6 +294,21 @@ export class Soldier {
     // banner. Set by Bannerman.attach/update — see Bannerman.js. An extra
     // seat on top of the unit's requested size, like officers.
     this.bannerman = false;
+    // Flat-ish banner effect on morale (see Bannerman.js). Mirrors the unit's
+    // bannerEffect each tick. activeMorale = morale + bannerEffect is what
+    // routing and the other checks read; morale itself stays the base value.
+    this.bannerEffect = 0;
+    // Commander (experimental, see Commander.js). isCommander: soldiers[0] of a
+    // commander unit. cmdBannerman: carries the commander's banner right now
+    // (a guard that picks it up takes the flag over). extraSeat: the one extra
+    // soldier built on top of the unit's size (never counted in a roster).
+    // commanderEffect: the team-wide morale effect, added to activeMorale.
+    // bannerWaveTicks: the bannerman waves his banner (an order was given).
+    this.isCommander = false;
+    this.cmdBannerman = false;
+    this.extraSeat = false;
+    this.commanderEffect = 0;
+    this.bannerWaveTicks = 0;
     // Raw in-battle XP accumulated for this soldier. Read by the campaign
     // layer at battle end. Reset at battle start by construction.
     this.championXpRaw = 0;
@@ -927,6 +945,12 @@ get isMountedType() {
     if (this.state === 'engaged') return true;
     if (this.state === 'staggered' && this.stateBeforeStagger === 'engaged') return true;
     return false;
+  }
+
+  // Morale the rout / rally checks and the UI read: base morale plus the
+  // banner effect (see Bannerman.js).
+  get activeMorale() {
+    return this.morale + this.bannerEffect + this.commanderEffect;
   }
 
   isAlive() {

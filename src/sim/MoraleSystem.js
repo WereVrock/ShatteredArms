@@ -228,7 +228,7 @@ export class MoraleSystem {
         if (!s.isAlive() || s.isThrall || s.unitTypeDef.noMorale === true) continue;
         s.morale -= shock;
         if (leaderless && s.state !== 'shattered') {
-          s.morale = Math.min(0, s.morale);
+          this._floorAtBreak(s);
           this._breakSoldier(s, true);
           shattered++;
         }
@@ -404,7 +404,10 @@ export class MoraleSystem {
       const prev = this._previousAliveByUnit.get(soldier.unitId) ?? alive;
       const lostThisTick = Math.max(0, prev - alive);
       if (lostThisTick > 0) {
-        const penalty = cfg.casualtyLossPenaltyPerSoldier * lostThisTick;
+        // soldiers[] keeps the corpses, so its length is the unit's full strength.
+        const total = Math.max(1, unit.soldiers.length);
+        const penalty = cfg.casualtyLossFlatPerSoldier * lostThisTick
+          + cfg.casualtyLossFractionPoints * (lostThisTick / total);
         delta -= penalty;
         b.casualtyLoss = -penalty;
       }
@@ -722,7 +725,7 @@ export class MoraleSystem {
       ? Math.min(this._rallyThresholdFor(soldier), soldier.maxMorale * 0.9)
       : this._rallyThresholdFor(soldier);
 
-    if (!soldier.isRouting && soldier.morale <= 0) {
+    if (!soldier.isRouting && soldier.activeMorale <= 0) {
       // A fresh rout. Increment the per-battle counter, then decide
       // whether this break is a rout or a shatter.
       soldier.routCountThisBattle = (soldier.routCountThisBattle || 0) + 1;
@@ -742,7 +745,7 @@ export class MoraleSystem {
       }
     } else if (soldier.isRouting &&
                soldier.state !== 'shattered' &&
-               soldier.morale >= rallyThreshold) {
+               soldier.activeMorale >= rallyThreshold) {
       // Rally is only valid for routing (not shattered) soldiers.
       this._rallySoldier(soldier);
       AIDebugLog.moraleRally(this._tick, soldier, b);
@@ -762,8 +765,8 @@ export class MoraleSystem {
         if (s.isRouting) {
           routing++;
           const threshold = this._stubborn(s, aliveByUnit) ? Math.min(this._rallyThresholdFor(s), s.maxMorale * 0.9) : this._rallyThresholdFor(s);
-          if (s.morale >= threshold) recovered++;
-        } else if (s.morale <= 0) {
+          if (s.activeMorale >= threshold) recovered++;
+        } else if (s.activeMorale <= 0) {
           broken++;
         }
       }
@@ -775,7 +778,7 @@ export class MoraleSystem {
           this._shouldShatterForStrength(members[0], unitsById, aliveByUnit));
         for (const s of members) {
           s.routCountThisBattle = routCount;
-          s.morale = Math.min(0, s.morale);
+          this._floorAtBreak(s);
           this._breakSoldier(s, shatter);
         }
         AIDebugLog.log('morale', this._tick,
@@ -784,7 +787,7 @@ export class MoraleSystem {
         for (const s of members) {
           if (!s.isRouting) continue;
           const floor = this._rallyThresholdFor(s) * cfg.stragglerMoraleFraction;
-          s.morale = Math.max(s.morale, Math.min(s.maxMorale, floor));
+          s.morale = Math.max(s.activeMorale, Math.min(s.maxMorale, floor)) - s.bannerEffect - s.commanderEffect;
           this._rallySoldier(s);
         }
         AIDebugLog.log('morale', this._tick,
@@ -795,7 +798,7 @@ export class MoraleSystem {
         for (const s of members) {
           if (s.isRouting) continue;
           s.routCountThisBattle = routCount;
-          s.morale = Math.min(0, s.morale);
+          this._floorAtBreak(s);
           this._breakSoldier(s, false);
         }
       }
@@ -811,6 +814,12 @@ export class MoraleSystem {
   _rollRepeatShatter(routCount) {
     if (routCount === 2) return rand() >= MoraleConfig.shatter.secondRoutRoutChance;
     return routCount >= 3;
+  }
+
+  // Breaking floors ACTIVE morale at 0: base morale is capped so that
+  // morale + bannerEffect <= 0.
+  _floorAtBreak(soldier) {
+    soldier.morale = Math.min(soldier.morale, -soldier.bannerEffect);
   }
 
   _breakSoldier(soldier, shatter) {

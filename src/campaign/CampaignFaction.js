@@ -68,7 +68,10 @@ export const CampaignFaction = {
       return CHAMPION_FACTION[championDefId];
     }
 
-    return this.majorityRaceOfRoster(state.roster) || CampaignFactionId.HUMAN;
+    // The army picked at the start, never what was recruited since.
+    if (state.armyRace === 'goblin') return CampaignFactionId.GOBLIN;
+    if (state.armyRace === 'skeleton') return CampaignFactionId.UNDEAD;
+    return CampaignFactionId.HUMAN;
   },
 
   // Majority race of a roster. Undead win outright if they are at least

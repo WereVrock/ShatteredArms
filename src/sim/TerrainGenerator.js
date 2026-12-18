@@ -16,7 +16,8 @@ import { TerrainHeat } from './TerrainHeat.js';
 import { TerrainLavaPass } from './TerrainLavaPass.js';
 import { routeAroundWater } from './TerrainRoadRoute.js';
 import { routeOverRelief } from './TerrainRoadRelief.js';
-import { BridgeTiers, roadBridgeTier, isDeckType } from './BridgeTiers.js';
+import { BridgeTiers, roadBridgeTier, isDeckType, snapshotWater, paintDeckCircle,
+  markBridgeWater, addBridgeSpan, rememberBridgeBed } from './BridgeTiers.js';
 
 const DEFAULT_REGION = { minX: -130, maxX: 130, minZ: -130, maxZ: 130 };
 
@@ -70,7 +71,8 @@ export function raiseBridgeCells(terrain, region, targetHeight, waterLevel) {
             isWater(vx - 1, vz - 1) || isWater(vx, vz - 1) ||
             isWater(vx - 1, vz)     || isWater(vx, vz);
           const target = touchesWater ? waterLevel + (targetHeight - waterLevel) * 0.6 : targetHeight;
-          if (H.getVertex(vx, vz) < target) H.setVertex(vx, vz, target);
+          const cur = H.getVertex(vx, vz);
+          if (cur < target) { rememberBridgeBed(terrain, vx, vz, cur); H.setVertex(vx, vz, target); }
         }
       }
     }
@@ -97,7 +99,8 @@ export function addBridgeParapets(terrain, bridge, width) {
   // down to the water, so a wall on the very edge would hang over the slope.
   const halfW = (bridge.tier ? spec.halfWidth : width) - 0.8;
   const wallH = spec.rail.height;
-  const extra = spec.rail.wood ? { wood: true, thickness: spec.rail.thickness } : null;
+  // `bridge`: collision only; BridgeView draws the rails.
+  const extra = spec.rail.wood ? { wood: true, thickness: spec.rail.thickness, bridge: true } : { bridge: true };
   // Normal at each sample from its neighbours, so joints line up.
   const normals = pts.map((_, i) => {
     const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
@@ -223,11 +226,17 @@ function paintRoad(terrain, rng, region, chance) {
   // wall per side per span (not one per cell).
   const bridges = [];
   let current = null;
+  const wet = snapshotWater(terrain);
   for (const wp of waypoints) {
     if (!wp.skip) {
       const spec = wp.isBridge ? BridgeTiers[wp.tier] : null;
-      terrain.fillCircle(wp.x, wp.z, spec ? spec.halfWidth : roadWidth,
-        spec ? spec.type : roadType);
+      if (spec) {
+        // Deck only over water and its shore (bridge waypoints lie within a
+        // probe radius of water, so the road meets it).
+        paintDeckCircle(terrain, wet, wp.x, wp.z, spec.halfWidth, spec.type);
+      } else {
+        terrain.fillCircle(wp.x, wp.z, roadWidth, roadType);
+      }
     }
     if (wp.isBridge) {
       if (!current) current = { tier: wp.tier, x1: wp.x, z1: wp.z, x2: wp.x, z2: wp.z, pts: [{ x: wp.x, z: wp.z }] };
@@ -239,6 +248,8 @@ function paintRoad(terrain, rng, region, chance) {
   }
   if (current) bridges.push(current);
   terrain.roadBridges = bridges;
+  markBridgeWater(terrain, wet);
+  for (const b of bridges) addBridgeSpan(terrain, b.pts, BridgeTiers[b.tier].halfWidth, b.tier);
 
   // Raise the deck above BOTH the water surface and any surrounding
   // ground that sits lower than the deck, so the bridge reads as a

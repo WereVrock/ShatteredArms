@@ -23,39 +23,62 @@ function blackMat(key) {
   }));
 }
 
-// Team-colour trim: a hem band, a band round the mantle edge and two narrow
-// vertical stripes down the front of the robe. Slightly outside the cloth.
-const STRIPE_GROW = 1.012;
-function stripeProfile(from, to) {
-  // Points of ROBE_PROFILE between heights `from` and `to`, interpolated at the ends.
-  const at = (y) => {
-    for (let i = 0; i < ROBE_PROFILE.length - 1; i++) {
-      const a = ROBE_PROFILE[i], b = ROBE_PROFILE[i + 1];
-      if (y >= a.y && y <= b.y) return a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y));
+// Two team-colour lines down the back of the cape. The robe is a 14-sided
+// lathe, so each line is a flat ribbon lying INSIDE one facet (never across a
+// corner) and lifted a hair off it along the facet's own direction: a curved
+// stripe on a faceted robe cut through it in pieces.
+const ROBE_SEGMENTS = 14;
+const LINE_LIFT = 0.025;
+const LINE_HALF_WIDTH = 0.07;     // rad, half the line's width
+const LINE_FROM = 0.3;
+const LINE_TO = 0.72;             // the mantle starts at 0.74
+
+function robeRadiusAt(y) {
+  for (let i = 0; i < ROBE_PROFILE.length - 1; i++) {
+    const a = ROBE_PROFILE[i], b = ROBE_PROFILE[i + 1];
+    if (y >= a.y && y <= b.y) return a.x + (b.x - a.x) * ((y - a.y) / (b.y - a.y));
+  }
+  return ROBE_PROFILE[ROBE_PROFILE.length - 1].x;
+}
+
+// A ribbon in facet `facet` (0..13), centred `centre` (0..1) across it.
+function facetLineGeometry(facet, centre) {
+  const step = (Math.PI * 2) / ROBE_SEGMENTS;
+  const a0 = facet * step;
+  const a1 = a0 + step;
+  const mid = (a0 + a1) / 2;
+  const half = LINE_HALF_WIDTH / step;               // fraction of the facet
+  const ys = [LINE_FROM, ...ROBE_PROFILE.map((p) => p.y).filter((y) => y > LINE_FROM && y < LINE_TO), LINE_TO];
+  const pos = [];
+  const idx = [];
+  const lift = [Math.sin(mid) * LINE_LIFT, Math.cos(mid) * LINE_LIFT];
+  for (const y of ys) {
+    const r = robeRadiusAt(y);
+    for (const t of [centre - half, centre + half]) {
+      // Point on the facet's chord (lathe: x = r sin(phi), z = r cos(phi)).
+      const x = r * ((1 - t) * Math.sin(a0) + t * Math.sin(a1)) + lift[0];
+      const z = r * ((1 - t) * Math.cos(a0) + t * Math.cos(a1)) + lift[1];
+      pos.push(x, y, z);
     }
-    return ROBE_PROFILE[ROBE_PROFILE.length - 1].x;
-  };
-  const ys = [from, ...ROBE_PROFILE.map((p) => p.y).filter((y) => y > from && y < to), to];
-  return ys.map((y) => new THREE.Vector2(at(y) * STRIPE_GROW, y));
+  }
+  for (let i = 0; i < ys.length - 1; i++) {
+    const k = i * 2;
+    idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function addTeamStripes(body, teamColor) {
   const mat = cachedMaterial(`animator.stripe.${teamColor}`, () => new THREE.MeshLambertMaterial({
     color: teamColor, side: THREE.DoubleSide
   }));
-  const bands = [
-    ['animator.stripeHem', stripeProfile(0.25, 0.33), 0, Math.PI * 2],
-    ['animator.stripeNeck', stripeProfile(0.8, 0.86), 0, Math.PI * 2]
-  ];
-  for (const side of [-1, 1]) {
-    // Front is +Z (phi 0); the stripe sits either side of the centre line.
-    bands.push([`animator.stripeV${side}`, stripeProfile(0.33, 0.8), side * 0.16 - 0.045, 0.09]);
-    // The same two down the back (phi PI).
-    bands.push([`animator.stripeB${side}`, stripeProfile(0.33, 0.8), Math.PI + side * 0.16 - 0.045, 0.09]);
-  }
-  for (const [key, profile, start, len] of bands) {
-    body.add(new THREE.Mesh(
-      cachedGeometry(key, () => new THREE.LatheGeometry(profile, 14, start, len)), mat));
+  // The back is phi = PI, the corner between facets 6 and 7: one line in each.
+  for (const [key, facet] of [['animator.backLineL', 6], ['animator.backLineR', 7]]) {
+    body.add(new THREE.Mesh(cachedGeometry(key, () => facetLineGeometry(facet, 0.5)), mat));
   }
 }
 

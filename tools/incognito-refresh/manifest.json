@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Fresh Incognito",
+  "version": "1.0",
+  "description": "One click / Alt+R: close incognito windows, open a fresh one on the same link.",
+  "permissions": ["tabs"],
+  "background": { "service_worker": "background.js" },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "action": {
+    "default_title": "Fresh incognito (Alt+R)",
+    "default_icon": { "16": "icon16.png", "48": "icon48.png" }
+  },
+  "commands": {
+    "fresh-incognito": {
+      "suggested_key": { "default": "Alt+R" },
+      "description": "Close incognito windows and reopen the same link in a fresh one"
+    }
+  }
+}

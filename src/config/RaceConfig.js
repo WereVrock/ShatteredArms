@@ -56,7 +56,7 @@ import { Property } from './Properties.js';
 export const Races = {
   human: {
     id: 'human',
-    displayName: 'Human',
+    displayName: 'Professional',
     damageMultiplier: 1.0,
     moveSpeedMultiplier: 1.0,
     unitSizeMultiplier: 1.0,

@@ -1,9 +1,10 @@
-// Experimental militia. They use human combat rules but have no officers or banner.
+// Experimental militia. They use human combat rules, no banner. One lieutenant per unit, looking like any
+// other man but for a hat feather (plainOfficer).
 export function freeFolkTypes({ spearman, archer, horsemen }) {
   const make = (base, id, displayName, extra = {}) => ({
     ...base, id, displayName, discipline: 'low', breakoffRange: 10,
     hasShield: false, shieldSide: null, helmetType: 'herderHat',
-    raceModifiers: { maxMoraleAdd: -0.3 }, stubborn: true, noBanner: true, gridSizeMultiplier: 1.5,
+    raceModifiers: { maxMoraleAdd: -0.3 }, stubborn: true, noBanner: true, singleLieutenant: true, plainOfficer: true, gridSizeMultiplier: 1.5,
     campaignPlayerAvailable: false, campaignAiAvailable: false, campaignAvailable: false,
     description: 'Poorly disciplined militia. Stubborn: with at least eight soldiers alive, morale recovers twice as fast and the unit can rally after repeated routs.',
     ...extra

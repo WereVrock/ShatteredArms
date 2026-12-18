@@ -2,12 +2,9 @@
 // charge.knockedDownDurationTicks + getUpTicks; the last getUpTicks are the
 // climb back to his feet, shown here. Used by SoldierView.
 import { CombatConfig } from '../config/CombatConfig.js';
-import { KNEEL_STAGE_CROUCH, KNEEL_STAGE_KNEEL } from './KneelPose.js?v=leap-tuck';
 
 const GET_UP_SECONDS = CombatConfig.charge.getUpTicks / CombatConfig.tickRateHz;
 const TICK_SHARE = 1 / CombatConfig.charge.getUpTicks;
-const TORSO_LEAN_RAD = 0.45;
-const CROUCH_DROP = 0.4;          // share of the full kneel drop
 
 // On the ground (lying or rising). The state test covers views driven without a
 // timer; the timer covers men whose state moved on (routing) while down.
@@ -31,21 +28,39 @@ function smooth(a, b, x) {
   return t * t * (3 - 2 * t);
 }
 
-const _pose = { roll: 0, lean: 0, legStage: -1, drop: 0 };
+const _pose = { roll: 0, lean: 0, rearHip: 0, rearKnee: 0, frontHip: 0, frontKnee: 0 };
 
-// Foot soldier: roll off his side onto one knee, crouch, stand.
-//   roll      group rotation.z        lean   forward torso pitch
-//   legStage  KneelPose stage or -1   drop   share of the full kneel drop
+// Gather the legs before rolling onto one knee. Keep the weight forward
+// while the legs extend, then bring the shoulders back over the feet.
 export function bipedGetUpPose(p) {
-  _pose.roll = Math.PI / 2 * (1 - smooth(0.05, 0.6, p));
-  _pose.lean = TORSO_LEAN_RAD * smooth(0.1, 0.45, p) * (1 - smooth(0.6, 1, p));
-  const kneeling = p >= 0.15 && p < 0.68;
-  const crouching = p >= 0.68 && p < 0.92;
-  _pose.legStage = kneeling ? KNEEL_STAGE_KNEEL : crouching ? KNEEL_STAGE_CROUCH : -1;
-  // Body height eases continuously (leg stages are discrete, the drop must not pop).
-  _pose.drop = smooth(0.1, 0.35, p) * (1 - (1 - CROUCH_DROP) * smooth(0.55, 0.75, p)) *
-    (1 - smooth(0.8, 1, p));
+  const gather = smooth(0.02, 0.43, p);
+  const push = smooth(0.48, 0.9, p);
+  const straighten = smooth(0.67, 1, p);
+  _pose.roll = Math.PI / 2 * (1 - smooth(0.07, 0.48, p));
+  _pose.lean = 0.46 * smooth(0.21, 0.55, p) * (1 - straighten);
+  _pose.rearHip = gather * (0.25 - 0.65 * push) * (1 - straighten);
+  _pose.rearKnee = 1.05 * gather * (1 - straighten);
+  _pose.frontHip = -1.35 * gather * (1 - push);
+  _pose.frontKnee = 1.35 * gather * (1 - push);
   return _pose;
+}
+
+// The walk mesh bakes the legs into discrete poses. Use the original rig
+// for this short motion so both render paths see the same continuous pose.
+export function applyGetUpLegs(view, pose) {
+  const left = view._legLeftPivot;
+  const right = view._legRightPivot;
+  if (!left || !right) return;
+  const baked = view._staticLegsMesh;
+  if (baked) {
+    baked.visible = !pose;
+    if (pose && !left.parent) view.body.add(left, right);
+    if (!pose) view.body.remove(left, right);
+  }
+  left.rotation.x = pose?.rearHip ?? 0;
+  right.rotation.x = pose?.frontHip ?? 0;
+  if (view._legLeftKnee) view._legLeftKnee.rotation.x = pose?.rearKnee ?? 0;
+  if (view._legRightKnee) view._legRightKnee.rotation.x = pose?.frontKnee ?? 0;
 }
 
 // Mounts get up by running their flank fall backwards (fall progress 1 -> 0).

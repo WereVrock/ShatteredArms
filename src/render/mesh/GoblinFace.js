@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { makeRng } from './GoblinLook.js';
 import { mergeColoredGeometries, paint, partMatrix } from './MeshMerge.js';
-import { flat } from './BlockyHead.js';
+import { flat, goblinBrowSurfaceZ } from './BlockyHead.js';
 
 const EYE_COLORS = [0xd8c63a, 0xe0a030, 0xc8d84a, 0xd8d0a8, 0xe07a20];
 const MILKY = 0xd4d8cc;
@@ -141,7 +141,7 @@ export function buildGoblinFaceGeometry(f, blocky, brow = true) {
     const slant = (f.browSlant - 2) * 0.16;
     const th = [0.006, 0.010][f.browThick];
     for (const side of [-1, 1]) {
-      entries.push(box(0.032, th, 0.004, side * sx, 0.034, 0.1255,
+      entries.push(box(0.032, th, 0.004, side * sx, 0.034, goblinBrowSurfaceZ(side * sx) + 0.001,
         0, 0, side * (0.22 + slant) * -1, BROW));
     }
   }

@@ -436,7 +436,7 @@ input, textarea {
   justify-content: center;
 }
 
-#armyBar.overlap .army-card:hover {
+#armyBar.overlap .army-card:hover, #armyBar.overlap .army-card.hover-link {
   z-index: 6;
 }
 
@@ -1435,7 +1435,7 @@ input, textarea {
 }
 .army-card.team-blue { border-color: #5a8ac0 !important; }
 .army-card.team-red { border-color: #c05a5a !important; }
-.army-card:hover {
+.army-card:hover, .army-card.hover-link {
   border-color: #e0c060 !important;
   background: linear-gradient(180deg, #2a2218 0%, #1a140e 100%) !important;
 }

@@ -866,6 +866,7 @@ window.addEventListener('keydown', (e) => {
 // closing it does not also pop the pause menu).
 document.addEventListener('keydown', (e) => {
   if (e.code !== 'Escape') return;
+  if (e.repeat) return;
 
   // Unit info panel owns Escape while it is open; skip so its own close
   // handler (registered on document during open()) does its job.
@@ -873,6 +874,20 @@ document.addEventListener('keydown', (e) => {
   if (cheatController.isOpen()) { cheatController.close(); return; }
 
   if (unitInfoPanel.isOpen()) return;
+
+  if (profilePicker.cancel() || campaignFlow.profilePicker.cancel()) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+
+  if (campaignExitDialog.isOpen()) {
+    campaignExitDialog.root.querySelector('.campaign-exit-cancel')?.click();
+    e.preventDefault();
+    return;
+  }
+  // These panels have their own Escape handlers; leave the picker underneath alone.
+  if (campaignFlow.championPanel.isOpen() || campaignFlow.armyManager.view.isOpen()) return;
 
   // Settings panel has no Escape handler of its own — close it here.
   if (settingsPanel.isOpen) { settingsPanel.close(); return; }
@@ -882,10 +897,21 @@ document.addEventListener('keydown', (e) => {
   // panel on the main menu, where battleActive is false.
   if (helpPanel.isOpen) { helpPanel.close(); return; }
 
-  // Nothing to pause outside a battle. Also prevents the menu opening on
-  // the main menu, where it would just be an empty overlay over the mode
-  // cards.
-  if (!battleActive) return;
+  if (!battleActive) {
+    if (modelViewer._root) { modelViewer.close(); return; }
+    if (!mpLobby._root.classList.contains('hidden')) { mpLobby.close(); return; }
+    if (scenarioMenu.closeOptions()) return;
+    if (!menuElement.classList.contains('hidden')) {
+      const back = menuElement.querySelector(
+        '.scenario-menu-panel .menu-back, .custom-battle-panel .custom-back, .navigation-back'
+      );
+      if (back && back.getClientRects().length && !back.disabled) {
+        e.preventDefault();
+        back.click();
+      }
+    }
+    return;
+  }
 
   // Pause menu already open: Escape closes it. Its onClose restores the
   // pause state that was captured when it opened.
@@ -1074,6 +1100,11 @@ async function buildScenario(scenario, onBattleEnded, mpOptions) {
   });
 
   const battleRenderer = new BattleRenderer(sceneSetup);
+  // Campaign tent comes from the army picked at the start, not the recruits.
+  if (activeCampaignBattle || activeSagaBattle) {
+    const ar = (activeCampaignBattle || activeSagaBattle).state.armyRace;
+    battleRenderer.setTacticalTheme(ar === 'goblin' ? 'goblin' : ar === 'skeleton' ? 'skeleton' : 'mercenary');
+  }
 
   // === FRAME DIAGNOSTIC ================================================
   // Off by default. The block below wraps the renderer's per-frame sync
@@ -1586,7 +1617,8 @@ async function buildScenario(scenario, onBattleEnded, mpOptions) {
   const terrainSeed = TerrainSession.resolve({
     reuse: wasBootInProgress,
     mpSeed: mp ? mp.terrainSeed : null,
-    snapshotSeed: snapshotTerrain ? snapshotTerrain.seed : null
+    snapshotSeed: snapshotTerrain ? snapshotTerrain.seed : null,
+    scenarioSeed: scenario.terrainSeed
   });
   // The 'auto' mosaic only comes from Custom Battle (it sets terrainBiome
   // itself); every other battle gets one biome picked by the seed. A saved
@@ -2028,7 +2060,7 @@ async function buildScenario(scenario, onBattleEnded, mpOptions) {
       if (onBattleEnded) {
         onBattleEnded(simulation);
       } else {
-        battleResultView.show(outcome, { onReturn: returnToMainMenu });
+        battleResultView.show(outcome, { onReturn: returnToMainMenu, simulation });
       }
     }
   });

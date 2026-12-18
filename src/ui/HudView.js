@@ -203,7 +203,7 @@ update(units, allSoldiersById, selectedUnits) {
         lines.push(`  state:    ${lead.state}`);
         lines.push(`  hasOrder: ${first.hasActiveOrder}`);
         const leadMaxMorale = lead.maxMorale ?? 100;
-        lines.push(`  morale:   ${lead.morale.toFixed(0)}/${leadMaxMorale}${lead.isRouting ? ' [ROUTING]' : ''}`);
+        lines.push(`  morale:   ${lead.activeMorale.toFixed(0)}/${leadMaxMorale}${lead.isRouting ? ' [ROUTING]' : ''}`);
 
         if (lead.unitTypeDef.isRanged) {
           const target = lead.targetId ? allSoldiersById.get(lead.targetId) : null;
@@ -242,7 +242,7 @@ update(units, allSoldiersById, selectedUnits) {
     for (const s of alive) {
       if (s.state === 'engaged' || s.state === 'staggered') engagedCount++;
       if (s.isRouting) routingCount++;
-      moraleSum += s.morale;
+      moraleSum += s.activeMorale;
       maxMoraleSum += (s.maxMorale ?? 100);
       if (s.fatigue > maxFatigue) maxFatigue = s.fatigue;
     }

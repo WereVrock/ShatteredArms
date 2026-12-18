@@ -32,8 +32,10 @@ import * as THREE from 'three';
 import { SoldierMeshFactory } from './SoldierMeshFactory.js';
 import { WeaponViewFactory } from './WeaponViewFactory.js';
 import { createOfficerInsignia, officerDefOf } from './mesh/OfficerInsignia.js';
+import { createHatFeather } from './mesh/HatFeather.js';
 import { addBackEmblem, surcoatFit } from './mesh/SurcoatLook.js';
 import { createBannerKit, POLE_LENGTH, POLE_LEAN, HOIST_DROP } from './mesh/BannerBuilder.js';
+import { createCommanderBanner } from './mesh/CommanderBanner.js';
 import { ShieldViewFactory } from './ShieldViewFactory.js';
 import { getTeamColor } from './TeamColors.js';
 import { isCavalry, isMounted } from '../config/UnitClasses.js';
@@ -461,7 +463,10 @@ function attachStaticLegs(body, bodyVariant) {
 }
 
 export class SoldierModelComposer {
-static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = null, bannerman = false) {
+static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = null, bannerman = false, cmdBanner = false) {
+    // Free Folk lieutenants are ordinary men plus a hat feather (no sword, no insignia).
+    const hatFeather = !!officerRank && unitTypeDef.plainOfficer === true;
+    if (hatFeather) officerRank = null;
     // An officer carries a sword and wears insignia (see OfficerInsignia.js).
     if (officerRank) {
       unitTypeDef = officerDefOf(unitTypeDef);
@@ -518,7 +523,13 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       body = SoldierMeshFactory.createRaceBody(bodyVariant, color, unitTypeDef.helmetType, !!officerRank);
     } else {
       body = SoldierMeshFactory.createBlobBody(color, unitTypeDef.helmetType);
+      // An officer's own plate and sash replace the man's personal sash/mantle,
+      // which would poke through the plate.
+      if (officerRank) {
+        for (const m of body.children.filter((c) => c.userData.looseCloth)) body.remove(m);
+      }
     }
+    if (hatFeather && !isRiderless) body.add(createHatFeather());
     if (!isRiderless) rider.add(body);
     // Elf / dwarf / orc size: the whole rider (shield, weapon, insignia too).
     if (!isRiderless && isRaceBodyVariant(bodyVariant)) rider.scale.setScalar(RACE_LOOKS[bodyVariant].scale);
@@ -626,7 +637,7 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
     // A shield-bash fighter (twin-shield dwarf) holds no weapon; his officers
     // still carry the officer's sword.
     const bashesWithShield = unitTypeDef.shieldAttack === true && !officerRank;
-    if (!isRiderless && !crewShooter && !bannerman && !bashesWithShield) {
+    if (!isRiderless && !crewShooter && !bannerman && !cmdBanner && !bashesWithShield) {
       const useBeastScythe = unitTypeDef.scytheWeapon === true;
       // A megabowman CARRIER gets the dedicated triple-prod arbalest,
       // not the standard bow. Distinguished by `rangedWeaponType ===
@@ -770,6 +781,15 @@ static compose(unitTypeDef, teamId, bodyVariant, crewRole = null, officerRank = 
       body.add(kit.pole);
       body.add(kit.bannerRoot);
       banner = { root: kit.bannerRoot };
+    }
+
+    // The commander's banner (sim/Commander.js): a skull pole with rags for
+    // goblins and orcs, the cloth banner for the rest. `swing` pivots at the hand.
+    if (cmdBanner && !isRiderless && !isSkeleton) {
+      const hand = SWORD_ARM_ANCHORS[bodyVariant] || SWORD_ARM_ANCHORS.blob;
+      const kit = createCommanderBanner(color, bodyVariant, unitTypeDef.id, clothSlot(), hand);
+      body.add(kit.swing);
+      banner = { root: kit.bannerRoot, swing: kit.swing };
     }
 
     // +-5% size variation per soldier, mount and rider together, so no two

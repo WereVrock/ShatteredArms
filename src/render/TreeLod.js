@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import { SettingsStore } from '../ui/settings/SettingsStore.js';
 import { GraphicsMode } from './GraphicsMode.js';
-import { tierForDistance, tierForDistanceWithHysteresis, baseTierOf } from './LodConfig.js';
+import { tierForDistance, tierForDistanceWithHysteresis, baseTierOf, EXPERIMENTAL_TIER } from './LodConfig.js';
 
 const TREE_DISTANCE_SCALE = 2;
 // Camera must move this far (XZ) before the per-tree tiers are redone.
@@ -26,7 +26,10 @@ const JUMP = 12;
 const groupOf = (tier) => (tier === 0 ? 0 : tier >= 3 ? 2 : 1);
 
 export class TreeLod {
-  constructor(parent, meshList) {
+  // opts.closeLook: for models that have a close-up look of their own (ruins,
+  // camp props), so the Experimental tier (1000) shows it as tier 0.
+  constructor(parent, meshList, opts = {}) {
+    this._closeLook = !!opts.closeLook;
     this._parent = parent;
     this._meshes = meshList;
     this._entries = [];
@@ -89,7 +92,8 @@ export class TreeLod {
     }
     const lodOn = !!s.lodEnabled;
     // Trees have no experimental model: the Experimental tier reads as 1.
-    const maxD = baseTierOf(GraphicsMode._detail(s)), minD = s.minModelDetail;
+    const rawMax = GraphicsMode._detail(s);
+    const maxD = this._closeLook && rawMax === EXPERIMENTAL_TIER ? 0 : baseTierOf(rawMax), minD = s.minModelDetail;
     const scale = GraphicsMode._distanceScale(s) * TREE_DISTANCE_SCALE;
     const limitSq = 400 * 400;
 

@@ -49,7 +49,7 @@ const SKELETON_FAMILIES = {
   horsemen: { shielded: 'skeletonHorsemen',      unshielded: 'skeletonHorsemenNoShield' }
 };
 
-const SKELETON_TYPE_IDS = [...new Set(Object.values(SKELETON_FAMILIES).flatMap(f => [f.shielded, f.unshielded]))];
+const SKELETON_TYPE_IDS = [...new Set(Object.values(SKELETON_FAMILIES).flatMap(f => [f.shielded, f.unshielded])), 'commanderNecromancer'];
 
 // The Animated faction (experimental, see Animators.js and AnimatorConfig.js).
 // Same layout as SKELETON_FAMILIES. Archers have no animated form (null).
@@ -124,7 +124,8 @@ const ELF_TYPE_IDS = [
   'elfSpearman',
   'elfSpearmanNoShield',
   'elfArcher',
-  'elfHorsemen'
+  'elfHorsemen',
+  'commanderElf'
 ];
 
 const DWARF_TYPE_IDS = [
@@ -135,7 +136,8 @@ const DWARF_TYPE_IDS = [
   'dwarfSpearmanNoShield',
   'dwarfShortSpearman',
   'dwarfShortSpearmanNoShield',
-  'dwarfCrossbowman'
+  'dwarfCrossbowman',
+  'commanderDwarf'
 ];
 
 const ORC_TYPE_IDS = [
@@ -145,7 +147,15 @@ const ORC_TYPE_IDS = [
   'orcSpearmanNoShield',
   'orcArcher',
   'orcBrute',
-  'orcBeastRider'
+  'orcBeastRider',
+  'commanderOrc'
+];
+
+// Commanders (experimental, Custom Battle / multiplayer only: see
+// CommanderConfig.js). Each sits in its own army's list too; the necromancer is
+// in SKELETON_TYPE_IDS, the professional (human) commander in the mercenary list.
+const COMMANDER_TYPE_IDS = [
+  'commanderHuman', 'commanderFreeFolk', 'commanderElf', 'commanderDwarf', 'commanderOrc', 'commanderNecromancer'
 ];
 
 // Mercenary army roster, locked to an explicit whitelist rather than a
@@ -159,6 +169,7 @@ const MERCENARY_TYPE_IDS = [
   'swordsman', 'swordsmanNoShield',
   'archer',
   'horsemen', 'horsemenNoShield',
+  'commanderHuman',
   'goblinSwordsman', 'goblinSwordsmanNoShield',
   'goblinSlave',
   'goblinSpearman', 'goblinSpearmanNoShield',
@@ -176,7 +187,7 @@ const TROLL_TYPE_IDS = [
   'goblinSlave',
   'goblinSlaveShortSpearman'
 ];
-const FREE_FOLK_TYPE_IDS = ['freeFolkSpearman', 'freeFolkCrossbowman', 'freeFolkHorsemen', 'freeFolkHorseHerder'];
+const FREE_FOLK_TYPE_IDS = ['freeFolkSpearman', 'freeFolkCrossbowman', 'freeFolkHorsemen', 'freeFolkHorseHerder', 'commanderFreeFolk'];
 
 // Army race selection (campaign start and Custom Battle palette). Limits what
 // the player recruits; campaign enemies always draw from the full pool.
@@ -195,7 +206,7 @@ export const ARMY_RACES = [
   {
     id: 'mercenaries',
     name: 'Mercenaries',
-    description: 'Humans, goblins and skeletons for hire. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
+    description: 'Professionals (humans), goblins and skeletons. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
   },
   {
     // Custom Battle only: the skeleton faction.
@@ -243,7 +254,7 @@ export function visibleArmyRaces() {
     // Animated replaces skeletons in the Mercenaries army (see randomOffer).
     return ARMY_RACES.map(r => r.id !== 'mercenaries' ? r : {
       ...r,
-      description: 'Humans, goblins and animated skeletons for hire. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
+      description: 'Professionals (humans), goblins and animated skeletons. No goblin elites, hobgoblins, hound handlers, chargobs or megabowmen.'
     });
   }
   return ARMY_RACES.filter(r => !EXPERIMENTAL_ARMY_RACE_IDS.has(r.id));
@@ -265,6 +276,8 @@ export const GOBLIN_ARMY_HIRE_UNLOCK_EXCLUDE_IDS = [
 ];
 
 function filterForArmy(typeIds, armyRace) {
+  // Commanders are experimental content.
+  if (SettingsStore.get().enableTestFeatures !== true) typeIds = typeIds.filter(id => !COMMANDER_TYPE_IDS.includes(id));
   // Skeleton types are only ever in the pool of the skeleton army; every other
   // army meets them through the offer rollers' skeleton roll.
   if (armyRace === 'skeleton') return typeIds.filter(id => SKELETON_TYPE_IDS.includes(id));
@@ -352,7 +365,7 @@ export const UnitFamilies = {
     const animatedIds = side === null && (armyRace === 'free' || armyRace === 'mercenaries') && animatedEnabled() ? ANIMATED_TYPE_IDS : [];
     const pool = filterForArmy(filterForSide(
       [...new Set([...Object.keys(TYPE_TO_FAMILY), ...SKELETON_TYPE_IDS, ...GOBLIN_TYPE_IDS, ...HOBGOBLIN_TYPE_IDS,
-        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS, ...FREE_FOLK_TYPE_IDS])],
+        ...ELF_TYPE_IDS, ...DWARF_TYPE_IDS, ...ORC_TYPE_IDS, ...TROLL_TYPE_IDS, ...FREE_FOLK_TYPE_IDS, ...COMMANDER_TYPE_IDS])],
       side
     ), armyRace).concat(animatedIds);
     if (!excludeTypeIds || excludeTypeIds.length === 0) return pool;

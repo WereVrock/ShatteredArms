@@ -29,11 +29,16 @@ import {
   GOBLIN_HEAD_RADIUS,
   rollGoblinLook,
   goblinSkinColor,
-  addGoblinHead
+  addGoblinHead,
+  variantParams,
+  GOBLIN_T1_SLIM
 } from './GoblinLook.js';
 import { templateMaterial } from './HumanLook.js';
+import { clothMaterial } from './GoblinCloth.js';
+import { createTeamMarks } from './GoblinTeamMarks.js';
 import { rollEliteLook, ELITE_TUSK_COLOR } from './GoblinEliteLook.js';
 import { addEliteHelm, addEliteTusks } from './GoblinEliteHead.js';
+import { addGoblinSkullHelm } from './GoblinSkullHelm.js';
 import { GOBLIN_TSHIRT_PROFILE, addEliteGear } from './GoblinEliteGear.js';
 
 const GOBLIN_LEG_HIP_Y       = 0.21;
@@ -64,14 +69,6 @@ const GOBLIN_WAIST_RADIUS = 0.093;
 const GOBLIN_LOINCLOTH_LENGTH = 2.2;
 const GOBLIN_LOINCLOTH_ARC    = 1.40;
 const GOBLIN_LOINCLOTH_FLARE  = 1.50;
-
-// Three even-spaced strips. (GoblinRags.createWaistRags currently ignores
-// this option and uses its own fringe; kept as it was.)
-const ELITE_TATTERS = [
-  { angle:  0.00, length: 1.55 },
-  { angle:  1.62, length: 1.55 },
-  { angle: -1.62, length: 1.55 }
-];
 
 // Elite skin is pushed a little toward a darker, meaner green.
 const ELITE_SKIN_DARK = new THREE.Color(0x3c4d2a);
@@ -114,7 +111,8 @@ export function createGoblinEliteBody(color, seed, tier = 1, officer = false) {
   const mat = new THREE.MeshLambertMaterial({ color: skin });
 
   // Waist rags and loincloth: pure team colour.
-  const ragMat = createRagMaterial(color);
+  const ragMat = clothMaterial(look.wrapColor);
+  const teamMat = createRagMaterial(color);
   const shirtMat = templateMaterial(elite.shirtColor);
   // Black iron (helm, pauldrons, belt, collar ring) and accent trim.
   const helmMat = templateMaterial(elite.helmColor, true);
@@ -125,8 +123,12 @@ export function createGoblinEliteBody(color, seed, tier = 1, officer = false) {
   // (their rank is the skull pole, OfficerSkullPole.js).
   addLowerTorso(group, mat);
   const { head } = addGoblinHead(
-    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false, blocky: tier === 0, brow: officer });
-  if (!officer) addEliteHelm(head, elite, helmMat, trimMat, tier === 0 ? 0.76 : 1);
+    group, mat, look, GOBLIN_HEAD_Y, GOBLIN_HEAD_Z, { wrap: false, blocky: tier === 0, brow: officer, slim: tier === 1 });
+  if (!officer) addEliteHelm(head, elite, helmMat, trimMat, tier === 0 ? 0.76 : tier === 1 ? 0.9 : 1);
+  else {
+    addGoblinSkullHelm(head, look.headVariant, variantParams(look.headVariant),
+      GOBLIN_HEAD_RADIUS, tier === 0, tier === 1 ? GOBLIN_T1_SLIM : null);
+  }
   if (elite.tusks !== 'none') {
     addEliteTusks(head, elite, templateMaterial(ELITE_TUSK_COLOR));
   }
@@ -136,13 +138,24 @@ export function createGoblinEliteBody(color, seed, tier = 1, officer = false) {
     waistRadius: GOBLIN_WAIST_RADIUS,
     cachePrefix: 'goblinElite',
     seed,
-    tatters: ELITE_TATTERS
+    kit: look.kit.rags
   }));
   group.add(createLoincloth(ragMat, {
     waistY: GOBLIN_WAIST_Y,
     waistRadius: GOBLIN_WAIST_RADIUS,
     cachePrefix: 'goblinElite',
     seed,
+    kit: look.kit.rags,
+    lengthScale: GOBLIN_LOINCLOTH_LENGTH,
+    arcRad:      GOBLIN_LOINCLOTH_ARC,
+    flare:       GOBLIN_LOINCLOTH_FLARE
+  }));
+  group.add(createTeamMarks(teamMat, {
+    waistY: GOBLIN_WAIST_Y,
+    waistRadius: GOBLIN_WAIST_RADIUS,
+    cachePrefix: 'goblinElite',
+    seed,
+    kit: look.kit.rags,
     lengthScale: GOBLIN_LOINCLOTH_LENGTH,
     arcRad:      GOBLIN_LOINCLOTH_ARC,
     flare:       GOBLIN_LOINCLOTH_FLARE
@@ -157,6 +170,7 @@ export function createGoblinEliteBody(color, seed, tier = 1, officer = false) {
 
   group.userData.baseMaterial = mat;
   group.userData.ragMaterial = ragMat;
+  group.userData.teamMaterial = teamMat;
   group.userData.liveryMaterial = shirtMat;
   return group;
 }

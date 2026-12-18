@@ -31,6 +31,11 @@ import { beastKind, beastLayer, megabowLayer, BEAST_CENTERS } from './UnitIconBe
 
 const VIEWBOX = '0 0 100 100';
 
+// Gold star in the top-left corner of the new commander units (commander* ids).
+const COMMANDER_STAR = '<polygon points="16,3 19.5,11.5 28.5,12 21.5,17.8 23.8,26.5 16,21.7 8.2,26.5 10.5,17.8 3.5,12 12.5,11.5" '
+  + 'fill="#f2c230" stroke="#5a3d00" stroke-width="1.6" stroke-linejoin="round"/>';
+const hasCommanderStar = def => !!def && typeof def.id === 'string' && def.id.startsWith('commander');
+
 // --- shield ----------------------------------------------------------------
 
 // Big round wooden shield with a central boss.
@@ -301,7 +306,7 @@ export function unitIconSvg(unitTypeDef) {
   const parts = [];
   const isUndead = isUndeadType(unitTypeDef);
   const isTroll = !isUndead && unitTypeDef?.bodyVariant?.startsWith('troll');
-  const compose = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}${isTroll || unitTypeDef?.bodyVariant === 'goblinWarlord' || unitTypeDef?.championBodyVariant === 'goblinWarlord' ? '' : raceBadge(unitTypeDef)}</svg>`;
+  const compose = () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${VIEWBOX}">${parts.join('')}${hasCommanderStar(unitTypeDef) ? COMMANDER_STAR : ''}${isTroll || unitTypeDef?.bodyVariant === 'goblinWarlord' || unitTypeDef?.championBodyVariant === 'goblinWarlord' ? '' : raceBadge(unitTypeDef)}</svg>`;
 
   if (isTroll) {
     parts.push(trollHeadLayer(unitTypeDef));

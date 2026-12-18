@@ -45,7 +45,7 @@ export function averageMorale(unit) {
   const alive = unit.getAliveSoldiers();
   if (alive.length === 0) return 100;
   let sum = 0;
-  for (const s of alive) sum += s.morale;
+  for (const s of alive) sum += s.activeMorale;
   return sum / alive.length;
 }
 

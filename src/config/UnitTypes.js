@@ -42,7 +42,7 @@
 // a skull head directly. There are no goblin-specific meshes yet, so the
 // goblin types below reuse human helmet silhouettes.
 
-import { UnitClass } from './UnitClasses.js';
+import { UnitClass, isMounted } from './UnitClasses.js';
 import { Property } from './Properties.js';
 import { CombatConfig } from './CombatConfig.js';
 import { RunConfig } from './RunConfig.js';
@@ -229,12 +229,15 @@ function animatorOf(base, id) {
     hasShield: false,
     shieldSide: null,
     animator: true,
-    // Rides a skeleton horse whatever its escort's base (render only + terrain pace).
-    mounted: true,
-    // A living man (1.0) on a skeleton horse: the horse part of the base mass
-    // gets the skeleton weight cut (the race is not undead, so it is not applied
-    // at runtime). Same as skeleton cavalry's horse, whatever the escort's base.
-    mass: 1.0 + (horsemen.mass - 1.0) * CombatConfig.skeleton.massMult,
+    // Rides a skeleton horse ONLY with a mounted escort (animated horsemen);
+    // the foot escorts (spear/sword) have Animators on foot, which cannot run
+    // until "Abandon animated". Mounted comes from the base (horsemenNoShield).
+    ...(isMounted(base) ? {
+      // A living man (1.0) on a skeleton horse: the horse part of the base mass
+      // gets the skeleton weight cut (the race is not undead, so it is not applied
+      // at runtime).
+      mass: 1.0 + (horsemen.mass - 1.0) * CombatConfig.skeleton.massMult
+    } : {}),
     // A living man in a black robe (render/mesh/AnimatorRobe.js), not a skeleton.
     bodyVariant: 'animator',
     helmetType: null, // the cowl is part of the robe (AnimatorRobe.js)
@@ -780,6 +783,27 @@ const goblinWarlordRetinue = {
   // Warlord as a threat and the team's own cavalry treat it as a
   // viable intercept. Read only via isCavalryForAI (see UnitClasses).
   countsAsCavalry: true,
+  // The Warlord is a commander (experimental, see sim/Commander.js): soldiers[0]
+  // is the champion, and one extra mounted standard-bearer carries his banner.
+  commander: true,
+  commanderBanner: { def: 'goblinWarlordBannerman' }
+};
+
+// The Warlord's standard-bearer: an elite goblin on a war beast. He carries a
+// skull pole hung with team-colour rags (render/mesh/CommanderBanner.js). Built
+// on top of the retinue's size; when he falls a hobgoblin takes the banner up.
+const goblinWarlordBannerman = {
+  ...eliteGoblinSwordsmanNoShield,
+  id: 'goblinWarlordBannerman',
+  displayName: 'Warlord Standard-Bearer',
+  campaignPlayerAvailable: false,
+  campaignAiAvailable: false,
+  baseMoveSpeed: hobgoblinSwordsman.baseMoveSpeed,
+  mass: hobgoblinSwordsman.mass,
+  mounted: true,
+  mountType: 'beast',
+  formationSpacing: hobgoblinSwordsman.formationSpacing,
+  description: "Carries the Warlord's skull banner. While it flies the whole army fights harder; when it falls, orders arrive late."
 };
 
 // Goblin hound handler. Carries a club (clubWeapon: club mesh on a sword
@@ -957,8 +981,61 @@ const animatorShortSpear = animatorOf(shortSpearmanNoShield, 'animatorShortSpear
 const animatorSword = animatorOf(swordsmanNoShield, 'animatorSword');
 const animatorHorsemen = animatorOf(horsemenNoShield, 'animatorHorsemen');
 
+const freeFolk = freeFolkTypes({ spearman, archer, horsemen });
+
+// ---- Commanders (experimental; sim/Commander.js, config/CommanderConfig.js) ----
+// A small unit: soldiers[0] is the commander, the rest his guards, and one extra
+// soldier carries the commander banner. Custom Battle / multiplayer only.
+function commanderOf(base, id, displayName, description, extra = {}) {
+  return {
+    ...base,
+    id,
+    displayName,
+    description,
+    commander: true,
+    commanderBanner: { def: null },
+    noBanner: true,
+    baseUnitSize: 6,
+    gridSizeMultiplier: 1,
+    preferredRows: 2,
+    discipline: 'high',
+    campaignPlayerAvailable: false,
+    campaignAiAvailable: false,
+    campaignAvailable: false,
+    ...extra
+  };
+}
+const COMMANDER_NOTE = ' While his banner flies the whole army gains morale; when it falls the army loses morale and every order arrives 2-5 s late. Without a living commander none of this applies.';
+const commanderDwarf = commanderOf(dwarfWarrior, 'commanderDwarf', 'Dwarf Thane',
+  'Dwarven lord on foot with an ironguard retinue.' + COMMANDER_NOTE);
+const commanderOrc = commanderOf(orcWarrior, 'commanderOrc', 'Orc Warchief',
+  'Orc warchief on foot with his bodyguard.' + COMMANDER_NOTE);
+// Mounted commanders stay with the line: the AI treats them as swordsmen that
+// count as cavalry for threat checks (like the Warlord's retinue), never as a
+// charging cavalry unit.
+const MOUNTED_COMMANDER = { unitClasses: [UnitClass.SWORDSMEN], countsAsCavalry: true };
+const commanderElf = commanderOf(elfHorsemen, 'commanderElf', 'Elf Lord',
+  'Mounted elven lord with silver riders.' + COMMANDER_NOTE, MOUNTED_COMMANDER);
+const commanderHuman = commanderOf(horsemen, 'commanderHuman', 'Commander',
+  'Mounted commander with his horse guard.' + COMMANDER_NOTE, MOUNTED_COMMANDER);
+const commanderFreeFolk = commanderOf(freeFolk.freeFolkHorsemen, 'commanderFreeFolk', 'Free Folk Chieftain',
+  'Mounted chieftain of the free folk with his riders.' + COMMANDER_NOTE, { ...MOUNTED_COMMANDER, discipline: 'low' });
+// Necromancer: a living man in a black robe walking among short-spear skeletons.
+// No banner, so none of the banner mechanics.
+const necromancerLord = {
+  ...animatorSword,
+  id: 'necromancerLord',
+  displayName: 'Necromancer',
+  animator: false,
+  campaignPlayerAvailable: false,
+  campaignAiAvailable: false
+};
+const commanderNecromancer = commanderOf(skeletonOf(shortSpearman, 'commanderNecromancer'), 'commanderNecromancer', 'Necromancer',
+  'A necromancer on foot, guarded by shielded skeleton short-spearmen. A commander, but with no banner of his own.',
+  { commanderBanner: null, commanderBody: 'necromancerLord', discipline: 'normal' });
+
 export const UnitTypes = {
-  ...freeFolkTypes({ spearman, archer, horsemen }),
+  ...freeFolk,
   spearman,
   spearmanNoShield,
   shortSpearman,
@@ -1027,6 +1104,14 @@ export const UnitTypes = {
   animatorShortSpear,
   animatorSword,
   animatorHorsemen,
+  necromancerLord,
+  commanderNecromancer,
+  goblinWarlordBannerman,
+  commanderDwarf,
+  commanderOrc,
+  commanderElf,
+  commanderHuman,
+  commanderFreeFolk,
 
   // Custom Battle / multiplayer races (see the block above).
   elfSwordsman,

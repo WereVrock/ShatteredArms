@@ -32,8 +32,15 @@ import { clothMaterial, folds, tatter } from './GoblinCloth.js';
 import { buildGoblinClothDetail, buildTeamSash } from './GoblinClothDetail.js';
 import { buildNoseGeometry, buildNostrilGeometry, noseFrame } from './GoblinNose.js';
 import { buildEarGeometry } from './GoblinEar.js';
+import { buildHideGeometry } from './GoblinHide.js';
+import { KITS } from './GoblinRags.js';
 
 export const GOBLIN_HEAD_RADIUS = 0.13;
+// The tier-1 sphere head is far fatter than the tier-0 faceted block (0.26 vs
+// 0.16 wide), so the head visibly ballooned when a goblin dropped to LOD 1.
+// Tier 1 is slimmed to a step between the two: [x, y, z] on top of the variant's
+// own width / depth. Tier 2+ (stock sphere) is left alone.
+export const GOBLIN_T1_SLIM = [0.75, 1, 0.92];
 export const GOBLIN_HEAD_VARIANTS = 12;
 
 const EAR_LENGTH = 0.17;
@@ -158,7 +165,20 @@ export function rollGoblinLook(seed) {
     strapColor,
     plateColor,
     // Own seed stream (GoblinFace.js), so it never shifts the rolls above.
-    face: rollGoblinFace(seed)
+    face: rollGoblinFace(seed),
+    // Own seed stream too: which rag cut he wears and whether a hide hangs on
+    // one shoulder (GoblinRags KITS, GoblinHide).
+    kit: rollGoblinKit(seed)
+  };
+}
+
+// Rag kit: its own salt, so adding it never moves an existing roll.
+export function rollGoblinKit(seed) {
+  const rng = seed === undefined || seed === null
+    ? Math.random : makeRng((seed ^ 0x5bd1e995) >>> 0);
+  return {
+    rags: Math.floor(rng() * KITS.length) % KITS.length,
+    hide: rng() < 0.45
   };
 }
 
@@ -198,7 +218,7 @@ export function rollGoblinSlaveBuild(seed) {
 // wearing variant i looks like that individual: long-jawed, round, wide,
 // squashed, snub-nosed. The existing rolls keep their order (squashY first)
 // and the new ones are appended, so nothing else in the look roll shifts.
-function variantParams(i) {
+export function variantParams(i) {
   const r = mulberry32(hash32((0x51ed270b + i * 0x9e3779b1) >>> 0));
   const span = (lo, hi) => lo + r() * (hi - lo);
   const squashY = span(0.86, 0.97);
@@ -228,8 +248,9 @@ function variantParams(i) {
 
 // blocky: tier 0 head, a faceted squarish block with a brow ridge and
 // four-sided, flat-shaded nose and ears (BlockyHead.js).
-function buildHeadGeometry(index, blocky = false, brow = true) {
+function buildHeadGeometry(index, blocky = false, brow = true, slim = null) {
   const p = variantParams(index);
+  const sl = slim || [1, 1, 1];
   const R = GOBLIN_HEAD_RADIUS;
   const entries = [];
 
@@ -246,14 +267,14 @@ function buildHeadGeometry(index, blocky = false, brow = true) {
     // Width and depth as well as the vertical squash: a narrow long face and
     // a wide flat one are two different goblins, not one at two sizes.
     const headGeo = new THREE.SphereGeometry(R, 10, 8);
-    headGeo.scale(p.widthK, p.squashY, p.depthK);
+    headGeo.scale(p.widthK * sl[0], p.squashY * sl[1], p.depthK * sl[2]);
     entries.push({ geometry: headGeo });
   }
 
   // Nose: base stays buried in the face; length, thickness, sideways drift
   // and downward tilt vary per variant, so some noses hook and some are
   // snubbed and off-centre.
-  entries.push({ geometry: buildNoseGeometry(p, R, blocky, dK), matrix: noseFrame(p, R) });
+  entries.push({ geometry: buildNoseGeometry(p, R, blocky, dK * (blocky ? 1 : sl[2])), matrix: noseFrame(p, R) });
 
   // Ears: thin blades angled down and back; length, thickness and splay vary.
   const up = new THREE.Vector3(0, 1, 0);
@@ -265,7 +286,7 @@ function buildHeadGeometry(index, blocky = false, brow = true) {
     // Ear roots ride the side faces: the blocky head's are at a fixed x, the
     // sphere's at its own radius.
     const base = new THREE.Vector3(
-      side * (blocky ? GOBLIN_BLOCKY_EAR_X * wK : R - 0.030), 0.020, -0.010);
+      side * (blocky ? GOBLIN_BLOCKY_EAR_X * wK : (R - 0.030) * sl[0]), 0.020, -0.010);
     const position = base; // the ear geometry starts at its root
     const quaternion = new THREE.Quaternion().setFromUnitVectors(up, dir);
     entries.push({
@@ -293,7 +314,7 @@ function buildHeadWrapGeometry(blocky = false) {
   };
   return mergeGeometries([
     blocky
-      ? { geometry: goblinBlockyBandGeometry(0.028, 0.056) }
+      ? { geometry: goblinBlockyBandGeometry(0.018, 0.056) }
       : {
         geometry: new THREE.TorusGeometry(R * 0.96, 0.014, 5, 14),
         matrix: partMatrix(0, 0.042, 0, Math.PI / 2 - 0.10, 0, 0)
@@ -320,7 +341,9 @@ function buildHeadWrapGeometry(blocky = false) {
 // Add the body's lower torso BEFORE calling this: the instancer's flicker
 // audit treats the first emitted mesh as the body origin.
 // brow: tier 0 brow ridge; off under a helm dome (it would poke through it).
-export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true, blocky = false, brow = true } = {}) {
+export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true, blocky = false, brow = true, slim = !blocky } = {}) {
+  const sl = blocky || !slim ? [1, 1, 1] : GOBLIN_T1_SLIM;
+  const slimKey = sl[0] === 1 ? '' : '.slim';
   const head = new THREE.Group();
   head.position.set(0, headY, headZ);
   head.rotation.set(look.headPitch, look.headYaw, look.headRoll);
@@ -344,13 +367,13 @@ export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true,
   const geo = blocky
     ? cachedGeometry(`goblin.head.blocky.${brow ? '' : 'nobrow.'}v${look.headVariant}`, () =>
       buildHeadGeometry(look.headVariant, true, brow))
-    : cachedGeometry(`goblin.head.v${look.headVariant}`, () =>
-      buildHeadGeometry(look.headVariant));
+    : cachedGeometry(`goblin.head.v${look.headVariant}${slimKey}`, () =>
+      buildHeadGeometry(look.headVariant, false, true, sl));
   head.add(new THREE.Mesh(geo, skinMat));
   const holeMesh = new THREE.Mesh(
-    cachedGeometry(`goblin.nostrils.${blocky ? (brow ? 'b' : 'bh') : 's'}${look.headVariant}`, () => {
+    cachedGeometry(`goblin.nostrils.${blocky ? (brow ? 'b' : 'bh') : 's'}${look.headVariant}${slimKey}`, () => {
       const p = variantParams(look.headVariant);
-      return buildNostrilGeometry(p, GOBLIN_HEAD_RADIUS, blocky, blocky && !brow ? 1 : p.depthK);
+      return buildNostrilGeometry(p, GOBLIN_HEAD_RADIUS, blocky, blocky && !brow ? 1 : p.depthK * sl[2]);
     }),
     cachedMaterial('goblin.nostrilMat', () => new THREE.MeshLambertMaterial({ color: 0x1c130e })));
   holeMesh.userData.noShadow = true;
@@ -361,13 +384,15 @@ export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true,
   // geometry already carries its own width / depth, so the details follow it.
   const face = look.face;
   if (face) {
-    const key = faceKeyOf(face, blocky, brow);
+    // Under a head band the brows are the band itself: no painted marks over it.
+    const marks = brow && !(wrap && look.headWrap);
+    const key = faceKeyOf(face, blocky, marks);
     const faceMat = cachedMaterial('goblin.faceMat', () =>
       new THREE.MeshLambertMaterial({ vertexColors: true }));
     const faceMesh = new THREE.Mesh(
-      cachedGeometry(`goblin.face.${key}`, () => buildGoblinFaceGeometry(face, blocky, brow)), faceMat);
+      cachedGeometry(`goblin.face.${key}`, () => buildGoblinFaceGeometry(face, blocky, marks)), faceMat);
     faceMesh.userData.noShadow = true;
-    faceMesh.scale.set(blocky ? wK : p.widthK, 1, blocky ? dK : p.depthK);
+    faceMesh.scale.set(blocky ? wK : p.widthK * sl[0], 1, blocky ? dK : p.depthK * sl[2]);
     head.add(faceMesh);
   }
 
@@ -380,7 +405,7 @@ export function addGoblinHead(group, skinMat, look, headY, headZ, { wrap = true,
         : cachedGeometry('goblin.headWrapGeo.v2', buildHeadWrapGeometry),
       wrapMat);
     wrapMesh.userData.noShadow = true;
-    wrapMesh.scale.set(wK, 1, dK);
+    wrapMesh.scale.set(wK * sl[0], 1, dK * sl[2]);
     head.add(wrapMesh);
     templates.push(wrapMat);
   }
@@ -539,8 +564,11 @@ function buildPlates(profile, side) {
 export function goblinChestRag(look, upperProfile, cachePrefix = 'goblin', teamMat = null) {
   const kind = look.outfit;
   const bare = !kind || kind === 'bare';
+  // A hide goes over one shoulder of a bare or strapped goblin (never over a
+  // vest, poncho or plate: those already cover the shoulders).
+  const hide = !!(look.kit && look.kit.hide) && (bare || kind === 'straps');
   // A bare goblin still wears the team sash; with no sash material it is naked.
-  if (bare && !teamMat) return null;
+  if (bare && !teamMat && !hide) return null;
 
   const group = new THREE.Group();
   let first = null;
@@ -590,6 +618,13 @@ export function goblinChestRag(look, upperProfile, cachePrefix = 'goblin', teamM
   };
   for (const role of Object.keys(roleMat)) {
     if (detail[role]) addPiece(detail[role], roleMat[role]());
+  }
+
+  if (hide) {
+    const hs = -look.chestSide;       // the shoulder the sash does not cross
+    addPiece(
+      cachedGeometry(`${cachePrefix}.hide.${hs > 0 ? 'R' : 'L'}`, () => buildHideGeometry(upperProfile, hs)),
+      clothMaterial(look.strapColor));
   }
 
   // Team-colour sash slung across the chest (pure team material, no HP tint,

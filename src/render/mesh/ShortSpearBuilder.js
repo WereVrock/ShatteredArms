@@ -20,7 +20,7 @@ import { mergeColoredGeometries, partMatrix, paint } from './MeshMerge.js';
 
 // Reach: total from hand (z=0) to tip apex is ~0.98, versus the standard
 // spear's ~1.39. That's the "shorter" read at battle zoom.
-const SHAFT_LENGTH = 0.95;
+const SHAFT_LENGTH = 0.75;
 const SHAFT_RADIUS = 0.024;
 // How far the shaft extends BEHIND the hand. Matches the standard spear's
 // proportions (the hand grips near the back third).

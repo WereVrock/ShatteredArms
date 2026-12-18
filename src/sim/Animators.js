@@ -15,8 +15,11 @@
 //     slot is empty the Animator channels. Walking, fighting, being hurt or
 //     routing breaks the channel (progress resets). A finished channel
 //     replaces one empty slot with a fresh skeleton standing where the dead one
-//     fell, which removes the corpse. Channel slows as the Animator tires
-//     (AnimatorConfig: 15 s rested, up to 25 s fully tired).
+//     fell, which removes the corpse. Every Animator owns exactly
+//     skeletonsPerAnimator slots; a slot that never held a skeleton (depleted
+//     campaign unit) is `null` and gets a fresh skeleton conjured beside the
+//     Animator. One skeleton per 15 s of unbroken channel (no fatigue).
+//     Render: render/ChannelMotion.js raises the staff while channelProgress > 0.
 //   - Animators rout together through the ordinary group rout (MoraleSystem keeps
 //     them in a group of their own). When they rout or shatter, the unit is
 //     abandoned automatically (see below).
@@ -83,6 +86,12 @@ export const Animators = {
       s.animatorId = owner.id;
       owner.animatorSlotIds.push(s.id);
     });
+    // Every Animator owns exactly PER skeletons: a slot with no skeleton yet
+    // (a depleted unit, or a size that is no multiple of PER) is `null` and
+    // is conjured by the channel like any dead one.
+    for (const a of animators) {
+      while (a.animatorSlotIds.length < PER) a.animatorSlotIds.push(null);
+    }
   },
 
   // Counts for the UI and the roster: { animators, bound, empty, channelling }.
@@ -299,7 +308,7 @@ export const Animators = {
     const out = [];
     const ids = a.animatorSlotIds || [];
     for (let i = 0; i < ids.length; i++) {
-      const s = unit.soldiers.find(x => x.id === ids[i]);
+      const s = ids[i] === null ? null : unit.soldiers.find(x => x.id === ids[i]);
       if (!s || !s.isAlive()) out.push(i);
     }
     return out;
@@ -309,8 +318,26 @@ export const Animators = {
   // dead one fell, with its formation place. The corpse leaves the unit.
   _revive(unit, a, slot) {
     const deadId = a.animatorSlotIds[slot];
-    const idx = unit.soldiers.findIndex(x => x.id === deadId);
-    if (idx < 0) return;
+    const idx = deadId === null ? -1 : unit.soldiers.findIndex(x => x.id === deadId);
+    if (idx < 0) {
+      // A slot that never held a skeleton: conjure one beside its Animator.
+      const kin = unit.soldiers.find(isAnimatedSkeleton);
+      if (!kin) return;
+      const born = new Soldier({
+        unitId: unit.id,
+        teamId: unit.teamId,
+        unitTypeDef: kin.unitTypeDef,
+        x: a.pos.x,
+        z: a.pos.z,
+        facing: a.facing
+      });
+      born.animatorId = a.id;
+      born.conjured = true;
+      unit.soldiers.push(born);
+      a.animatorSlotIds[slot] = born.id;
+      unit._layoutGrid(unit.formationCols || 1, unit.getFormationSpacing());
+      return;
+    }
     const dead = unit.soldiers[idx];
     const fresh = new Soldier({
       unitId: unit.id,
@@ -320,6 +347,7 @@ export const Animators = {
       z: dead.pos.z,
       facing: dead.facing
     });
+    fresh.conjured = true; // render: rises out of the ground (ConjureMotion.js)
     fresh.formationOffset = { ...dead.formationOffset };
     fresh.formationSlot = { ...dead.formationSlot };
     fresh.formationRank = dead.formationRank;

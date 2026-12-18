@@ -15,6 +15,7 @@ import { ContactShadowView } from '../render/ContactShadowView.js';
 import { GraphicsMode } from '../render/GraphicsMode.js';
 import { LOD_TIER_NAMES } from '../render/LodConfig.js';
 import { ModelViewerSession } from './ModelViewerSession.js';
+import { baseSizeFor } from '../scenarios/RosterScaling.js';
 
 const LIGHT_GAIN = (parseInt(THREE.REVISION, 10) >= 155) ? Math.PI : 1;
 const FACING = Math.PI / 2;            // +X
@@ -25,7 +26,9 @@ const WRAP = TILE * 10;                // seamless wrap distance for walking
 const FORMATIONS = [
   { id: 1, label: '1 soldier' },
   { id: 9, label: '9 soldiers' },
-  { id: 0, label: 'Full unit' }
+  { id: 0, label: 'Full unit x1' },
+  { id: -2, label: 'Full unit x2' },
+  { id: -3, label: 'Full unit x3' }
 ];
 
 // Every unit, filed under its race (the skeleton faction is a race of its own).
@@ -37,7 +40,9 @@ function unitList() {
     if (t.race === 'animated' && !animatedEnabled()) continue;
     const label = t.displayName || t.name || key;
     const race = raceOf(t);
-    out.push({ key, def: t, label, raceId: race.id });
+    // Free Folk are human but not Professionals: their own heading.
+    const freeFolk = key.startsWith('freeFolk') || key === 'commanderFreeFolk';
+    out.push({ key, def: t, label, raceId: freeFolk ? 'freeFolk' : race.id, raceLabel: freeFolk ? 'Free Folk' : null });
   }
   return out.sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -46,7 +51,7 @@ function raceList(units) {
   const seen = new Map();
   for (const u of units) {
     if (seen.has(u.raceId)) continue;
-    const name = raceOf(u.def).displayName || u.raceId;
+    const name = u.raceLabel || raceOf(u.def).displayName || u.raceId;
     seen.set(u.raceId, { id: u.raceId, label: name });
   }
   return [...seen.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -392,7 +397,16 @@ export class ModelViewer {
     this._current = entry;
     const def = entry.def;
     let count = this._state.formation;
-    if (count === 0) count = (def.preferredRows ? def.preferredRows * 6 : 24);
+    // Full unit: 0 = x1, -2 = x2, -3 = x3. The size is the type's base size
+    // times the level, and the level is passed on, so officers and bannermen
+    // (x1 = 1, x2 = 2, x3 = 3 banners) match the game instead of being guessed
+    // from a soldier count.
+    let level = 0;
+    if (count <= 0) {
+      const mult = count === 0 ? 1 : -count;
+      level = mult - 1;
+      count = baseSizeFor(def) * mult;
+    }
 
     const makeUnit = () => FormationFactory.createUnitWithCount({
       id: 'model-view',
@@ -402,7 +416,8 @@ export class ModelViewer {
       originZ: 0,
       facing: FACING,
       count,
-      spacing: SPACING
+      spacing: SPACING,
+      officerLevel: level
     });
     const unit = makeUnit();
     this._unit = unit;

@@ -40,6 +40,7 @@ export const ANIMATIONS = [
       s.attackCooldownTicks = phase < cycle ? Math.max(1, cycle - phase) : 0;
     }
   },
+  { id: 'channel', label: 'Animator channel', drive: (s) => { s.channelProgress = 1; } },
   { id: 'spear', label: 'Spear raised', drive: (s) => { s.spearRaiseAmount = 1; } },
   { id: 'rout', label: 'Routing (flag)', drive: (s) => { s.isRouting = !s.isUndead; } },
   {
@@ -63,6 +64,7 @@ export function resetPose(s) {
   s.isRouting = false;
   s.spearRaiseAmount = 0;
   s.gaitRunning = false;
+  s.channelProgress = 0;
   s.rootActive = false;
   s.attackCooldownTicks = 0;
   if (s.crewRole === 'carrier') s.crewPlanted = false;

@@ -313,7 +313,7 @@ export class LocalMultiplayerSetup {
 
     const backBtn = document.createElement('button');
     backBtn.type = 'button';
-    backBtn.className = 'menu-card menu-back';
+    backBtn.className = 'menu-card menu-back navigation-back';
     backBtn.textContent = '← Back';
     backBtn.addEventListener('click', () => this.onBack());
     actions.appendChild(backBtn);

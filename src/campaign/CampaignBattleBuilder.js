@@ -45,6 +45,9 @@ export function buildCampaignScenario(state) {
     // AITierPreference.set(...) before starting the battle, so the tier
     // is picked up either way.
     tierName: diffCfg ? diffCfg.aiTierName : undefined,
+    // Map seed chosen when the battle was previewed in camp (see
+    // NextBattlePreview); main.js reads it so the biome matches the preview.
+    terrainSeed: state.battleTerrain ? state.battleTerrain.seed : undefined,
     cameraTarget: { x: 0, z: 0 },
     cameraDistance: 44,
     cameraPitch: 0.95,

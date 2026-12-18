@@ -58,6 +58,7 @@ export class SnapshotCodec {
           st: SOLDIER_STATE_CODES[s.state] ?? 0,
           sh: r3(s.shieldHp),
           mo: r3(s.morale),
+          bn: s.bannerEffect ? r3(s.bannerEffect) : undefined,
           fa: r3(s.fatigue),
           sr: r3(s.spearRaiseAmount),
           // Terrain spear wall state. Left undefined at the default (intact)
@@ -137,6 +138,7 @@ static decode(json, unitsById) {
         soldier.shieldHp = sd.sh;
         soldier.hasShield = sd.sh > 0;
         soldier.morale = sd.mo;
+        soldier.bannerEffect = sd.bn ?? 0;
         soldier.fatigue = sd.fa;
         soldier.spearRaiseAmount = sd.sr;
         soldier.spearWallIntegrity = sd.sw ?? 1;

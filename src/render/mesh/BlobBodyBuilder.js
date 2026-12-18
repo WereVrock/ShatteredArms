@@ -103,6 +103,9 @@ function blockyFacialHairGeometry(style) {
 // surcoat: LOD 1000 only. Armoured men wear a team-colour surcoat with a white
 // castle over their armour (SurcoatLook.js).
 export function createBlobBody(color, helmetType, seed, blocky = false, surcoat = false) {
+  // The surcoat / gambeson is the MERCENARY outfit. Free Folk (herder hat) keep
+  // their plain militia clothes.
+  if (helmetType === HERDER_HAT) surcoat = false;
   const look = rollHumanLook(helmetType, seed);
   const group = new THREE.Group();
 

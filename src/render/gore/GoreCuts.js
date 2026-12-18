@@ -15,6 +15,7 @@ import { bipedFallYaw } from '../CorpseGroundFit.js';
 import { riderIsThrown, riderLanding } from '../RiderThrow.js';
 import { rollCut } from './CutRoll.js';
 import { cutHead, cutLeg, cutHand } from './FootCuts.js';
+import { cutTorso } from './TorsoCut.js';
 import { cutHorseHead, cutHorseLeg } from './HorseCuts.js';
 import { SeveredPiece, FLIGHT_SECONDS } from './SeveredPiece.js';
 
@@ -22,6 +23,7 @@ const CUTTERS = {
   head: cutHead,
   leg: cutLeg,
   hand: cutHand,
+  torso: cutTorso,
   horseHead: cutHorseHead,
   horseLeg: cutHorseLeg
 };
@@ -54,6 +56,10 @@ export class GoreCuts {
     if (!cut) return;
     this._undo(cut);
     this._cuts.delete(soldierId);
+  }
+
+  clear() {
+    for (const id of [...this._cuts.keys()]) this.remove(id);
   }
 
   // Call every frame. `shown` follows the gore setting.

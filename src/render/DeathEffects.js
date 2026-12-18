@@ -279,6 +279,15 @@ export class DeathEffects {
     }
   }
 
+  // Drops every prop, cut and blood pool (a viewer that rebuilds its battle, e.g. the main menu).
+  dispose() {
+    this._cuts.clear();
+    for (const prop of [...this.props]) this._remove(prop);
+    this._planted = [];
+    this._bones = [];
+    this._bloodPool.dispose();
+  }
+
   _inWater(s) {
     const terrain = ActiveTerrain.get();
     return !!terrain && terrain.isBlocked(s.pos.x, s.pos.z);

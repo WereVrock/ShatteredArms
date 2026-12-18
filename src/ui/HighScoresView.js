@@ -111,7 +111,7 @@ export class HighScoresView {
 
     const back = document.createElement('button');
     back.type = 'button';
-    back.className = 'menu-card menu-back';
+    back.className = 'menu-card menu-back navigation-back';
     back.textContent = '← Back';
     back.addEventListener('click', () => {
       if (this._onBack) this._onBack();

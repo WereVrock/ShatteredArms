@@ -18,6 +18,7 @@ const WOOD = [0.23, 0.14, 0.075];
 const WOOD_DARK = [0.13, 0.08, 0.045];
 const IRON = [0.07, 0.07, 0.08];
 const VOID = [0.025, 0.022, 0.02];
+const BONE_TOMB = [0.62, 0.58, 0.48];
 const THATCH = [0.34, 0.25, 0.09];
 const PLASTER = [0.62, 0.55, 0.42];
 const WATER = [0.03, 0.09, 0.11];
@@ -36,7 +37,12 @@ function makeRng(seed) {
 }
 
 // Drawing context of one model: merged mesh, RNG and the stone colour.
-function context(base, seed) {
+// detail = the close-up (tier 0) build: the same ruin with the same layout (the
+// main rng stream is untouched), plus chipped corners, cracks, moss, grass
+// tufts, ivy and more pebbles, all drawn from a second rng.
+// low = the simplified (tiers 3-4) build: same layout and rng draws, but wall
+// courses are merged into long slabs, small stones and flutes are left out.
+function context(base, seed, detail = false, low = false) {
   const mm = new MergedMesh();
   const rng = makeRng(seed);
   const jit = (v) => (rng() - 0.5) * 2 * v;
@@ -47,28 +53,120 @@ function context(base, seed) {
   const stone = (k = 1, vary = 0.13) => tone(base, k, vary);
 
   // A cut stone: a box that is never quite square to its neighbours.
-  const block = (x, y, z, w, h, d, o = {}) => mm.box({
-    x, y, z, w, h, d,
-    rx: (o.rx || 0) + jit(o.wobble ?? 0.015),
-    ry: (o.ry || 0) + jit(o.wobble ?? 0.025),
-    rz: (o.rz || 0) + jit(o.wobble ?? 0.015),
-    color: o.color || stone(o.k)
-  });
+  const dr = detail ? makeRng(seed ^ 0x5bd1e995) : null;
+  const dj = (v) => (dr() - 0.5) * 2 * v;
+  const dcol = (c, k = 1, vary = 0.1) => {
+    const t = k * (1 + dj(vary));
+    return new THREE.Color().setRGB(c[0] * t, c[1] * t, c[2] * t);
+  };
+  const GRASS = [0.07, 0.15, 0.04];
+  const IVY = [0.05, 0.13, 0.04];
+
+  // A little tuft of grass blades (close-up only).
+  const tuft = (x, y, z, s = 1) => {
+    const n = 4 + ((dr() * 3) | 0);
+    for (let i = 0; i < n; i++) {
+      const a = dr() * Math.PI * 2;
+      mm.cone({ x: x + Math.cos(a) * 0.03 * s, z: z + Math.sin(a) * 0.03 * s, y,
+        r: 0.012 * s, h: (0.09 + dr() * 0.1) * s, seg: 3, open: false,
+        rx: Math.sin(a) * 0.45, rz: -Math.cos(a) * 0.45, color: dcol(GRASS, 1, 0.3) });
+    }
+  };
+
+  // Weathering of one placed stone: chipped corner, crack, moss, tuft.
+  const decorate = (x, y, z, w, h, d, ry) => {
+    const co = Math.cos(ry), si = Math.sin(ry);
+    const at = (lx, ly, lz) => [x + lx * co + lz * si, y + ly, z - lx * si + lz * co];
+    if (dr() < 0.4 && w > 0.2) {
+      const s = 0.05 + dr() * 0.07;
+      const p = at((dr() < 0.5 ? -1 : 1) * w * 0.46, h - s * 0.3, (dr() < 0.5 ? -1 : 1) * d * 0.44);
+      mm.box({ x: p[0], cy: p[1], z: p[2], w: s * 1.6, h: s, d: s * 1.4,
+        rx: dj(0.6), ry: ry + dj(0.6), rz: dj(0.6), color: dcol(base, 0.7, 0.1) });
+    }
+    if (dr() < 0.22 && h > 0.15) {
+      const sz = dr() < 0.5 ? 1 : -1;
+      const ch = h * (0.45 + dr() * 0.45);
+      const p = at(dj(0.3) * w, h * 0.5, sz * (d / 2 + 0.004));
+      mm.box({ x: p[0], cy: p[1], z: p[2], w: 0.02, h: ch, d: 0.012, ry, rz: dj(0.5), color: dcol(base, 0.42, 0.05) });
+    }
+    if (dr() < 0.2) {
+      const p = at(dj(0.3) * w, h, dj(0.3) * d);
+      mm.ico({ x: p[0], y: p[1], z: p[2], r: Math.min(w, d) * (0.2 + dr() * 0.15), sy: 0.32,
+        ry: dr() * 3, color: dcol(MOSS, 1.15, 0.25) });
+    }
+    if (dr() < 0.05) {
+      const p = at(dj(0.3) * w, h, dj(0.3) * d);
+      tuft(p[0], p[1], p[2], 0.9);
+    }
+  };
+
+  // A strand of ivy climbing a wall face up to topY.
+  const ivy = (x, z, topY) => {
+    let px = x, py = 0.04;
+    const step = 0.2;
+    while (py < topY - 0.1) {
+      const nx = x + dj(0.07);
+      const ny = py + step;
+      mm.strut([px, py, z], [nx, ny, z], 0.011, dcol(IVY, 0.6, 0.1), 3);
+      for (const s of [-1, 1]) {
+        mm.ico({ x: nx + s * (0.04 + dr() * 0.04), y: ny - 0.02, z: z + 0.006, r: 0.036,
+          sy: 0.55, sz: 0.3, rz: dj(1), color: dcol(IVY, 1.1, 0.3) });
+      }
+      px = nx; py = ny;
+    }
+  };
+
+  const block = (x, y, z, w, h, d, o = {}) => {
+    const rx = (o.rx || 0) + jit(o.wobble ?? 0.015);
+    const ry = (o.ry || 0) + jit(o.wobble ?? 0.025);
+    const rz = (o.rz || 0) + jit(o.wobble ?? 0.015);
+    const col = o.color || stone(o.k);
+    if (low && (o.skip || (!o.color && w * h * d < 0.03))) return;
+    mm.box({ x, y, z, w, h, d, rx, ry, rz, color: col });
+    if (detail && !o.color) decorate(x, y, z, w, h, d, ry);
+  };
 
   // Coursed wall along X. top(u), u = -1..1, is the height left standing.
   const wall = (cx, cz, width, depth, rows, rowH, blockW, top, o = {}) => {
+    const placed = [];
+    const flat = (k) => new THREE.Color().setRGB(base[0] * k, base[1] * k, base[2] * k);
     for (let r = 0; r < rows; r++) {
       let x = -width / 2;
       let w = r % 2 ? blockW * 0.55 : blockW;
+      let run = null;
+      const flush = () => {
+        if (!run) return;
+        mm.box({ x: (run[0] + run[1]) / 2, y: r * rowH, z: cz, w: run[1] - run[0], h: rowH - 0.03,
+          d: depth, color: flat((o.k || 1) * (0.92 + ((r * 7) % 5) * 0.03)) });
+        run = null;
+      };
       while (x < width / 2 - 0.02) {
         const bw = Math.min(w * (1 + jit(0.15)), width / 2 - x);
         const mid = x + bw / 2;
         if ((r + 0.6) * rowH <= top(mid / (width / 2))) {
-          block(cx + mid + jit(0.015), r * rowH, cz + jit(0.025),
-            bw - 0.035, rowH - 0.03, depth * (1 + jit(0.05)), o);
-        }
+          const bx = cx + mid + jit(0.015);
+          const bz = cz + jit(0.025);
+          const bd = depth * (1 + jit(0.05));
+          if (low) {
+            block(bx, r * rowH, bz, bw - 0.035, rowH - 0.03, bd, { ...o, skip: true });
+            const x0 = bx - (bw - 0.035) / 2;
+            const x1 = bx + (bw - 0.035) / 2;
+            run = run ? [Math.min(run[0], x0), Math.max(run[1], x1)] : [x0, x1];
+          } else {
+            block(bx, r * rowH, bz, bw - 0.035, rowH - 0.03, bd, o);
+          }
+          if (detail) placed.push([cx + mid, cz, (r + 1) * rowH]);
+        } else flush();
         x += bw;
         w = blockW;
+      }
+      flush();
+    }
+    if (detail && placed.length > 6 && depth > 0.3) {
+      for (let i = 0; i < 3; i++) {
+        const q = placed[(dr() * placed.length) | 0];
+        ivy(q[0], q[1] + depth / 2 + 0.015, q[2] * (0.6 + dr() * 0.4));
+        tuft(q[0] + dj(0.2), 0, q[1] + depth / 2 + 0.06, 1.1);
       }
     }
   };
@@ -81,12 +179,30 @@ function context(base, seed) {
       const s = size * (0.45 + rng() * 0.8);
       const x = cx + Math.cos(a) * d;
       const z = cz + Math.sin(a) * d;
+      const skip = low && i % 2 === 1;
       if (rng() < 0.55) {
-        mm.rock({ x, y: y + s * 0.35, z, r: s * 0.65, sy: 0.7,
-          rx: rng() * 3, ry: rng() * 3, color: stone(0.85) });
+        const rx = rng() * 3, ry = rng() * 3;
+        const color = stone(0.85);
+        if (!skip) mm.rock({ x, y: y + s * 0.35, z, r: s * 0.65, sy: 0.7, rx, ry, color });
       } else {
-        mm.box({ x, cy: y + s * 0.3, z, w: s * 1.5, h: s * 0.7, d: s,
-          rx: jit(0.35), ry: rng() * 3, rz: jit(0.35), color: stone(0.95) });
+        const rx = jit(0.35), ry = rng() * 3, rz = jit(0.35);
+        const color = stone(0.95);
+        if (!skip) mm.box({ x, cy: y + s * 0.3, z, w: s * 1.5, h: s * 0.7, d: s, rx, ry, rz, color });
+      }
+    }
+    if (detail) {
+      // Chips and gravel between the big pieces, grass pushing through.
+      for (let i = 0; i < Math.ceil(count * 1.4); i++) {
+        const a = dr() * Math.PI * 2;
+        const dd = Math.sqrt(dr()) * radius * 1.15;
+        const q = size * (0.12 + dr() * 0.22);
+        mm.rock({ x: cx + Math.cos(a) * dd, y: y + q * 0.3, z: cz + Math.sin(a) * dd, r: q, sy: 0.65,
+          rx: dr() * 3, ry: dr() * 3, color: dcol(base, 0.8, 0.15) });
+      }
+      for (let i = 0; i < Math.ceil(count / 3); i++) {
+        const a = dr() * Math.PI * 2;
+        const dd = Math.sqrt(dr()) * radius * 1.1;
+        tuft(cx + Math.cos(a) * dd, y, cz + Math.sin(a) * dd, 1);
       }
     }
   };
@@ -99,9 +215,9 @@ function context(base, seed) {
       const ox = x + jit(0.03);
       const oz = z + jit(0.03);
       const y = y0 + i * dh;
-      mm.cyl({ x: ox, z: oz, y, r: r * 0.9, r2: r * 0.88, h: dh - 0.025, seg: 14, color: stone(0.88, 0.07) });
+      mm.cyl({ x: ox, z: oz, y, r: r * 0.9, r2: r * 0.88, h: dh - 0.025, seg: low ? 8 : 14, color: stone(0.88, 0.07) });
       const flute = stone(1.08, 0.05);
-      for (let k = 0; k < 12; k++) {
+      for (let k = 0; k < (low ? 0 : 12); k++) {
         const a = k / 12 * Math.PI * 2;
         const cx = Math.cos(a) * r * 0.9;
         const cz = Math.sin(a) * r * 0.9;
@@ -122,7 +238,7 @@ function context(base, seed) {
     }
   };
 
-  return { mm, rng, jit, tone, stone, block, wall, rubble, shaft, jagged };
+  return { mm, rng, jit, tone, stone, block, wall, rubble, shaft, jagged, detail, low, tuft, dr, dj, dcol };
 }
 
 // ---------- Temple ----------
@@ -241,13 +357,21 @@ function fortressTower(c, v) {
       // The upper rows are broken open towards one side.
       if (r > full - 6 && off < (r - (full - 6)) * 0.34 + jit(0.2)) continue;
       const w = 2 * Math.PI * R / per - 0.035;
-      mm.box({ x: Math.sin(a) * (R - 0.11), y: r * rowH, z: Math.cos(a) * (R - 0.11),
-        w, h: rowH - 0.03, d: 0.26 + jit(0.025), ry: a, color: stone() });
+      const bd = 0.26 + jit(0.025);
+      const bc = stone();
+      // Simplified build: the intact lower rings are one solid drum (below).
+      if (!(c.low && r <= full - 6)) {
+        mm.box({ x: Math.sin(a) * (R - 0.11), y: r * rowH, z: Math.cos(a) * (R - 0.11),
+          w, h: rowH - 0.03, d: bd, ry: a, color: bc });
+      }
       if (r === full - 1 && i % 2 === 0) {
         mm.box({ x: Math.sin(a) * (R - 0.06), y: full * rowH, z: Math.cos(a) * (R - 0.06),
           w: w * 0.9, h: 0.36, d: 0.3, ry: a, color: stone(1.08) });
       }
     }
+  }
+  if (c.low) {
+    mm.cyl({ y: 0, r: R + 0.02, r2: R, h: (full - 5) * rowH - 0.03, seg: 13, color: stone(0.95, 0.03) });
   }
   for (let i = 0; i < 3; i++) {
     const a = breach + Math.PI + (i - 1) * 1.25;
@@ -340,13 +464,34 @@ function villageHut(c, v) {
       place(u * len, h, len / n + 0.005);
     }
   };
-  const panel = (x, z, w, d, h) => mm.box({ x, y: 0.32, z, w, h, d, color: tone(PLASTER, 1, 0.07) });
+  const panel = (x, z, w, d, h) => {
+    mm.box({ x, y: 0.32, z, w, h, d, color: tone(PLASTER, 1, 0.07) });
+    if (!c.detail) return;
+    const { dr, dj, dcol } = c;
+    // Damp rising from the footing, and a crack or two in the plaster.
+    mm.box({ x, y: 0.32, z, w: w + 0.004, h: Math.min(h, 0.16), d: d + 0.008, color: dcol(PLASTER, 0.62, 0.08) });
+    if (dr() < 0.3 && h > 0.4) {
+      const flat = d < w;
+      const s = z > 0 || x > 0 ? 1 : -1;
+      mm.box({ x: flat ? x + dj(w * 0.3) : x + s * (d / 2 + 0.003), cy: 0.32 + h * 0.55, z: flat ? z + s * (d / 2 + 0.003) : z + dj(w * 0.3),
+        w: flat ? 0.018 : 0.01, h: h * 0.5, d: flat ? 0.01 : 0.018, rz: dj(0.4), color: dcol(PLASTER, 0.4, 0.05) });
+    }
+  };
   slats(W, (x, h, w) => { if (Math.abs(x) > 0.27) panel(x, D / 2 - 0.02, w, 0.12, h); }, v === 2);
   slats(W, (x, h, w) => panel(x, -D / 2 + 0.02, w, 0.12, h), v === 1);
   slats(D, (z, h, w) => panel(-W / 2 + 0.02, z, 0.12, w, h), false);
   slats(D, (z, h, w) => panel(W / 2 - 0.02, z, 0.12, w, h), v !== 0);
   // Timber frame.
-  const post = (x, z, h) => mm.box({ x, y: 0.3, z, w: 0.13, h, d: 0.13, color: tone(WOOD) });
+  const post = (x, z, h) => {
+    mm.box({ x, y: 0.3, z, w: 0.13, h, d: 0.13, color: tone(WOOD) });
+    if (!c.detail) return;
+    // Grain strips and a nail on each face, and a stone-capped foot.
+    const { dcol } = c;
+    for (const [ox, oz] of [[0.067, 0], [-0.067, 0], [0, 0.067], [0, -0.067]]) {
+      mm.box({ x: x + ox, y: 0.36, z: z + oz, w: ox ? 0.012 : 0.03, h: h - 0.1, d: oz ? 0.012 : 0.03, color: dcol(WOOD_DARK, 1, 0.1) });
+      mm.box({ x: x + ox * 1.05, y: 0.3 + h * 0.6, z: z + oz * 1.05, w: ox ? 0.02 : 0.03, h: 0.03, d: oz ? 0.02 : 0.03, color: dcol(IRON, 1, 0.1) });
+    }
+  };
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) post(sx * W / 2, sz * D / 2, 1.08 + jit(0.05));
   for (const sx of [-1, 1]) post(sx * 0.3, D / 2, 0.9);
   mm.box({ x: 0, y: 1.18, z: D / 2, w: 0.74, h: 0.11, d: 0.15, color: tone(WOOD) });
@@ -364,6 +509,7 @@ function villageHut(c, v) {
     const x = -W / 2 + i / 5 * W;
     for (const s of [-1, 1]) {
       if (v === 2 && rng() < 0.65) continue;
+      if (c.low) continue;
       const y1 = ridge - (v === 1 ? 0.25 * i / 5 : 0);
       mm.strut([x, 1.29, s * (D / 2 + 0.13)], [x, y1, 0], 0.035, tone(WOOD), 4);
     }
@@ -374,13 +520,38 @@ function villageHut(c, v) {
     for (const s of [-1, 1]) {
       const gone = v === 0 ? (s > 0 && i > 5) : v === 1 ? i > 3 : i !== 0 && i !== 6;
       if (gone) continue;
-      mm.box({ x, cy: (ridge + 1.33) / 2 + 0.05 + jit(0.02), z: s * (D / 4 + 0.06),
-        w: W / 8 + 0.03, h: 0.1, d: Math.hypot(ridge - 1.33, D / 2 + 0.12) + jit(0.08),
+      const slabD = Math.hypot(ridge - 1.33, D / 2 + 0.12) + jit(0.08);
+      const slabY = (ridge + 1.33) / 2 + 0.05 + jit(0.02);
+      mm.box({ x, cy: slabY, z: s * (D / 4 + 0.06),
+        w: W / 8 + 0.03, h: 0.1, d: slabD,
         rx: s * slope, color: tone(THATCH, 1, 0.2) });
+      if (c.detail) {
+        // Straw ends sticking out of the eaves and lying across the slab.
+        const { dr, dj, dcol } = c;
+        for (let k = 0; k < 7; k++) {
+          const u = (dr() - 0.5) * (W / 8);
+          const t = dr();
+          const zc = s * (D / 4 + 0.06) + s * Math.cos(slope) * (t - 0.5) * slabD;
+          const yc = slabY + Math.sin(slope) * (0.5 - t) * slabD * -1 + 0.055;
+          const len = 0.1 + dr() * 0.16;
+          mm.strut([x + u - len / 2, yc, zc], [x + u + len / 2, yc + dj(0.03), zc + dj(0.04)], 0.007, dcol(THATCH, 0.8 + dr() * 0.5, 0.15), 3);
+        }
+        for (let k = 0; k < 4; k++) {
+          const u = (dr() - 0.5) * (W / 8);
+          mm.strut([x + u, 1.3 + dr() * 0.04, s * (D / 2 + 0.14)], [x + u + dj(0.03), 1.2 + dr() * 0.05, s * (D / 2 + 0.2)], 0.008, dcol(THATCH, 0.8, 0.2), 3);
+        }
+      }
     }
   }
   // Chimney.
   for (let r = 0; r < (v === 2 ? 5 : 8); r++) block(-0.62, 0.32 + r * 0.24, -0.62, 0.34, 0.22, 0.32, { k: 0.85 });
+  if (c.detail) {
+    // Door: split plank jamb, hinge irons, a worn stone step.
+    const { dcol } = c;
+    block(0, 0, D / 2 + 0.16, 0.7, 0.07, 0.3, { k: 0.9 });
+    for (const y of [0.55, 1.0]) mm.box({ x: -0.28, y, z: D / 2 + 0.06, w: 0.12, h: 0.06, d: 0.025, color: dcol(IRON, 1, 0.1) });
+    for (let i = 0; i < 5; i++) mm.box({ x: -0.2 + i * 0.1, y: 0.32, z: D / 2 - 0.085, w: 0.012, h: 0.86, d: 0.03, color: dcol(VOID, 1.6, 0.1) });
+  }
   rubble(0.7, 0.75, 0.4, 5, 0.14);
   if (v !== 0) mm.strut([0.4, 0.06, 0.95], [1.12, 0.3, 0.2], 0.05, tone(WOOD_DARK), 5);
 }
@@ -443,8 +614,8 @@ function villageCart(c, v) {
   }
   plank(0.74, 0.18, 0, 0.055, 0.26, 0.84);
   const wheel = (x, y, z, flat) => {
-    mm.torus({ x, y, z, R: 0.37, tube: 0.055, rx: flat ? Math.PI / 2 : 0, seg: 18, color: tone(WOOD_DARK) });
-    for (let k = 0; k < 4; k++) {
+    mm.torus({ x, y, z, R: 0.37, tube: 0.055, rx: flat ? Math.PI / 2 : 0, seg: c.low ? 8 : 18, color: tone(WOOD_DARK) });
+    for (let k = 0; k < (c.low ? 0 : 4); k++) {
       const a = k / 4 * Math.PI + 0.2;
       const dx = Math.cos(a) * 0.35;
       const dy = Math.sin(a) * 0.35;
@@ -484,7 +655,13 @@ function tombSarcophagus(c, v) {
   const lx = ajar ? 0.34 : 0;
   const lz = ajar ? 0.14 : 0;
   const yaw = ajar ? 0.2 : 0;
-  if (ajar) mm.box({ x: 0, y: 0.7, z: 0, w: 1.9, h: 0.012, d: 0.7, color: tone(VOID) });
+  if (ajar) {
+    // Visible inside: dim stone floor with a few old bones (no black hole).
+    mm.box({ x: 0, y: 0.7, z: 0, w: 1.9, h: 0.012, d: 0.7, color: stone(0.62) });
+    mm.strut([-0.5, 0.72, -0.05], [0.6, 0.72, 0.05], 0.05, tone(BONE_TOMB), 5);
+    mm.ball({ x: -0.75, y: 0.75, z: 0.02, r: 0.1, seg: 7, color: tone(BONE_TOMB) });
+    for (const dz of [-0.12, 0.12]) mm.strut([0.05, 0.73, dz], [0.4, 0.73, dz * 1.6], 0.03, tone(BONE_TOMB), 5);
+  }
   block(lx, 0.715, lz, 2.22, 0.12, 0.98, { k: 1.08, ry: yaw, wobble: 0.003 });
   if (v === 2) {
     mm.cyl({ x: lx, cy: 0.85, z: lz, r: 0.3, h: 2.05, seg: 6, rz: Math.PI / 2, color: stone(1.02) });
@@ -509,7 +686,7 @@ function tombObelisk(c, v) {
   const r2 = v === 2 ? 0.37 : 0.31;
   mm.cyl({ y: 0.68, r, r2, h, seg: 4, ry: Math.PI / 4, color: stone(1.03, 0.05) });
   // Rows of worn glyphs on all four faces.
-  for (let y = 1.0; y < 0.68 + h - 0.3; y += 0.27) {
+  for (let y = 1.0; !c.low && y < 0.68 + h - 0.3; y += 0.27) {
     const half = (r + (r2 - r) * ((y - 0.68) / h)) * Math.SQRT1_2;
     for (let f = 0; f < 4; f++) {
       const a = f * Math.PI / 2;
@@ -535,7 +712,7 @@ function tombStatue(c, v) {
   block(0, 0.6, 0, 1.04, 0.12, 1.04, { k: 1.08 });
   const body = stone(1.04, 0.04);
   mm.cyl({ y: 0.72, r: 0.36, r2: 0.2, h: 0.95, seg: 10, color: body });
-  for (let k = 0; k < 9; k++) {
+  for (let k = 0; k < (c.low ? 0 : 9); k++) {
     const a = k / 9 * Math.PI * 2;
     mm.strut([Math.sin(a) * 0.35, 0.72, Math.cos(a) * 0.35], [Math.sin(a) * 0.18, 1.6, Math.cos(a) * 0.18], 0.045, stone(0.92), 4, 0.02);
   }
@@ -563,7 +740,7 @@ function tombStatue(c, v) {
 
 function tombDoorway(c, v) {
   const { mm, tone, block, stone, rubble, wall } = c;
-  mm.box({ x: 0, y: 0, z: -0.04, w: 1.06, h: 2.02, d: 0.44, color: tone(VOID) });
+  mm.box({ x: 0, y: 0, z: -0.04, w: 1.06, h: 2.02, d: 0.44, color: stone(0.55) });
   for (const s of [-1, 1]) {
     for (let r = 0; r < 6; r++) {
       block(s * 0.7, r * 0.34, 0, 0.4 + (r % 2) * 0.05, 0.315, 0.68);
@@ -589,6 +766,13 @@ function tombDoorway(c, v) {
 // ---------- Aqueduct ----------
 
 function pier(c, x, rows, size) {
+  if (c.low) {
+    // Simplified build: courses merged into one pier (rng draws kept).
+    for (let r = 0; r < rows; r++) for (let k = 0; k < 2; k++) c.block(x, 0.34 + r * 0.38, 0, size, 0.35, size / 2, { skip: true });
+    c.mm.box({ x, y: 0.34, z: 0, w: size, h: rows * 0.38 - 0.03, d: size, color: c.stone(0.97, 0.03) });
+    c.block(x, 0, 0, size + 0.26, 0.34, size + 0.26, { k: 0.85 });
+    return;
+  }
   for (let r = 0; r < rows; r++) {
     const y = 0.34 + r * 0.38;
     for (const s of [-1, 1]) {
@@ -696,7 +880,7 @@ const BUILDERS = {
 };
 
 // Weathering: damp, grimy foot and patches of moss, mostly on top faces.
-function weather(geometry, rng) {
+function weather(geometry, rng, detail = false) {
   const pos = geometry.attributes.position.array;
   const nor = geometry.attributes.normal.array;
   const col = geometry.attributes.color.array;
@@ -707,28 +891,38 @@ function weather(geometry, rng) {
     const z = (pos[i + 2] + pos[i + 5] + pos[i + 8]) / 3;
     const patch = Math.sin(x * 3.1 + phase) * Math.sin(z * 2.7 + y * 1.9 + phase * 2);
     const up = Math.max(0, nor[i + 1]);
-    const moss = Math.max(0, patch - 0.25) * (0.35 + up * 0.75) * Math.max(0.25, 1 - y / 4);
+    let moss = Math.max(0, patch - 0.25) * (0.35 + up * 0.75) * Math.max(0.25, 1 - y / 4);
+    // Close-up: more moss and dark rain streaks running down the faces.
+    let streak = 1;
+    if (detail) {
+      moss = Math.min(1, moss * 1.35);
+      const s = Math.max(0, Math.sin(x * 17 + z * 13 + phase * 3));
+      streak = 1 - Math.pow(s, 6) * 0.38 * (1 - up);
+    }
     for (let v = 0; v < 9; v += 3) {
       const foot = 0.68 + 0.32 * Math.min(1, Math.max(0, pos[i + v + 1]) / 0.8);
       for (let k = 0; k < 3; k++) {
-        col[i + v + k] = (col[i + v + k] * (1 - moss) + MOSS[k] * moss) * foot;
+        col[i + v + k] = (col[i + v + k] * (1 - moss) + MOSS[k] * moss) * foot * streak;
       }
     }
   }
 }
 
 // Geometry of one variant of a ruin model, or null for an unknown id.
-export function buildRuinGeometry(modelId, variant) {
+// lod: false = standard, true / 'close' = close-up (tier 0), 'low' = simplified.
+export function buildRuinGeometry(modelId, variant, lod = false) {
+  const detail = lod === true || lod === 'close';
+  const low = lod === 'low';
   const build = BUILDERS[modelId];
   const model = RuinModels[modelId];
   if (!build || !model) return null;
   let seed = 2166136261;
   for (let i = 0; i < modelId.length; i++) seed = Math.imul(seed ^ modelId.charCodeAt(i), 16777619);
-  const c = context(model.color, seed + variant * 7919);
+  const c = context(model.color, seed + variant * 7919, detail, low);
   const extra = variant >= BASE_LOOKS ? EXTRA_LOOKS[modelId]?.[variant - BASE_LOOKS] : null;
   (extra || build)(c, extra ? undefined : variant % BASE_LOOKS);
   const mesh = c.mm.build();
   mesh.material.dispose();
-  weather(mesh.geometry, c.rng);
+  weather(mesh.geometry, c.rng, detail);
   return mesh.geometry;
 }

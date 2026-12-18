@@ -252,7 +252,10 @@ export class UnitOverlayView {
   _createEntry(unit) {
     const group = new THREE.Group();
 
-    const lead = unit.soldiers && unit.soldiers[0];
+    // The banner icon shows the unit's own weapon: an Animator (necromancer
+    // escort with a skull staff) must not stand in for the skeletons.
+    const soldiers = unit.soldiers || [];
+    const lead = soldiers.find((s) => !(s.unitTypeDef && s.unitTypeDef.animator)) || soldiers[0];
     const typeDef = lead ? lead.unitTypeDef : null;
 
     const teamColorHex = TeamColors[unit.teamId] ?? 0xaaaaaa;
@@ -643,7 +646,7 @@ export class UnitOverlayView {
       let moraleSum = 0;
       let maxMoraleSum = 0;
       for (const s of alive) {
-        moraleSum += s.morale;
+        moraleSum += s.activeMorale;
         maxMoraleSum += (s.maxMorale ?? 100);
       }
       moraleFrac = maxMoraleSum > 0

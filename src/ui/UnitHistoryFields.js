@@ -191,7 +191,7 @@ export const UNIT_FIELDS = [
     snapshot: (u, alive) => {
       if (!alive.length) return '0.0';
       let sum = 0;
-      for (const s of alive) sum += s.morale;
+      for (const s of alive) sum += s.activeMorale;
       return (sum / alive.length).toFixed(1);
     },
     changed: (a, b) => Math.abs(Number(a) - Number(b)) >= MORALE_DELTA,

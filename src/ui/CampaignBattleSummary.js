@@ -1,4 +1,5 @@
 // Campaign-only bonus indicator and post-battle report.
+import { buildReportElement } from './BattleReport.js';
 export function createBonusIndicator() {
   const el = document.createElement('div');
   document.querySelectorAll('.campaign-fast-bonus').forEach(old => old.remove());
@@ -10,19 +11,6 @@ export function createBonusIndicator() {
 }
 
 export function showCampaignBattleSummary(simulation, bonus, won) {
-  const counts = team => {
-    const result = { dead: 0, fled: 0, surviving: 0 };
-    for (const unit of simulation.units) {
-      if (unit.teamId !== team) continue;
-      for (const soldier of unit.soldiers) {
-        if (soldier.state === 'dead') result.dead++;
-        else if (soldier.state === 'extracted' || soldier.isRouting || soldier.state === 'routing' || soldier.state === 'shattered') result.fled++;
-        else result.surviving++;
-      }
-    }
-    return result;
-  };
-  const us = counts('blue'), enemy = counts('red');
   const overlay = document.createElement('div');
   overlay.className = 'mt-root';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:2000;background:rgba(14,8,3,.78);display:flex;align-items:center;justify-content:center';
@@ -32,10 +20,8 @@ export function showCampaignBattleSummary(simulation, bonus, won) {
   title.textContent = won ? 'VICTORY' : 'DEFEAT';
   title.style.cssText = 'letter-spacing:3px;margin:0 0 24px';
   panel.appendChild(title);
-  const lines = [ `Fast battle bonus: +${bonus} gold`, `Our soldiers — dead: ${us.dead}, fled: ${us.fled}, remaining: ${us.surviving}`, `Enemy soldiers — killed: ${enemy.dead}, fled: ${enemy.fled}, remaining: ${enemy.surviving}` ];
-  for (const line of lines) {
-    const p = document.createElement('p'); p.textContent = line; panel.appendChild(p);
-  }
+  const bonusP = document.createElement('p'); bonusP.textContent = `Fast battle bonus: +${bonus} gold`; panel.appendChild(bonusP);
+  panel.appendChild(buildReportElement(simulation, won));
   const button = document.createElement('button');
   button.textContent = 'CONTINUE';
   button.style.cssText = 'margin-top:16px;padding:10px 24px;cursor:pointer;font-size:14px;letter-spacing:1px';

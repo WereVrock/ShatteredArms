@@ -206,6 +206,9 @@ export function buildPreviewUnit({
       hp: isAlive ? hp : 0,
       maxHp: hp,
       morale: isAlive ? morale : 0,
+      // Soldier.activeMorale is a getter on the real class; this plain
+      // object has no banner/commander effect, so it equals morale.
+      activeMorale: isAlive ? morale : 0,
       maxMorale: morale,
       fatigue: isAlive ? 100 : 0,
       hasShield: typeDef.hasShield,

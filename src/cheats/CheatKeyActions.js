@@ -9,6 +9,7 @@
 
 import { findNode } from '../campaign/ChampionSkills.js';
 import { killSoldier } from './BattleCheats.js';
+import { Commander } from '../sim/Commander.js';
 
 // Area blast radius (world units) around the cursor. Wider than Blood Fury's
 // own (CombatConfig.bloodFury.radius).
@@ -53,6 +54,15 @@ function killNearestSoldier(sim, playerTeamId, p) {
   return `Killed ${s.unitTypeDef.id || 'soldier'} #${s.id}.`;
 }
 
+// Nearest bannerman to the cursor, a unit's or the commander's.
+function killNearestBannerman(sim, playerTeamId, p) {
+  const s = Commander.nearestBannerman(sim.units, p);
+  if (!s) return 'No bannerman on the field.';
+  const kind = s.cmdBannerman ? 'commander bannerman' : 'bannerman';
+  killSoldier(s);
+  return `Killed ${kind} #${s.id}.`;
+}
+
 function killNearestUnit(sim, playerTeamId, p) {
   const s = nearestSoldier(sim, p);
   if (!s) return 'No living soldier on the field.';
@@ -91,6 +101,7 @@ function blastArea(sim, playerTeamId, p) {
 export const KEY_ACTIONS = [
   { id: 'none', label: 'Nothing', run: null },
   { id: 'kill-soldier', label: 'Kill nearest soldier / animal', run: killNearestSoldier },
+  { id: 'kill-bannerman', label: 'Kill nearest bannerman (unit or commander)', run: killNearestBannerman },
   { id: 'kill-unit', label: 'Kill nearest unit', run: killNearestUnit },
   { id: 'blast-target', label: 'Warlord blast: nearest enemy to cursor', run: blastNearestEnemy },
   { id: 'blast-area', label: 'Warlord blast: area at cursor', run: blastArea }

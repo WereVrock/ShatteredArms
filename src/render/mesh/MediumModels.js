@@ -48,6 +48,9 @@ import {
   createWaistRags,
   createLoincloth
 } from './GoblinRags.js';
+import { clothMaterial } from './GoblinCloth.js';
+import { createTeamMarks } from './GoblinTeamMarks.js';
+import { buildTeamSash } from './GoblinClothDetail.js';
 
 // ---------------------------------------------------------------------------
 // shared leg helper — single-piece, one hip pivot per leg
@@ -262,7 +265,9 @@ export function createMediumGoblinBody(color) {
 
   const skinColor = new THREE.Color(color).lerp(new THREE.Color(0x6a8a3a), 0.55);
   const mat = new THREE.MeshLambertMaterial({ color: skinColor });
-  const ragMat = createRagMaterial(color);
+  // Dirty cloth; the team colour rides on the marks and the sash below.
+  const ragMat = clothMaterial(0x6b5a3c);
+  const teamMat = createRagMaterial(color);
 
   // Lower torso + head + nose (no ears). Head sphere scaled to 0.9 on Y via
   // the geometry before the merge so the shape matches the detailed goblin
@@ -312,6 +317,20 @@ export function createMediumGoblinBody(color) {
     arcRad: 1.40,
     flare: 1.50
   }));
+  group.add(createTeamMarks(teamMat, {
+    waistY: GOBLIN_WAIST_Y,
+    waistRadius: 0.093,
+    cachePrefix: 'goblin',
+    lengthScale: 2.4,
+    arcRad: 1.40,
+    flare: 1.50
+  }));
+  // Team sash across the chest: the far read of a goblin's side.
+  const sashGeo = cachedGeometry('medium.goblinSash', () =>
+    buildTeamSash(GOBLIN_UPPER_PROFILE, 1).sash);
+  const sashMesh = new THREE.Mesh(sashGeo, teamMat);
+  sashMesh.userData.noShadow = true;
+  pivot.add(sashMesh);
 
   addMediumLegs(group, mat, {
     hipY: 0.21, hipSpacing: 0.06, radius: 0.022, length: 0.21

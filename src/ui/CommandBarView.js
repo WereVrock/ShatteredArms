@@ -85,6 +85,18 @@ const ICON_ORDERLY = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidde
   <rect x="15" y="16" width="4" height="4" fill="currentColor"/>
 </svg>`;
 
+// Keep layout: three blocks in a staggered arrangement (kept) vs. in a row (lined up).
+const ICON_LAYOUT_KEEP = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  <rect x="3" y="3" width="7" height="6" fill="currentColor"/>
+  <rect x="14" y="9" width="7" height="6" fill="currentColor"/>
+  <rect x="6" y="16" width="7" height="6" fill="currentColor"/>
+</svg>`;
+const ICON_LAYOUT_LINE = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+  <rect x="1.5" y="8" width="6" height="8" fill="currentColor"/>
+  <rect x="9" y="8" width="6" height="8" fill="currentColor"/>
+  <rect x="16.5" y="8" width="6" height="8" fill="currentColor"/>
+</svg>`;
+
 // Run toggle, showing the current gait as a pair of boots: both flat on the
 // ground when walking, kicked up with speed lines when running.
 const BOOT = 'M0 0 H4.5 V5 L8.5 6.2 Q10 6.8 10 8.5 V9.5 H0 Z';
@@ -308,6 +320,8 @@ export class CommandBarView {
     this._lastAnimFightShown = false;
     this._lastAnimFightActive = null;
 
+    this._lastLayoutShown = false;
+
     this._leaveArmedUntil = 0;
     this._leaveArmedKey = '';
     this._lastLeaveDisabled = null;
@@ -410,8 +424,17 @@ export class CommandBarView {
     });
     this._leaveBtn.disabled = true;
 
+    // Keep layout toggle: shown with 2+ units selected. On = a group move keeps
+    // the units' relative positions; off = they line up side by side.
+    this._layoutBtn = this._buildButton('', ICON_LAYOUT_KEEP, () => {
+      const s = SettingsStore.get();
+      SettingsStore.set('keepGroupLayout', s.keepGroupLayout === false);
+    });
+    this._layoutBtn.style.display = 'none';
+
     this.root.appendChild(this._fawBtn);
     this.root.appendChild(this._rushBtn);
+    this.root.appendChild(this._layoutBtn);
     this.root.appendChild(this._runBtn);
     this.root.appendChild(this._crewBtn);
     // Recall hounds. Shown while a unit with hounds is selected; enabled
@@ -483,8 +506,12 @@ export class CommandBarView {
     // programmatic flip (a settings-panel entry, a preset, etc). The
     // initial _applyRushState() call runs once now so the very first
     // painted frame already has the right icon, tooltip and state class.
-    this._unsubSettings = SettingsStore.subscribe(() => this._applyRushState());
+    this._unsubSettings = SettingsStore.subscribe(() => {
+      this._applyRushState();
+      this._applyLayoutState();
+    });
     this._applyRushState();
+    this._applyLayoutState();
 
     // Default state, applied once so the first paint is correct. update()
     // will reconcile against this on the next frame.
@@ -570,6 +597,12 @@ export class CommandBarView {
       this._lastFawActive = fawActive;
     }
 
+    const layoutShown = units.length >= 2;
+    if (layoutShown !== this._lastLayoutShown) {
+      this._layoutBtn.style.display = layoutShown ? '' : 'none';
+      this._lastLayoutShown = layoutShown;
+    }
+
     this._updateCrewButton(units);
     this._updateRootButton(units);
     this._updateAnimatorFightButton(units);
@@ -632,6 +665,15 @@ export class CommandBarView {
     this._rushBtn.innerHTML = rush ? ICON_RUSH : ICON_ORDERLY;
     this._rushBtn.classList.toggle('rush-on', rush);
     this._rushBtn.classList.toggle('rush-off', !rush);
+  }
+
+  _applyLayoutState() {
+    const keep = SettingsStore.get().keepGroupLayout !== false;
+    this._layoutBtn.title = keep
+      ? 'Keep layout: ON — a group move keeps the units\' positions relative to each other. Click to line them up side by side instead.'
+      : 'Keep layout: OFF — a group move lines the units up side by side. Click to keep their current arrangement.';
+    this._layoutBtn.innerHTML = keep ? ICON_LAYOUT_KEEP : ICON_LAYOUT_LINE;
+    this._layoutBtn.classList.toggle('run-on', keep);
   }
 
   _applyRunState(active) {

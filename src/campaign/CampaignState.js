@@ -89,6 +89,8 @@ function hydrateChampion(parsed) {
   // Set once the debug cheat panel has been opened in this run. A cheated
   // run scores 0 and is never submitted to the highscore board.
   if (typeof parsed.cheatsUsed !== 'boolean') parsed.cheatsUsed = false;
+  // Run touched Experimental features: never submitted to the highscore board.
+  if (typeof parsed.experimentalUsed !== 'boolean') parsed.experimentalUsed = false;
   return parsed;
 }
 

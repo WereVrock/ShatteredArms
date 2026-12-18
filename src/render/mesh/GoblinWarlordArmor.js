@@ -492,10 +492,14 @@ export function createWarlordCape(clothMat, {
   // direction (standing) or straight backward (running).
   const geo = clothGeometry(`${cachePrefix}.capeCloth`, () => ({
     us: steps(0, 1, 18),
-    vs: steps(0, 1, 8),
+    vs: [-0.12, ...steps(0, 1, 8)],   // v < 0: closing strip in to the nape
     phase: 0.7,
     rest(u, v) {
       const th = Math.PI * 0.40 + u * Math.PI * 1.20;
+      if (v < 0) {   // yoke: pulled in toward the neck so the cape's inside is hidden from above
+        const r = topRadius * (1 + v / 0.12 * 0.15);
+        return [r * Math.sin(th), -v * 0.2 * height, r * Math.cos(th)];
+      }
       const r = topRadius + (bottomRadius - topRadius) * v;
       return [r * Math.sin(th), -v * height, r * Math.cos(th)];
     },
@@ -504,12 +508,12 @@ export function createWarlordCape(clothMat, {
       return [Math.sin(th), 0.25, Math.cos(th)];
     },
     wave(u, v, t) {
-      const a = 0.045 * Math.pow(v, 1.4);
+      const a = 0.045 * Math.pow(Math.max(0, v), 1.4);
       return a * (0.55 + 0.45 * Math.sin(v * 5 - t * 3.6 + u * 5)
         + 0.25 * Math.sin(u * 11 + v * 3 - t * 5.7));
     },
     color: () => 0xffffff,
-    uv: (u, v) => [u, 1 - v]
+    uv: (u, v) => [u, 1 - Math.max(0, v)]
   }));
   const mesh = new THREE.Mesh(geo, clothMat);
   mesh.name = 'warlordCape';

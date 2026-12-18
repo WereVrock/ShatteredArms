@@ -61,6 +61,7 @@ import arrowFriendlyIntermingled from './arrowFriendlyIntermingled.js';
 // Chargob beasts + handlers
 import chargobHerd from './chargobHerdScript.js';
 import chargobBattleAI from './chargobBattleAI.js';
+import eliteNoShieldVsChargob from './eliteNoShieldVsChargob.js';
 import { arenaMixed, arenaCavalry, arenaArchers, arenaInfantry } from './aiArenaExperimental.js';
 import feralArena from './feralArena.js';
 import chargobCrossing from './chargobCrossing.js';
@@ -113,6 +114,7 @@ export const SCENARIOS = [
 
   chargobHerd,
   chargobBattleAI,
+  eliteNoShieldVsChargob,
   arenaMixed,
   arenaCavalry,
   arenaArchers,

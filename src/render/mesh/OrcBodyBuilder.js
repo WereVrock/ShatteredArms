@@ -33,7 +33,7 @@ import { createOrcHelm } from './OrcHelm.js';
 import { profileRadius } from './OfficerSash.js';
 import { createTrunkGeometry, smoothRadius } from './TrunkSculpt.js';
 import { orcMuscle, bruteMuscle } from './OrcMuscle.js';
-import { orcHairGeometry, ORC_HAIR_STYLE_COUNT, ORC_HAIR_COLORS } from './OrcHair.js';
+import { orcHairGeometry, HAIR_ROLL_POOL, ORC_HAIR_COLORS } from './OrcHair.js';
 
 // Look records for the orc builds, merged into RACE_LOOKS by RaceBodies.js.
 //   scale - uniform size of the whole rider (weapon and insignia follow).
@@ -471,7 +471,7 @@ function rollOrc(roll, officer, brute) {
 // Overrides the old hair / hairStyle: see mesh/OrcHair.js for the styles.
 function rollHair(roll) {
   return {
-    hairStyle: roll(ORC_HAIR_STYLE_COUNT),
+    hairStyle: HAIR_ROLL_POOL[roll(HAIR_ROLL_POOL.length)],
     hair: ORC_HAIR_COLORS[roll(ORC_HAIR_COLORS.length)]
   };
 }
@@ -483,6 +483,56 @@ const HELM_STYLE = { roundCap: 0, nasalHelm: 1, conicalHelm: 2 };
 function noShadow(mesh) {
   mesh.userData.noShadow = true;
   return mesh;
+}
+
+// Gore: the skin mesh holds trunk and head merged, so a head cut needs the two
+// as separate geometries (see gore/HeadCut.js). Same entries as the whole skin,
+// split where the neck starts, so stays + head draw exactly the original.
+const ORC_NECK = { y: 1.0, z: 0, headY: 0.925, headZ: 0, r: 0.1, tilt: 0 };
+const BRUTE_NECK = { y: 0.955, z: 0.115, headY: 0.915, headZ: 0.13, r: 0.1, tilt: 0.65 };
+const ORC_HEAD_SHIFT = () => new THREE.Matrix4().makeTranslation(0, HEAD_Y - BRUTE.headY, -BRUTE.headZ);
+
+function orcSkinEntries(brute, tier) {
+  const low = tier === 3;
+  if (brute) {
+    if (low) {
+      return {
+        stays: [{ geometry: trunkGeometry(BRUTE_TRUNK, 8, BRUTE.depth, 1.02) }],
+        head: [
+          part(ellipsoid(0.15, 0.135, 0.16, 8, 6), 0, BRUTE.headY, BRUTE.headZ),
+          part(ellipsoid(0.12, 0.07, 0.115), 0, 0.91, 0.185)
+        ]
+      };
+    }
+    return {
+      stays: [
+        { geometry: createTrunkGeometry(BRUTE_TRUNK, BRUTE.depth, 1.02, bruteMuscle) },
+        limb([0, 0.84, 0.02], [0, BRUTE.headY - 0.035, BRUTE.headZ - 0.02], 0.135, 0.105, 10)
+      ],
+      head: [{ geometry: bruteHeadGeometry() }]
+    };
+  }
+  if (low) {
+    return {
+      stays: [{ geometry: orcTrunk(8) }],
+      head: [
+        part(ellipsoid(0.15, 0.135, 0.16, 8, 6), 0, HEAD_Y, 0),
+        part(ellipsoid(0.12, 0.07, 0.115), 0, HEAD_Y - 0.09, 0.05)
+      ]
+    };
+  }
+  return {
+    stays: [{ geometry: createTrunkGeometry(ORC_TRUNK, ORC_DEPTH, 1.05, orcMuscle) }],
+    head: [{ geometry: bruteHeadGeometry(), matrix: ORC_HEAD_SHIFT() }]
+  };
+}
+
+function orcSkinSplit(brute, tier) {
+  const key = `race.${brute ? 'orcBrute' : 'orc'}.skin.t${tier === 3 ? 'low' : 'hi'}`;
+  return () => ({
+    stays: cachedGeometry(`${key}.gore.stays`, () => mergeGeometries(orcSkinEntries(brute, tier).stays)),
+    head: cachedGeometry(`${key}.gore.head`, () => mergeGeometries(orcSkinEntries(brute, tier).head))
+  });
 }
 
 function buildOrcBody(color, seed, tier, officer, brute) {
@@ -512,7 +562,10 @@ function buildOrcBody(color, seed, tier, officer, brute) {
   } else {
     skinGeo = orcSkinGeometry();
   }
-  body.add(new THREE.Mesh(skinGeo, skinMat));
+  const skinMesh = new THREE.Mesh(skinGeo, skinMat);
+  skinMesh.userData.goreSplit = orcSkinSplit(brute, tier);
+  body.add(skinMesh);
+  body.userData.goreNeck = brute ? BRUTE_NECK : ORC_NECK;
   body.add(noShadow(new THREE.Mesh(brute ? bruteBeltGeometry() : orcBeltGeometry(),
     templateMaterial(0x2a1a0e))));
 
@@ -538,6 +591,7 @@ function buildOrcBody(color, seed, tier, officer, brute) {
     const face = new THREE.Group();
     bruteFaceDetails(face);
     face.position.set(0, HEAD_Y - BRUTE.headY, -BRUTE.headZ);
+    face.userData.goreHead = true;
     body.add(face);
     // A helmet covers the crown (and the officer kit brings its own), so the
     // mohawk/topknot is only built on a bare-headed soldier.
@@ -555,7 +609,9 @@ function buildOrcBody(color, seed, tier, officer, brute) {
     body.add(noShadow(new THREE.Mesh(brute ? bruteBreastplate() : orcBreastplate(),
       templateMaterial(orc.iron, true))));
   } else if (orc.helmetType) {
-    body.add(createOrcHelm(HELM_STYLE[orc.helmetType] || 0, low));
+    const helm = createOrcHelm(HELM_STYLE[orc.helmetType] || 0, low);
+    helm.userData.goreHead = true;
+    body.add(helm);
   }
 
   // Tier 0 is the close-up camera: it gets the same smooth body as tier 1.
@@ -579,11 +635,20 @@ function createUltraOrcBody(color, seed, officer) {
     g.translate(0, 0.45, 0);
     return g;
   }), teamMat));
-  body.add(new THREE.Mesh(cachedGeometry('ultraOrc.skin', () => mergeGeometries([
+  const ultraSkin = new THREE.Mesh(cachedGeometry('ultraOrc.skin', () => mergeGeometries([
     part(new THREE.BoxGeometry(0.56, 0.38, 0.30), 0, 0.74, 0),
     part(new THREE.BoxGeometry(0.30, 0.24, 0.30), 0, HEAD_Y, 0),
     part(new THREE.BoxGeometry(0.24, 0.10, 0.16), 0, HEAD_Y - 0.11, 0.155)
-  ])), templateMaterial(orc.skin)));
+  ])), templateMaterial(orc.skin));
+  ultraSkin.userData.goreSplit = () => ({
+    stays: cachedGeometry('ultraOrc.skin.stays', () => mergeGeometries([
+      part(new THREE.BoxGeometry(0.56, 0.38, 0.30), 0, 0.74, 0)])),
+    head: cachedGeometry('ultraOrc.skin.head', () => mergeGeometries([
+      part(new THREE.BoxGeometry(0.30, 0.24, 0.30), 0, HEAD_Y, 0),
+      part(new THREE.BoxGeometry(0.24, 0.10, 0.16), 0, HEAD_Y - 0.11, 0.155)]))
+  });
+  body.add(ultraSkin);
+  body.userData.goreNeck = { y: 0.93, z: 0, headY: 0.9, headZ: 0, r: 0.09, tilt: 0 };
   body.add(noShadow(new THREE.Mesh(cachedGeometry('ultraOrc.legs', () => {
     const g = new THREE.BoxGeometry(0.36, 0.34, 0.2);
     g.translate(0, 0.17, 0);
@@ -605,12 +670,22 @@ function createUltraBruteBody(color, seed, officer) {
     g.translate(0, 0.44, 0);
     return g;
   }), teamMat));
-  body.add(new THREE.Mesh(cachedGeometry('ultraOrcBrute.skin', () => mergeGeometries([
+  const ultraSkin = new THREE.Mesh(cachedGeometry('ultraOrcBrute.skin', () => mergeGeometries([
     part(new THREE.BoxGeometry(0.70, 0.40, 0.36), 0, 0.74, 0),
     part(new THREE.BoxGeometry(0.58, 0.16, 0.34), 0, 0.94, -0.02),   // hunch
     part(new THREE.BoxGeometry(0.30, 0.24, 0.30), 0, 1.01, 0.10),   // head, forward
     part(new THREE.BoxGeometry(0.24, 0.10, 0.16), 0, 0.90, 0.29)    // jaw
-  ])), templateMaterial(orc.skin)));
+  ])), templateMaterial(orc.skin));
+  ultraSkin.userData.goreSplit = () => ({
+    stays: cachedGeometry('ultraOrcBrute.skin.stays', () => mergeGeometries([
+      part(new THREE.BoxGeometry(0.70, 0.40, 0.36), 0, 0.74, 0),
+      part(new THREE.BoxGeometry(0.58, 0.16, 0.34), 0, 0.94, -0.02)])),
+    head: cachedGeometry('ultraOrcBrute.skin.head', () => mergeGeometries([
+      part(new THREE.BoxGeometry(0.30, 0.24, 0.30), 0, 1.01, 0.10),
+      part(new THREE.BoxGeometry(0.24, 0.10, 0.16), 0, 0.90, 0.29)]))
+  });
+  body.add(ultraSkin);
+  body.userData.goreNeck = { y: 1.0, z: 0.03, headY: 0.93, headZ: 0.08, r: 0.1, tilt: 0.4 };
   body.add(noShadow(new THREE.Mesh(cachedGeometry('ultraOrcBrute.legs', () => {
     const g = new THREE.BoxGeometry(0.44, 0.32, 0.22);
     g.translate(0, 0.16, 0);

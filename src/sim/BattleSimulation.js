@@ -10,6 +10,7 @@ import { RangedCombatSystem } from './RangedCombatSystem.js';
 import { ProjectileSystem } from './ProjectileSystem.js';
 import { MoraleSystem } from './MoraleSystem.js';
 import { Bannerman } from './Bannerman.js';
+import { CommanderSystem } from './Commander.js';
 import { CollisionSystem } from './CollisionSystem.js';
 import { BoundsSystem } from './BoundsSystem.js';
 import { TerrainCollisionSystem } from './TerrainCollisionSystem.js';
@@ -72,6 +73,8 @@ export class BattleSimulation {
       this.battleAI.onVolleyFired(unitId, teamId);
     };
     this.moraleSystem = new MoraleSystem(this.spatialGrid, this.playerTeamId);
+    // Commander banner (team-wide morale + order delay), see Commander.js.
+    this.commanderSystem = new CommanderSystem();
 
     // Coarse presence map + one shared id lookup, both refreshed inside
     // tick(). They let systems skip per-soldier neighbour scans that cannot
@@ -306,6 +309,7 @@ getAllSoldiers() {
     // moraleSystem's regen/delta pass right below as part of this tick's
     // starting morale.
     Bannerman.update(this.units, this._soldiersById);
+    this.commanderSystem.update(this.units, this._soldiersById);
     this.moraleSystem.update(allSoldiers, this.unitsById, this.debugHistoryEnabled);
     if (prof) prof.mark('morale');
     // Late pass: melee shoves and knockback may have moved soldiers into terrain.

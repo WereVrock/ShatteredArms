@@ -13,13 +13,21 @@ export const BannerConfig = {
   // Ticks the banner may lie on the ground before the nearest soldier picks
   // it up and becomes the new bannerman. tickRateHz 15 => 1 real second.
   pickupDelayTicks: 15,
+  // Only a soldier this close (metres) to where the banner fell may take it;
+  // with nobody that close, or once the unit routs, the banner is lost for good.
+  pickupRadius: 5,
 
-  // Morale malus applied to every living soldier of the unit, once per tick,
-  // while the banner is down. Starts at moraleMalusStartPerSecond and ramps
-  // linearly with how long it has been down, capped at half the soldier's
-  // max morale per second.
-  moraleMalusStartPerSecond: 1,
-  moraleMalusRampPerSecond: 0.5,
+  // Banner effect (see Bannerman.js). Soldier.activeMorale = morale +
+  // bannerEffect is what routing and the other checks read.
+  //   carried: flat bonus by the unit's banner count (carriedMoraleBonusByCount).
+  //   no banner: effect drops to downMoraleStart, then drains at
+  //   moraleDrainStartPerSecond, rising by moraleDrainRampPerSecond for
+  //   every second down, capped at moraleDrainCapPerSecond.
+  carriedMoraleBonusByCount: { 1: 10, 2: 15, 3: 18 },
+  downMoraleStart: -1,
+  moraleDrainStartPerSecond: 1,
+  moraleDrainRampPerSecond: 0.5,
+  moraleDrainCapPerSecond: 50,
 
   // Weapon stats for the bannerman's own improvised jab (banner pole used
   // like an unbraced spear). Deliberately weaker than a real spear — see

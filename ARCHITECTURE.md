@@ -33,7 +33,11 @@ Delete/replace an entry if the file changes enough to make it wrong.
 - Dismemberment. `GoreCuts.js` (owned by `DeathEffects`) keeps one record per cut; `update(dt, shown)`
   applies or undoes it and re-applies after an LOD rebuild. `CutRoll.js` picks (foot: head / leg / hand;
   horse riders: head / hand / horseHead / horseLeg), `FootCuts.js` / `HorseCuts.js` change the model,
-  `HeadCut.js` documents the `goreHead` / `goreSplit` / `goreNeck` markers the mesh builders set,
+  `HeadCut.js` documents the `goreHead` / `goreSplit` / `goreNeck` markers the mesh builders set (every race has them
+  except tier 4 trolls and the tier 4 orc leg: orcs, brute, Warlord, trolls split skin/head in their own builders;
+  trolls' head parts sit in a leaning `goreFrame` group),
+  `TorsoCut.js` cuts a man on foot through the waist with no per-race markers (meshes above the line leave whole,
+  straddling ones are sliced by `PlaneSlice.js` `sliceAtY`; legs never touched; weapon + shield go with the top half),
   `SeveredPiece.js` is the part on the ground, `GoreParts.js` the wound caps and tint-following clones.
 - Rates: `config/GoreConfig.js` (`cutRate`, `cutRateByWeapon` keyed by `soldier.lastHitWeapon`).
 
@@ -194,7 +198,8 @@ Delete/replace an entry if the file changes enough to make it wrong.
 - Called by SoldierModelComposer, DeathEffects (planted weapon), UnitIconComposer. Meshes: grip at origin, length +Z, blade flat in YZ.
 
 ## src/render/GetUpMotion.js
-- Getting-up poses after a throw (`isDown`, `getUpProgress`, `bipedGetUpPose`, `mountFallProgress`); used by `SoldierView`.
+- `SoldierView` uses `isDown` and `getUpProgress` to time recovery. `bipedGetUpPose` drives continuous hip and knee angles via `applyGetUpLegs`; mounts use `mountFallProgress`.
+- `render/GetUpGroundFit.js` seats the posed model against terrain under its visible meshes, including gear. SoldierView calls it after posing the legs and gear.
 
 ## src/render/mesh/ShieldBuilder.js
 - Per-body-variant shield geometry: `createShield` (banner, human-like), `createGoblinShield(crestSeed?)`,
@@ -460,7 +465,7 @@ Delete/replace an entry if the file changes enough to make it wrong.
 - The symbolic sprite belongs to the scene because `SoldierInstancer` removes source soldier groups; visibility follows the flag wrapper (including menu suppression), and `SoldierView.dispose` removes it.
 - `ui/settings/SettingsStore.js` persists `routingFlagStyle` (physical by default, independent of graphics presets); `SettingsPanel.js` exposes it on the UI page and synchronizes the select when reopened.
 - `render/SoldierView.js` composes and rebuilds soldier LOD models, synchronizes poses and appearance, and cleans up scene nodes; used by battle rendering and model previews.
-- `render/KneelPose.js` exports the leg pose stage indices and bakes kneel and leap tuck poses for SoldierModelComposer and SoldierInstancer. SoldierView and GetUpMotion select the stages.
+- `render/KneelPose.js` exports the leg pose stage indices and bakes kneel and leap tuck poses for SoldierModelComposer and SoldierInstancer. SoldierView selects the stages.
 - `index.html` loads three.js and imports the game entry point, reporting startup failures directly on its inline overlay. `ui/LoadingScreen.js` takes over for battle setup and reports uncaught errors until the first frame.
 - `render/MenuBattleBoot.js` wraps construction of the menu's 3D view and shows recovery instructions if WebGL is unavailable.
 - `render/mesh/FlagBuilder.js` exports `createWhiteFlag`: cached merged pole/banner mesh, used by RoutingFlag and exposed by SoldierMeshFactory.
@@ -570,7 +575,34 @@ Delete/replace an entry if the file changes enough to make it wrong.
 - `render/TacticalView.js`: 2D canvas over the 3D one at blend >= 0.6. Ground raster by terrain type + hillshade, marching-squares contours (every 4 units, every 5th bold), one shield emblem + soldier count per unit. Called from `BattleRenderer.render()`.
 - Contour lines in `TerrainSurfaceView` fade out on flat ground (`vGroundUp`), so a meadow at a contour height is not darkened.
 
+## Menu navigation
+- `ui/CardPickerView.js` renders campaign choices and invokes their supplied back callbacks; `campaign/CampaignFlow.js` supplies campaign transitions, including the commander and profile gates.
+- `ui/ProfilePickerView.js` selects or creates local profiles and lets the caller cancel a gate through `onCancel`; `main.js` routes Escape to the open picker.
+- `ui/MainMenu.js` renders the top-level cards into the shared menu root; `main.js` connects their callbacks to the game modes.
+- `ui/ScenarioMenu.js` renders scenarios and owns its options modal; `closeOptions()` dismisses that modal before navigating back.
+- `ui/MultiplayerMenu.js` is the older standalone scenario picker; the main menu uses `net/MPLobby.js` instead.
+
 ## Battlefield ground effects
 - `render/BattleRenderer.js` calls `GroundFxView.update` and `GroundTracksView.update` from `syncWithSimulation` with the active terrain, visible soldiers and camera target. `SettingsPanel.js` exposes `groundTracks` under Graphics, and `SettingsStore.js` enables it in Medium, High and Max.
 - `render/GroundFxView.js` draws transient kicked-up clods and soft-ground heaps. `GroundSink.groundSinkAt` blends sinking depth between neighbouring cell centres for both heaps and soldier poses.
 - `render/GroundTracksView.js` samples grounded movement, lays alternating prints across the height field and fades them in a bounded mesh. `GroundTrackAtlas.createGroundTrackAtlas` supplies boot, hoof, paw and cloven masks. New terrain and disabling the setting clear the trail.
+
+## src/render/mesh/GoblinRags.js, GoblinTeamMarks.js, GoblinHide.js
+- `GoblinRags`: belt + strips + knot (`createWaistRags`) and front/back flaps (`createLoincloth`), one merged mesh each, cut by `kit` (0-3, `KITS`). Takes a dirty cloth material (`GoblinCloth.clothMaterial`). `loinclothPanelPoint` is the flap surface, shared with the marks. `createRagMaterial(team)` is the team material, used for marks and sash only.
+- `GoblinTeamMarks`: team stripe on the front flap + swallow-tail pennant at the right hip, registered with the loincloth's sway params. Called by the goblin, elite and medium builders.
+- `GoblinHide`: one-shoulder hide (partial lathe on the torso profile), added in `GoblinLook.goblinChestRag` for bare/strapped goblins when `look.kit.hide`.
+
+## Tactical map tent (render/Tactical*.js)
+- `TacticalView.js` picks a theme once at battle start (`TacticalThemes.majorityThemeId`: race most of the player's team is made of; `setPlayerTeamId` from `BattleRenderer`) and draws `TacticalBackdrop` under the map.
+- `TacticalBackdrop.js`: one big offscreen picture of the WORLD plane (floor, table, props, wall trim, parchment + nails baked in), drawn through the map's own projection so it zooms/pans/turns with the map; size set by `tacticalCoverRadius`; only the flickering light is per frame.
+- `TacticalThemes.js` (data per race; mercenary follows biome), `TacticalSurfaces.js` (table tops, wall bands), `TacticalProps.js` / `TacticalProps2.js` (props per race, light source at slot `bl`), `TacticalDraw.js` (skull/bone/leaf helpers, slots).
+
+## Commander system (experimental, `enableTestFeatures`)
+- `config/CommanderConfig.js`: numbers (+3 up, -1 start / cap -15, 2-5 s order delay, captain -1 s); `commandersEnabled()`.
+- `sim/Commander.js`: `Commander.extraCount/defAt/attach(unit, extras, typeDef)` (extra bannerman soldier, `extraSeat`) and `CommanderSystem` (per-team banner state, pickup by nearest guard, writes `soldier.commanderEffect` and `unit.commanderLink`). Runs after `Bannerman.update`, before morale.
+- `sim/OrderDelay.js`: `gateOrder` queues move/formation/attack orders while the banner is down; `Unit.update` ticks the pending order.
+- `render/mesh/CommanderBanner.js`: skull pole + cloth rags (goblins/orcs) or plain banner; `render/CommanderBannerWave.js`: wave on order + captain insignia on commanders.
+
+- `render/BridgeView.js`: builds bridge slab + piers from `terrain.bridgeSpans` (see CLAUDE.md bridge line); owned by `TerrainView.bridges`.
+
+- `src/config/OfficerConfig.js`: defines officer stats, fixed names by unit type, and ranks by upgrade level; `officersFor` supplies definitions to `sim/Officers.js`. Shieldless variants share names, and single-lieutenant types retain one officer.

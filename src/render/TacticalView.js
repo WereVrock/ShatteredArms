@@ -12,8 +12,11 @@
 import { ActiveTerrain } from '../session/ActiveTerrain.js';
 import { TerrainType } from '../config/TerrainConfig.js';
 import { getShieldEntry } from './ShieldIconBuilder.js';
-import { tacticalRect } from './TacticalFraming.js';
+import { tacticalRect, tacticalCoverRadius } from './TacticalFraming.js';
 import { TeamColors } from './TeamColors.js';
+import { TacticalBackdrop } from './TacticalBackdrop.js';
+import { majorityThemeId } from './TacticalThemes.js';
+import { buildMarks } from './TacticalMarks.js';
 
 const SAMPLE_STEP = 4;        // world units between height samples for contours
 const CONTOUR_EVERY = 4;      // world height between thin lines
@@ -58,14 +61,22 @@ export class TacticalView {
 
     this._terrain = null;
     this._rect = null;
+    this._floorColor = GROUND;
     this._ground = null;        // offscreen picture of the ground
     this._lines = [];           // [{ thick, seg: Float32Array [x1,z1,x2,z2,y]* }]
     this._shieldCanvases = new Map();
     this._vp = new Float32Array(16);
+    this._backdrop = new TacticalBackdrop();   // the commander's tent around the map
+    this._tmp = [0, 0];
+    this._playerTeamId = 'blue';
+    this._themeId = null;                      // chosen once, when the battle starts
   }
 
   // Called every frame after the 3D render.
   update(unitsById) {
+    // The tent follows the race most of the player's team is made of, read at
+    // the first frame with units (battle start), not when the map first opens.
+    if (!this._themeId) this._themeId = this._fixedThemeId || majorityThemeId(unitsById, this._playerTeamId);
     const blend = this.sceneSetup.tacticalBlend || 0;
     if (blend < SHOW_FROM) {
       if (this._canvas.style.display !== 'none') this._canvas.style.display = 'none';
@@ -79,6 +90,12 @@ export class TacticalView {
     this._draw(unitsById);
   }
 
+  // Campaign: the tent follows the army picked at the start, never the roster.
+  // Null (custom battle, multiplayer, scenario) = the team's majority race.
+  setFixedTheme(themeId) { this._fixedThemeId = themeId || null; this._themeId = null; }
+
+  setPlayerTeamId(teamId) { this._playerTeamId = teamId; this._themeId = null; }
+
   dispose() { this._canvas.remove(); }
 
   // --- static data ---------------------------------------------------------
@@ -87,6 +104,8 @@ export class TacticalView {
     this._terrain = terrain;
     this._rect = tacticalRect(terrain);
     this._ground = this._buildGround(terrain);
+    this._marks = buildMarks(terrain, this._rect);
+    this._floorColor = this._dominantColor(this._ground);
     this._lines = this._buildContours(terrain);
   }
 
@@ -120,6 +139,26 @@ export class TacticalView {
     }
     g.putImageData(img, 0, 0);
     return c;
+  }
+
+  // The most common ground colour of the picture (median per channel of a
+  // 16 x 16 downscale), used for the floor round the table.
+  _dominantColor(img) {
+    const n = 16;
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = true;
+    g.drawImage(img, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data;
+    const out = [];
+    for (let ch = 0; ch < 3; ch++) {
+      const v = [];
+      for (let i = 0; i < n * n; i++) v.push(d[i * 4 + ch]);
+      v.sort((a, b) => a - b);
+      out.push(v[v.length >> 1]);
+    }
+    return out;
   }
 
   // Marching squares over a coarse height grid; one level per CONTOUR_EVERY.
@@ -213,27 +252,34 @@ export class TacticalView {
     const W = this._canvas.width, H = this._canvas.height;
     this._updateMatrix();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#14181a';
-    ctx.fillRect(0, 0, W, H);
 
+    ctx.fillStyle = '#0c0a08';
+    ctx.fillRect(0, 0, W, H);
     const r = this._rect;
     const a = [0, 0], b = [0, 0], d = [0, 0];
-    // Ground picture, placed by its three projected corners (flat ground plane).
     this._project(r.minX, 0, r.minZ, a, W, H);
     this._project(r.maxX, 0, r.minZ, b, W, H);
     this._project(r.minX, 0, r.maxZ, d, W, H);
+    // Tent table, floor and parchment: a picture of the world plane drawn
+    // through the same transform as the ground, so it moves with the map.
+    const cam = this.sceneSetup.camera;
+    this._backdrop.prepare(r, tacticalCoverRadius(r, cam.aspect, cam.fov), this._themeId,
+      this._terrain ? this._terrain.dominantBiome : null, this._floorColor);
+    this._backdrop.draw(ctx, (x, z) => { this._project(x, 0, z, this._tmp, W, H); return this._tmp; }, performance.now() / 1000);
+    // Ground picture, placed by its three projected corners (flat ground plane).
     const gw = this._ground.width, gh = this._ground.height;
     ctx.setTransform((b[0] - a[0]) / gw, (b[1] - a[1]) / gw, (d[0] - a[0]) / gh, (d[1] - a[1]) / gh, a[0], a[1]);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this._ground, 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-    // Edge of the field.
+    // Mud, trees, rocks and bushes: same corners, their own (finer) picture.
+    const mw = this._marks.width, mh = this._marks.height;
+    ctx.setTransform((b[0] - a[0]) / mw, (b[1] - a[1]) / mw, (d[0] - a[0]) / mh, (d[1] - a[1]) / mh, a[0], a[1]);
+    ctx.drawImage(this._marks, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+
     const pxPerUnit = Math.hypot(b[0] - a[0], b[1] - a[1]) / (r.maxX - r.minX);
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = Math.max(1, W / 900);
-    ctx.strokeRect(Math.min(a[0], b[0], d[0]), Math.min(a[1], b[1], d[1]),
-      Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(d[0] - a[0], d[1] - a[1]));
 
     this._drawContours(ctx, W, H);
     this._drawUnits(ctx, unitsById, W, H, pxPerUnit);

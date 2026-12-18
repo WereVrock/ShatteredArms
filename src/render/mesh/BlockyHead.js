@@ -273,6 +273,14 @@ const GOBLIN_RINGS = [
 // box is scaled with them so it stays inside the flat front face. Helmeted
 // heads (elite dome) are called with 1 / 1: the dome is fitted to the stock
 // skull and a wider one would poke through the steel.
+// Brow ridge ellipsoid (head-local, before the variant's width/depth factors).
+export const GOBLIN_BROW = { halfW: 0.047, halfH: 0.013, halfD: 0.022, cy: 0.034, cz: 0.094 };
+// Front surface z of that ridge at sideways offset x (for marks lying on it).
+export function goblinBrowSurfaceZ(x) {
+  const t = Math.min(1, Math.abs(x) / GOBLIN_BROW.halfW);
+  return GOBLIN_BROW.cz + GOBLIN_BROW.halfD * Math.sqrt(1 - t * t);
+}
+
 export function goblinBlockyHeadEntries(squashY, brow = true, widthK = 1, depthK = 1) {
   const sy = squashY / 0.91;
   // The ring table's own ax / az stretch the octagon; multiplying them in
@@ -283,10 +291,11 @@ export function goblinBlockyHeadEntries(squashY, brow = true, widthK = 1, depthK
   ]);
   const entries = [{ geometry: loftGeometry(rings, GOBLIN) }];
   if (brow) {
-    entries.push({
-      geometry: new THREE.BoxGeometry(0.09 * widthK, 0.022, 0.04 * depthK),
-      matrix: partMatrix(0, 0.034 * sy, 0.104 * depthK)
-    });
+    // A soft ridge (half an ellipsoid pillow), not a box. Its front tip (z 0.116)
+    // stays behind the head band's face (~0.121), so a band lies over the brow.
+    const ridge = new THREE.SphereGeometry(1, 12, 6);
+    ridge.scale(GOBLIN_BROW.halfW * widthK, GOBLIN_BROW.halfH, GOBLIN_BROW.halfD * depthK);
+    entries.push({ geometry: ridge, matrix: partMatrix(0, GOBLIN_BROW.cy * sy, GOBLIN_BROW.cz * depthK) });
   }
   return entries;
 }
@@ -300,7 +309,7 @@ export function goblinEyesGeometry() {
 }
 
 // Head-cloth band following the faceted head (open octagon tube, no caps).
-export const GOBLIN_BAND_SCALE = 1.1;
+export const GOBLIN_BAND_SCALE = 1.17;   // face stays in front of the brow ridge
 export function goblinBlockyBandGeometry(yBottom, yTop) {
   return loftGeometry([[yTop, 0.97, -0.003], [yBottom, 0.97, -0.003]],
     { ...GOBLIN, scale: GOBLIN_BAND_SCALE, caps: false });

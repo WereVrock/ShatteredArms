@@ -69,6 +69,12 @@ const BUILDERS = {
 // variants; the renderer picks one per placed instance from its position.
 export const SCENERY_VARIANTS = 3;
 
+// Close-up (tier 0) builds, for the models that have one of their own. They
+// reuse the standard seed, so the layout matches the standard model.
+const CLOSE_BUILDERS = {
+  goblin_hideTent: (L) => Dark.hideTent(L, { close: true })
+};
+
 export function buildSceneryGeometry(modelId, variant = 0) {
   const build = BUILDERS[modelId];
   if (!build) return null;
@@ -78,5 +84,13 @@ export function buildSceneryGeometry(modelId, variant = 0) {
   build(L);
 
   const mesh = ctx.merged.build();
-  return { geometry: mesh.geometry, material: mesh.material };
+  const out = { geometry: mesh.geometry, material: mesh.material, close: null };
+  const buildClose = CLOSE_BUILDERS[modelId];
+  if (buildClose) {
+    const c2 = new Kit.CampContext(variant);
+    buildClose(c2.local(0, 0, 0, 1));
+    const m2 = c2.merged.build(out.material);
+    out.close = m2.geometry;
+  }
+  return out;
 }

@@ -98,6 +98,8 @@ export class TerrainObstacleView {
     this._tilt = new THREE.Quaternion();
     // Trees pick a model per tree from the shared LOD tiers (TreeLod.js).
     this._trees = new TreeLod(parent, this._meshes);
+    // Ruins and camp props: close-up (tier 0) detail models, same tiers.
+    this._props = new TreeLod(parent, this._meshes, { closeLook: true });
 
     this._buildTrees();
     this._buildRocks();
@@ -154,6 +156,16 @@ export class TerrainObstacleView {
       if (entry.mesh.visible !== inRange) entry.mesh.visible = inRange;
     }
     this._trees.update(cameraPos, cameraTarget);
+    this._props.update(cameraPos, cameraTarget);
+  }
+
+  // Hands a finished ruin / camp prop mesh to the prop LOD with its close-up
+  // geometry (null = none: the model keeps one look at every distance).
+  _lodProp(mesh, geoT0, list, geoT3 = null) {
+    if (!mesh || !(geoT0 || geoT3) || !list.length) return;
+    const bs = OBSTACLE_CHUNK_SIZE;
+    const bx = Math.floor(list[0].x / bs), bz = Math.floor(list[0].z / bs);
+    this._props.attach(mesh, geoT0, geoT3, [bx * bs, bz * bs, (bx + 1) * bs, (bz + 1) * bs]);
   }
 
   // Hands a finished tier-1 tree mesh to the LOD. geoT0 / geoT3: close-up and
@@ -618,6 +630,7 @@ export class TerrainObstacleView {
     const stoneWalls = [];
     const fallenLogs = [];
     for (const w of all) {
+      if (w.bridge) continue;
       if (w.logStyle) fallenLogs.push(w);
       else stoneWalls.push(w);
     }
@@ -924,6 +937,10 @@ export class TerrainObstacleView {
       if (!geo) continue;
       this._disposables.push(geo);
       const foot = baseFootprint(geo);
+      const geoClose = buildRuinGeometry(modelId, Number(variant), true);
+      if (geoClose) this._disposables.push(geoClose);
+      const geoLow = buildRuinGeometry(modelId, Number(variant), 'low');
+      if (geoLow) this._disposables.push(geoLow);
 
       this._bucketedMeshes(list, (bucketList) => {
         const mesh = this._registerMesh(
@@ -942,6 +959,7 @@ export class TerrainObstacleView {
         });
 
         this._finish(mesh);
+        this._lodProp(mesh, geoClose, bucketList, geoLow);
       });
     }
   }
@@ -983,6 +1001,7 @@ export class TerrainObstacleView {
         });
 
         this._finish(mesh);
+        this._lodProp(mesh, built.close, bucketList);
       });
     }
   }
@@ -997,6 +1016,7 @@ export class TerrainObstacleView {
       built.foot = baseFootprint(built.geometry);
       this._sceneryGeoCache.set(key, built);
       this._disposables.push(built.geometry, built.material);
+      if (built.close) this._disposables.push(built.close);
     }
     return built;
   }

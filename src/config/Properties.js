@@ -68,7 +68,7 @@
 //     properties is exactly nil on both paths.
 //
 //     NOT covered, by design:
-//       casualtyLossPenaltyPerSoldier — a worthless soldier dying
+//       casualtyLossFlatPerSoldier / casualtyLossFractionPoints — a worthless soldier dying
 //         still panics the OTHER soldiers IN ITS OWN UNIT. That is
 //         intra-unit cohesion, not cross-unit panic. Without it, a
 //         slave unit could never break at all (its members would see

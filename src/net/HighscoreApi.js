@@ -7,6 +7,7 @@
 //   POST /api/highscores   body: score payload JSON
 
 import { VERSION } from '../config/Version.js';
+import { SettingsStore } from '../ui/settings/SettingsStore.js';
 
 const ENDPOINTS = {
   list: '/api/highscores',
@@ -48,6 +49,7 @@ export const HighscoreApi = {
     if (!payload || typeof payload.score !== 'number' || payload.score <= 0) {
       return { ok: false, reason: 'empty' };
     }
+    if (SettingsStore.get().enableTestFeatures === true) return { ok: false, reason: 'experimental' };
     const body = {
       playerName: String(payload.playerName || 'Unknown').slice(0, 24),
       score: Math.round(payload.score),

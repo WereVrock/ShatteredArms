@@ -11,7 +11,8 @@ import { layoutBowString } from './mesh/BowBuilder.js';
 import { officerDefOf } from './mesh/OfficerInsignia.js';
 import { layoutMegabowDraw, layoutMegabowDeploy } from './mesh/MegabowBuilder.js';
 import { KNEEL_STAGE_CROUCH, LEAP_TUCK_FIRST_STAGE, KNEEL_STAGE_KNEEL, KNEEL_REAR_HIP_RAD } from './KneelPose.js?v=leap-tuck';
-import { isDown, getUpProgress, bipedGetUpPose, mountFallProgress, resetMountLegs } from './GetUpMotion.js';
+import { isDown, getUpProgress, bipedGetUpPose, applyGetUpLegs, mountFallProgress, resetMountLegs } from './GetUpMotion.js?v=ground-fit';
+import { fitGetUpToGround } from './GetUpGroundFit.js';
 import { CombatConfig } from '../config/CombatConfig.js';
 import { isCavalry } from '../config/UnitClasses.js';
 import { GraphicsMode } from './GraphicsMode.js';
@@ -30,10 +31,13 @@ import {
 } from './ChargobDeathMotion.js';
 import { ChargobAttackMotion, CHARGOB_ATTACK_DURATION } from './ChargobAttackMotion.js';
 import { idleBreathLevel, applyIdleBreath } from './IdleBreath.js';
+import { stepChannelBlend, applyChannelPose } from './ChannelMotion.js';
+import { ConjureFx, CONJURE_SECONDS, conjureBodyDepth, conjureBodyScale } from './ConjureMotion.js';
 import { stepRootPlant, rootPlantPose, applyRootShieldPose } from './RootPlantMotion.js';
 import { stepTwinGuard, twinShieldSlot, bashPose, BASH_SECONDS } from './TwinShieldMotion.js';
 import { gaitProfileFor, advanceGallopPhase, applyGallop } from './MountGait.js';
 import { LodTier, baseTierOf } from './LodConfig.js';
+import { commanderRank, bannerWaving, applyBannerWave } from './CommanderBannerWave.js';
 import { runKind, speedK, leanTarget, strideLength, runPose, weightFactor } from './RunMotion.js';
 import { getTintedMaterial, quantizeTint } from './TintedMaterialCache.js';
 import { initExtraTints, syncExtraTints } from './ExtraTints.js';
@@ -249,6 +253,9 @@ const WIND_TURN_SMOOTHING = 0.06;
 // axis drapes right over the bearer's helmet) — a real flag pinned that
 // close to the body would catch on it long before swinging that far round.
 const WIND_MAX_SWING_RAD = 2.0;
+// A cape hangs from both shoulders over the back: swung far off it, it ends up
+// pinned to one shoulder and hangs beside the body instead of behind it.
+const WIND_CAPE_MAX_SWING_RAD = 0.3;
 // Scratch objects for _setWorldYaw (avoids allocating per soldier per frame).
 const _windUpAxis = new THREE.Vector3(0, 1, 0);
 const _windParentQuat = new THREE.Quaternion();
@@ -473,8 +480,9 @@ export class SoldierView {
       this.soldier.teamId,
       this.soldier.bodyVariant,
       this.soldier.crewRole,
-      this.soldier.officer ? this.soldier.officer.rank : null,
-      this.soldier.bannerman
+      this.soldier.officer ? this.soldier.officer.rank : commanderRank(this.soldier),
+      this.soldier.bannerman,
+      this.soldier.cmdBannerman
     );
     SoldierMeshFactory.setTier(LodTier.DETAILED);
 
@@ -506,6 +514,7 @@ export class SoldierView {
     // mid-battle handoff (Bannerman.update reassigning the carrier) and
     // rebuild — the composer only reads soldier.bannerman at build time.
     this._builtBannerman = this.soldier.bannerman;
+    this._builtCmdBanner = this.soldier.cmdBannerman;
 
     // YXZ euler order so body.rotation.x is a BODY-LOCAL pitch (forward
     // lean relative to the soldier's facing) rather than a world-axis
@@ -714,7 +723,7 @@ triggerAttackAnim() {
 
     // Bannerman handoff (Bannerman.update reassigns the carrier on the sim
     // side instantly): rebuild so the right soldier shows the banner mesh.
-    if (s.bannerman !== this._builtBannerman) this._buildModel(this._tier);
+    if (s.bannerman !== this._builtBannerman || s.cmdBannerman !== this._builtCmdBanner) this._buildModel(this._tier);
 
     // Revived (champion Blood Pact): stand up again with a fresh model.
     if (this.deathProgress > 0 && s.state !== 'dead') this._resetDeath();
@@ -770,7 +779,7 @@ triggerAttackAnim() {
     // _rise is null on a standing man; one more sync after he is up resets him.
     const down = isDown(s);
     const animating =
-      down || this._rise != null ||
+      down || this._rise != null || Boolean(this._getUpGroundLift) ||
       rootT !== (rootPlanted ? 1 : 0) ||
       (this.shield && s.unitTypeDef?.shieldStance === true && this._shieldK !== (s.shieldFront ? 1 : 0)) ||
       (this.shield2 !== null && (this._bashT > 0 || this._twinK !== (s.twinFront ? 1 : 0))) ||
@@ -780,6 +789,8 @@ triggerAttackAnim() {
       corpseFadeActive(this) ||
       this._walkAmplitude > 0 ||
       this._walkSpeed > 0 ||
+      (s.isAnimator && (s.channelProgress > 0 || this._channelK > 0)) ||
+      (s.conjured === true && !this._conjureDone) ||
       this._horseAmplitude > 0 ||
       this._gallop > 0 ||
       (this._tailPivot !== null && s.state !== 'dead') ||
@@ -792,7 +803,8 @@ triggerAttackAnim() {
       // rotation IS one of this view's nodes, and the wind keeps drifting
       // even while a soldier stands perfectly still, so it needs its own
       // entry here (gated off while cloth is frozen, same as the cloth).
-      (this._hasWindCloth && !GraphicsMode.staticCloth && !GraphicsMode.disableAnimations);
+      (this._hasWindCloth && !GraphicsMode.staticCloth && !GraphicsMode.disableAnimations) ||
+      bannerWaving(this, s);
 
     if (!this._forceSync && c &&
         !animating &&
@@ -876,15 +888,17 @@ triggerAttackAnim() {
       runBob = rp.bob;
       runTwist = rp.twist;
     }
+    // Raised by an Animator: rises out of the ground as the bones join (ConjureMotion.js).
+    const conjureP = this._stepConjure(s, deltaSeconds);
     this.group.position.set(s.pos.x,
-      groundY + airborneY - sink - (rootPose ? rootPose.crouch : 0) + runBob, s.pos.z);
+      groundY + airborneY - sink - (rootPose ? rootPose.crouch : 0) + runBob
+        - (conjureP < 1 ? conjureBodyDepth(conjureP) : 0), s.pos.z);
 
     const wasDown = this._rise != null;
     this._rise = !down ? null : GraphicsMode.disableAnimations ? 0
       : getUpProgress(s, this._rise || 0, deltaSeconds);
     if (wasDown && !down && this.horseBase) resetMountLegs(this._horseLegs);
     const getUp = down && !this.horseBase ? bipedGetUpPose(this._rise) : null;
-    this._getUpStage = getUp ? getUp.legStage : -1;
 
     // Death / knockdown rotation. Mounted units (horses, hounds, beasts) are
     // quadrupeds: they never end up standing on nose or tail, they fall onto a
@@ -902,7 +916,7 @@ triggerAttackAnim() {
       }
       const leapFlip = s.leaping && !GraphicsMode.disableAnimations;
       this.group.rotation.order = 'YXZ';
-      this.group.rotation.set(rotX, leapFlip ? s.facing : 0, getUp ? getUp.roll : 0);
+      this.group.rotation.set(rotX, leapFlip || getUp ? s.facing : 0, getUp ? getUp.roll : 0);
       if (leapFlip) {
         // Rotate about the waist, rather than sweeping the feet around the ground.
         const pivot = 0.6;
@@ -919,11 +933,10 @@ triggerAttackAnim() {
         }
         else applyBipedFall(this.group, s, this.deathProgress, rotX);
       }
-      if (getUp && getUp.drop > 0) this.group.position.y -= getUp.drop * this._kneelDrop();
     }
 
     // Facing of the parts under the group (mounted: the group already has it).
-    const partFacing = this.horseBase || (s.leaping && !GraphicsMode.disableAnimations) ? 0 : s.facing;
+    const partFacing = this.horseBase || getUp || (s.leaping && !GraphicsMode.disableAnimations) ? 0 : s.facing;
     const swing = this._sampleSwordSwing(deltaSeconds);
     const twist = (swing ? swing.twist : 0) + runTwist;
     const swingLean = swing ? swing.lean : 0;
@@ -941,6 +954,8 @@ triggerAttackAnim() {
     // A crumbling skeleton owns body.scale (applySkeletonCrumble ran above);
     // breath would reset scale.y to 1 and leave it standing.
     if (!(this.deathProgress > 0 && crumbles(s, this.horseBase))) applyIdleBreath(this.body, breath);
+    // A mounted rider keeps his shape; only the man on foot grows out of a heap.
+    if (conjureP < 1 && !this.horseBase) this.body.scale.set(...conjureBodyScale(conjureP, s.id));
     // Riderless mounts have a null weapon (see SoldierModelComposer's
     // riderless branch). Skip the yaw reset for them.
     if (this.weapon) {
@@ -949,6 +964,10 @@ triggerAttackAnim() {
     }
     this._applyWeaponPitch(s);
     this._applyAttackAnim(deltaSeconds);
+    if (s.isAnimator) {
+      const k = stepChannelBlend(this, s.channelProgress > 0 && s.state !== 'dead' && !GraphicsMode.disableAnimations, deltaSeconds);
+      applyChannelPose(this, k, this._breathTime);
+    }
     this._applyBowDraw(s);
 
     if (this.horseBase) {
@@ -1024,6 +1043,7 @@ triggerAttackAnim() {
     }
 
     if (this._hasWindCloth) this._applyWindYaw(s, deltaSeconds);
+    applyBannerWave(this, s);
 
     const hpRatioExact = Math.max(0, s.hp / s.maxHp);
     const deathDim = 1 - 0.5 * this.deathProgress;
@@ -1034,7 +1054,8 @@ triggerAttackAnim() {
     this._applyBodyTint(s, hpRatioExact, deathDim);
 
     this._updateWalkSpeed(s, deltaSeconds);
-    this._applyWalkCycle(s, deltaSeconds);
+    if (getUp || (wasDown && !this.horseBase)) applyGetUpLegs(this, getUp);
+    if (!getUp) this._applyWalkCycle(s, deltaSeconds);
     this._applyHorseWalkCycle(s, deltaSeconds);
     if (this._isChargob) this._applyChargobAttack(deltaSeconds);
     if (this.horseBase && s.state === 'dead') this._applyMountDeath(s);
@@ -1043,6 +1064,24 @@ triggerAttackAnim() {
         this._houndDeathSide(), this._deathSeed());
     }
     this._applyTail(s);
+    if (down) {
+      const settle = getUp ? Math.min(1, (1 - this._rise) * 5) : 0;
+      const baseY = this.group.position.y;
+      fitGetUpToGround(this.group, groundY, settle);
+      this._getUpGroundLift = this.group.position.y - baseY;
+      this._getUpGroundRelease = 0;
+    } else if (this._getUpGroundLift) {
+      // On a slope, the normal standing pose can sit lower than the
+      // fully supported recovery pose. Release that offset over a few frames.
+      if (s.state === 'dead' || s.airborneTicksLeft > 0) {
+        this._getUpGroundLift = 0;
+      } else {
+        const t = Math.min(1, this._getUpGroundRelease);
+        this.group.position.y += this._getUpGroundLift * (1 - t * t * (3 - 2 * t));
+        this._getUpGroundRelease += deltaSeconds / 0.18;
+        if (t === 1) this._getUpGroundLift = 0;
+      }
+    }
     applyCorpseFate(this, deltaSeconds);
   }
 
@@ -1301,11 +1340,11 @@ _maybeUpdateLod(cameraPos) {
     const running = s.gaitRunning === true && s.state !== 'dead' && !isDown(s);
     const blend = Math.min(1, WIND_TURN_SMOOTHING * (deltaSeconds / 0.016));
 
-    const stepTarget = (flyAxis) => {
+    const stepTarget = (flyAxis, maxSwing = WIND_MAX_SWING_RAD) => {
       const worldTarget = running ? s.facing + Math.PI : windAngle;
       let local = worldTarget - s.facing - flyAxis;
       local = Math.atan2(Math.sin(local), Math.cos(local)); // normalize to (-PI, PI]
-      return Math.max(-WIND_MAX_SWING_RAD, Math.min(WIND_MAX_SWING_RAD, local));
+      return Math.max(-maxSwing, Math.min(maxSwing, local));
     };
     const ease = (current, target) => {
       let d = (target - current) % (Math.PI * 2);
@@ -1322,7 +1361,7 @@ _maybeUpdateLod(cameraPos) {
     }
     const capeNode = this._officerCapeYawNode || this._warlordCapeYawNode;
     if (capeNode) {
-      this._capeYaw = ease(this._capeYaw, stepTarget(WIND_FLY_AXIS_BEHIND));
+      this._capeYaw = ease(this._capeYaw, stepTarget(WIND_FLY_AXIS_BEHIND, WIND_CAPE_MAX_SWING_RAD));
       _setWorldYaw(capeNode, this._capeYaw);
     }
     if (this._pennonYawNode) {
@@ -1823,7 +1862,7 @@ _applyWeaponPitch(s) {
   }
 
   _applyBowDraw(s) {
-    if (!this._isBow) return;
+    if (!this._isBow || !this.weapon) return;
 
     // Megabow carriers animate their weapon with a different driver —
     // three prods flexing + a windlass + a single shared nock. The
@@ -1834,6 +1873,8 @@ _applyWeaponPitch(s) {
       this._applyMegabowDraw(s);
       return;
     }
+
+    if (!this.weapon.userData?.topLimbPivot) return;
 
     if (GraphicsMode.disableAnimations) {
       layoutBowString(this.weapon, 0, 0);
@@ -2022,11 +2063,9 @@ _applyWeaponPitch(s) {
   // walk poses: poseCount + 1 + stage (see SoldierModelComposer).
   _kneelPoseIndex() {
     const d = this._megabowDeploy;
-    const rising = this._getUpStage >= 0;
-    if (!rising && !(d > MEGABOW_CROUCH_FROM)) return -1;
+    if (!(d > MEGABOW_CROUCH_FROM)) return -1;
     if (!this._staticLegsPoseGeometries || !(this._staticLegsPoseCount > 0)) return -1;
-    const stage = rising ? this._getUpStage
-      : d >= MEGABOW_KNEEL_FROM ? KNEEL_STAGE_KNEEL : KNEEL_STAGE_CROUCH;
+    const stage = d >= MEGABOW_KNEEL_FROM ? KNEEL_STAGE_KNEEL : KNEEL_STAGE_CROUCH;
     return this._staticLegsPoseCount + 1 + stage;
   }
 
@@ -2053,7 +2092,33 @@ _applyWeaponPitch(s) {
     this._applyWeaponThrust(curve * 0.30);
   }
 
+  // Advances the conjure clock of a skeleton raised by an Animator and drives
+  // its bones. Returns progress 0..1; 1 when not (or no longer) conjuring.
+  _stepConjure(s, deltaSeconds) {
+    if (s.conjured !== true || this._conjureDone) return 1;
+    if (GraphicsMode.disableAnimations || s.state === 'dead') {
+      this._endConjure();
+      return 1;
+    }
+    this._conjureT = (this._conjureT || 0) + deltaSeconds;
+    const p = Math.min(1, this._conjureT / CONJURE_SECONDS);
+    if (p >= 1) {
+      this._endConjure();
+      return 1;
+    }
+    if (!this._conjureFx) this._conjureFx = new ConjureFx(this._scene, s);
+    this._conjureFx.update(p, this.horseBase ? 2.0 : 1.5, this._conjureT);
+    return p;
+  }
+
+  _endConjure() {
+    this._conjureDone = true;
+    if (this._conjureFx) { this._conjureFx.dispose(); this._conjureFx = null; }
+    if (!this.horseBase) this.body.scale.set(1, 1, 1);
+  }
+
   dispose(scene) {
+    if (this._conjureFx) this._endConjure();
     if (this.flag.userData.icon) scene.remove(this.flag.userData.icon);
     scene.remove(this.group);
   }

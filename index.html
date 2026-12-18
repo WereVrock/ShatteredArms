@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script src="src/storage/SaveFolderBackend.js"></script>
+<script src="src/storage/SharedSaveSync.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Shattered Arms</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -106,6 +108,9 @@
     map.textContent = JSON.stringify({ imports: { three: threeUrl } });
     document.head.appendChild(map);
 
+    // Profiles and saves are loaded (server file or picked folder) first:
+    // modules read localStorage while they evaluate.
+    await (window.__saveSyncReady || Promise.resolve());
     return import('./src/main.js');
   }
 

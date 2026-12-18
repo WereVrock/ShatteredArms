@@ -186,8 +186,10 @@ const _pickBlob = pick(createBlobBody, createMediumHumanBody, createSimpleHumanB
   // Close-up (tier 0) and LOD 1000 share this: blocky head with the team-colour
   // surcoat (mesh/SurcoatLook.js) over the armour.
   (color, helmetType, seed) => createBlobBody(color, helmetType, seed, true, true));
-const _pickGoblin = pick(createGoblinBody, createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody,
-  (color, seed) => createGoblinBody(color, seed, true));
+// Tiers 0, 1 and LOD 1000: longer rags that cover the groin (accepted LOD 1000 look).
+const _pickGoblin = pick((color, seed) => createGoblinBody(color, seed, false, true),
+  createMediumGoblinBody, createSimpleGoblinBody, createUltraSimpleGoblinBody,
+  (color, seed) => createGoblinBody(color, seed, true, true));
 const _pickHobgoblin = pick(createHobgoblinBody, createMediumHobgoblinBody, createSimpleHobgoblinBody, createUltraSimpleHobgoblinBody,
   (color, seed) => createHobgoblinBody(color, seed, true));
 const _pickElite =pick(createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody, createGoblinEliteBody);
